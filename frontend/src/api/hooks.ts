@@ -9,6 +9,7 @@ import {
   type UpdateDevice,
   type UpdateSettings,
 } from "./client";
+import { useLiveConnected, usePollInterval } from "./live";
 
 const keys = {
   devices: ["devices"] as const,
@@ -21,20 +22,21 @@ const keys = {
 };
 
 export function useDevices() {
+  const poll = usePollInterval(30_000);
   return useQuery({
     queryKey: keys.devices,
     queryFn: () => unwrap(api.GET("/api/v1/devices")),
-    // Until live updates (SSE) arrive in phase 2, poll so presence stays fresh.
-    refetchInterval: 30_000,
+    refetchInterval: poll,
   });
 }
 
 /** One device; its key is under `devices`, so list invalidations refresh it too. */
 export function useDevice(id: number) {
+  const poll = usePollInterval(30_000);
   return useQuery({
     queryKey: [...keys.devices, id],
     queryFn: () => unwrap(api.GET("/api/v1/devices/{id}", { params: { path: { id } } })),
-    refetchInterval: 30_000,
+    refetchInterval: poll,
   });
 }
 
@@ -42,18 +44,20 @@ const PAGE_SIZE = 50;
 
 /** The events feed, newest first, a page at a time. */
 export function useEventFeed(kind?: EventKind) {
+  const poll = usePollInterval(30_000);
   return useInfiniteQuery({
     queryKey: [...keys.events, "feed", kind ?? "all"],
     queryFn: ({ pageParam }) =>
       unwrap(api.GET("/api/v1/events", { params: { query: { kind, before: pageParam, limit: PAGE_SIZE } } })),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.next_before ?? undefined,
-    refetchInterval: 30_000,
+    refetchInterval: poll,
   });
 }
 
 /** A device's history, newest first, a page at a time. */
 export function useDeviceEvents(id: number) {
+  const poll = usePollInterval(30_000);
   return useInfiniteQuery({
     queryKey: [...keys.events, "device", id],
     queryFn: ({ pageParam }) =>
@@ -64,7 +68,7 @@ export function useDeviceEvents(id: number) {
       ),
     initialPageParam: undefined as number | undefined,
     getNextPageParam: (last) => last.next_before ?? undefined,
-    refetchInterval: 30_000,
+    refetchInterval: poll,
   });
 }
 
@@ -74,6 +78,7 @@ export function useDeviceEvents(id: number) {
  */
 export function useAllDeviceEvents(id: number, opts: { days?: number; kind?: EventKind }) {
   const { days, kind } = opts;
+  const poll = usePollInterval(60_000);
   return useQuery({
     queryKey: [...keys.events, "device", id, "all", days ?? "any", kind ?? "all"],
     queryFn: async () => {
@@ -92,7 +97,7 @@ export function useAllDeviceEvents(id: number, opts: { days?: number; kind?: Eve
       }
       return events;
     },
-    refetchInterval: 60_000,
+    refetchInterval: poll,
   });
 }
 
@@ -202,10 +207,13 @@ export function useDeleteLocation() {
 /** Scanner status; polls quickly while a sweep runs and refreshes devices when it ends. */
 export function useScanStatus() {
   const qc = useQueryClient();
+  const poll = usePollInterval(15_000);
+  const live = useLiveConnected();
   const query = useQuery({
     queryKey: keys.scan,
     queryFn: () => unwrap(api.GET("/api/v1/scan")),
-    refetchInterval: (q) => (q.state.data?.running ? 1_000 : 15_000),
+    // Without live updates, poll fast during a sweep to notice its end.
+    refetchInterval: (q) => (q.state.data?.running && !live ? 1_000 : poll),
   });
   // `null` until the first status arrives, so the initial load is not a "change".
   const lastStarted = useRef<string | undefined | null>(null);

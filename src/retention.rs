@@ -4,16 +4,21 @@ use std::time::Duration;
 
 use chrono::Utc;
 
-use crate::db::Db;
+use crate::{
+    db::Db,
+    live::{Live, Topic},
+};
 
 const INTERVAL: Duration = Duration::from_secs(3600);
 
 /// Prunes once at startup and then every hour.
-pub fn start(db: Db) {
+pub fn start(db: Db, live: Live) {
     tokio::spawn(async move {
         loop {
-            if let Err(err) = prune(&db).await {
-                tracing::warn!("pruning old events failed: {err}");
+            match prune(&db).await {
+                Ok(0) => {}
+                Ok(_) => live.notify(&[Topic::Events]),
+                Err(err) => tracing::warn!("pruning old events failed: {err}"),
             }
             tokio::time::sleep(INTERVAL).await;
         }

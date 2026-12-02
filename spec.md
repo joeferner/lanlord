@@ -205,7 +205,9 @@ We build this in small, usable steps. Each phase ends with something that runs.
      device page, type picker in the edit panel.
    - [x] Random-MAC flag: `random_mac` on devices (a locally administered MAC), `?random_mac=` filter; marked next to
      the MAC in the list ("Random MAC" instead of a vendor), the edit panel and the device page.
-   - live updates via SSE.
+   - [x] Live updates via SSE: `GET /api/v1/stream` sends `change` events naming the topics that changed (devices,
+     events, scan, settings, locations, tags), from the scanner, retention pruning and API writes. The UI refetches
+     only those; polling drops to every 5 minutes while connected. Streams close on shutdown.
 3. **Packaging & first deploy**
    - Multi-arch container image, Helm chart, `/healthz`, `/readyz`, `/metrics`, CI.
 4. **Authentication**

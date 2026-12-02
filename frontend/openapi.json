@@ -751,6 +751,28 @@
         }
       }
     },
+    "/api/v1/stream": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Live updates",
+        "description": "A Server-Sent Events stream. Each `change` event names the kinds of data\nthat changed (`data: {\"topics\": [\"devices\", \"events\"]}`); refetch what you\nshow of them. After a reconnect, refetch everything: changes made while\ndisconnected are not replayed.",
+        "operationId": "stream",
+        "responses": {
+          "200": {
+            "description": "`change` events, plus comment lines as keep-alives",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/Change"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tags": {
       "get": {
         "tags": [
@@ -883,6 +905,21 @@
   },
   "components": {
     "schemas": {
+      "Change": {
+        "type": "object",
+        "description": "The `data` of a `change` event on `/api/v1/stream`.",
+        "required": [
+          "topics"
+        ],
+        "properties": {
+          "topics": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Topic"
+            }
+          }
+        }
+      },
       "CreateDevice": {
         "type": "object",
         "description": "A device added by hand, e.g. one that is rarely online.",
@@ -1485,6 +1522,18 @@
             "type": "string"
           }
         }
+      },
+      "Topic": {
+        "type": "string",
+        "description": "A kind of data that changed. Clients refetch what they show of it.",
+        "enum": [
+          "devices",
+          "events",
+          "scan",
+          "settings",
+          "locations",
+          "tags"
+        ]
       },
       "UpdateDevice": {
         "type": "object",

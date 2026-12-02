@@ -15,11 +15,15 @@ use tower::ServiceExt;
 
 use std::sync::{Arc, LazyLock};
 
-use netscan::{api::AppState, db::Db, oui::Oui, scan::Scanner, web};
+use netscan::{api::AppState, db::Db, live::Live, oui::Oui, scan::Scanner, web};
 
 static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
 
 async fn app() -> Router {
+    app_with_live(Live::new()).await
+}
+
+async fn app_with_live(live: Live) -> Router {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
         .with_env_filter("netscan=debug")
@@ -38,6 +42,7 @@ async fn app() -> Router {
         db,
         scanner: Scanner::disabled(),
         oui: OUI.clone(),
+        live,
     })
 }
 
@@ -642,4 +647,62 @@ async fn device_types() {
     .await;
     assert_eq!(s, StatusCode::CREATED, "{dev}");
     assert_eq!(dev["device_type"], "tv");
+}
+
+#[tokio::test]
+async fn live_stream() {
+    use std::time::Duration;
+
+    let live = Live::new();
+    let app = app_with_live(live.clone()).await;
+
+    let res = app
+        .clone()
+        .oneshot(Request::get("/api/v1/stream").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(res.headers()[header::CONTENT_TYPE], "text/event-stream");
+    let mut body = res.into_body();
+    let mut next_event = async || -> Option<String> {
+        let frame = tokio::time::timeout(Duration::from_secs(5), body.frame())
+            .await
+            .expect("an event within 5 s")?
+            .unwrap();
+        Some(String::from_utf8(frame.into_data().unwrap().to_vec()).unwrap())
+    };
+
+    // A write through the API is announced with what it changes.
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Attic"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let event = next_event().await.unwrap();
+    assert_eq!(
+        event,
+        "event: change\ndata: {\"topics\":[\"locations\",\"devices\"]}\n\n"
+    );
+
+    // Reads and failed writes are not.
+    call(&app, "GET", "/api/v1/devices", None).await;
+    let (s, _) = call(&app, "POST", "/api/v1/locations", Some(json!({"name": ""}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"retention_days": 30})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let event = next_event().await.unwrap();
+    assert!(event.contains(r#"["settings","scan"]"#), "{event}");
+
+    // Shutting down ends the stream.
+    live.shutdown();
+    assert_eq!(next_event().await, None);
 }

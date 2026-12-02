@@ -21,6 +21,7 @@ use utoipa::ToSchema;
 use crate::{
     config::ScanConfig,
     db::{Db, SeenHost},
+    live::{Live, Topic},
 };
 
 /// The state of the scanner, as shown in the UI.
@@ -87,7 +88,7 @@ impl Scanner {
     }
 
     /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled` is off.
-    pub fn start(db: Db, cfg: ScanConfig) -> Self {
+    pub fn start(db: Db, cfg: ScanConfig, live: Live) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
             return Self::disabled();
@@ -100,7 +101,7 @@ impl Scanner {
             })),
             commands: Some(tx),
         };
-        tokio::spawn(run(db, cfg, scanner.status.clone(), rx));
+        tokio::spawn(run(db, cfg, scanner.status.clone(), rx, live));
         scanner
     }
 
@@ -135,15 +136,17 @@ async fn run(
     cfg: ScanConfig,
     status: Arc<RwLock<ScanStatus>>,
     mut rx: mpsc::UnboundedReceiver<Command>,
+    live: Live,
 ) {
     loop {
         let started = Instant::now();
-        sweep_once(&db, &cfg, &status).await;
+        sweep_once(&db, &cfg, &status, &live).await;
 
         let mut next = started + interval(&db).await;
         loop {
             status.write().unwrap().next_scan_at =
                 Some(Utc::now() + next.saturating_duration_since(Instant::now()));
+            live.notify(&[Topic::Scan]);
             tokio::select! {
                 _ = tokio::time::sleep_until(next.into()) => break,
                 cmd = rx.recv() => match cmd {
@@ -164,8 +167,9 @@ async fn interval(db: &Db) -> Duration {
     Duration::from_secs(settings.scan_interval_secs.into())
 }
 
-async fn sweep_once(db: &Db, cfg: &ScanConfig, status: &RwLock<ScanStatus>) {
+async fn sweep_once(db: &Db, cfg: &ScanConfig, status: &RwLock<ScanStatus>, live: &Live) {
     status.write().unwrap().running = true;
+    live.notify(&[Topic::Scan]);
     let started_at = Utc::now();
     let started = Instant::now();
 
@@ -203,9 +207,19 @@ async fn sweep_once(db: &Db, cfg: &ScanConfig, status: &RwLock<ScanStatus>) {
             }
         }
     };
-    let mut s = status.write().unwrap();
-    s.running = false;
-    s.last_scan = Some(summary);
+    let changed = summary.error.is_none();
+    {
+        let mut s = status.write().unwrap();
+        s.running = false;
+        s.last_scan = Some(summary);
+    }
+    // Every successful sweep updates last-seen times; presence events only
+    // sometimes, but a refetch of an unchanged page is cheap.
+    if changed {
+        live.notify(&[Topic::Scan, Topic::Devices, Topic::Events]);
+    } else {
+        live.notify(&[Topic::Scan]);
+    }
 }
 
 async fn sweep_and_record(

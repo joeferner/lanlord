@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { BookOpen, Settings as SettingsIcon } from "lucide-react";
 import { useServerInfo } from "@/api/hooks";
+import { useLiveConnected, useLiveUpdates } from "@/api/live";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -13,6 +14,8 @@ const navLink = cn(
 
 export function Layout() {
   const { data: info } = useServerInfo();
+  useLiveUpdates();
+  const live = useLiveConnected();
   const [showSettings, setShowSettings] = useState(false);
   const { pathname } = useLocation();
   // A device's page belongs to "Devices".
@@ -41,7 +44,13 @@ export function Layout() {
             <Button variant="ghost" onClick={() => setShowSettings(true)}>
               <SettingsIcon /> Settings
             </Button>
-            {info && <span className="ml-2 text-xs text-muted-foreground">v{info.version}</span>}
+            <span
+              className="ml-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+              title={live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically"}
+            >
+              <span className={cn("size-1.5 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
+              {info && `v${info.version}`}
+            </span>
           </div>
         </div>
       </header>

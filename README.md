@@ -113,6 +113,10 @@ environment variables. Nested keys use `__` in variable names.
 
 Logging uses `RUST_LOG` (default `netscan=info,tower_http=info`).
 
+The UI gets live updates from a Server-Sent Events stream at `/api/v1/stream`. Behind a reverse proxy, make sure it
+does not buffer that path (netscan sends `X-Accel-Buffering: no`, which nginx and ingress-nginx honor) and allows
+long-lived responses; without the stream the UI falls back to polling.
+
 Vendor names come from a snapshot of the IEEE MAC registry built into the binary. For newer data without a new
 release, download `oui.csv`, `mam.csv` and `oui36.csv` from <https://standards-oui.ieee.org/> and point `oui.path` at
 one file or a directory of them (e.g. a mounted ConfigMap). They are added on top of the built-in list at startup.

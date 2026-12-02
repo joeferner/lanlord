@@ -8,6 +8,7 @@ use netscan::{
     api::{self, AppState},
     config::Config,
     db::Db,
+    live::Live,
     oui::Oui,
     scan::Scanner,
     web,
@@ -59,16 +60,26 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     tracing::info!("{} MAC vendor prefixes loaded", oui.len());
 
     let db = Db::connect(&config.database_url).await?;
-    let scanner = Scanner::start(db.clone(), config.scan.clone());
-    netscan::retention::start(db.clone());
-    let app = web::router(AppState { db, scanner, oui });
+    let live = Live::new();
+    let scanner = Scanner::start(db.clone(), config.scan.clone(), live.clone());
+    netscan::retention::start(db.clone(), live.clone());
+    let app = web::router(AppState {
+        db,
+        scanner,
+        oui,
+        live: live.clone(),
+    });
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     tracing::info!("listening on http://{}", config.listen);
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            shutdown_signal().await;
+            // Close live-update streams, or shutdown waits for browsers to leave.
+            live.shutdown();
+        })
         .await?;
     Ok(())
 }
