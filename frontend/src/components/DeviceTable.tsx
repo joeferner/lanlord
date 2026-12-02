@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, Eye, Pin } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, fullDate, ipSortKey, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
+import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -99,11 +100,16 @@ export function DeviceTable({
                 <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
               </TableCell>
               <TableCell>
-                <div className="flex items-center gap-1.5">
-                  <span className={d.name ? "font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
-                  {d.watched && <Eye className="size-3.5 text-primary" aria-label="Watched" />}
+                <div className="flex items-center gap-2.5">
+                  <DeviceTypeIcon type={d.device_type} />
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <span className={d.name ? "font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
+                      {d.watched && <Eye className="size-3.5 text-primary" aria-label="Watched" />}
+                    </div>
+                    {d.comments && <div className="max-w-xs truncate text-xs text-muted-foreground">{d.comments}</div>}
+                  </div>
                 </div>
-                {d.comments && <div className="max-w-xs truncate text-xs text-muted-foreground">{d.comments}</div>}
               </TableCell>
               <TableCell className="font-mono text-xs">
                 <span className="inline-flex items-center gap-1">

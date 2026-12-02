@@ -15,17 +15,22 @@ use super::{
 };
 use crate::{
     db::{Db, Device, DeviceChanges, NewDevice},
+    device_type::{self, DeviceType},
     mac,
     oui::Oui,
 };
 
-/// Fills in the vendor from the MACs.
-fn with_vendor(oui: &Oui, mut device: Device) -> Device {
+/// Fills in what is derived rather than stored: the vendor from the MACs and
+/// the guessed device type.
+fn enrich(oui: &Oui, mut device: Device) -> Device {
     device.vendor = device
         .macs
         .iter()
         .find_map(|m| oui.lookup(m))
         .map(str::to_string);
+    device.device_type_inferred =
+        device_type::infer(device.name.as_deref(), device.vendor.as_deref());
+    device.device_type = device.device_type_user.or(device.device_type_inferred);
     device
 }
 
@@ -76,7 +81,7 @@ async fn list_devices(
         .list_devices()
         .await?
         .into_iter()
-        .map(|d| with_vendor(&oui, d))
+        .map(|d| enrich(&oui, d))
         .collect();
     devices.retain(|d| {
         q.status
@@ -109,7 +114,7 @@ async fn get_device(
 ) -> ApiResult<Json<Device>> {
     db.get_device(id)
         .await?
-        .map(|d| Json(with_vendor(&oui, d)))
+        .map(|d| Json(enrich(&oui, d)))
         .ok_or_else(|| not_found(id))
 }
 
@@ -137,6 +142,8 @@ pub struct CreateDevice {
     #[serde(default)]
     #[schema(example = json!(["IoT"]))]
     tags: Vec<String>,
+    /// Kind of device; omit or `null` to detect it automatically.
+    device_type: Option<DeviceType>,
 }
 
 fn default_true() -> bool {
@@ -198,6 +205,7 @@ async fn create_device(
             watched: req.watched,
             known: req.known,
             tags,
+            device_type: req.device_type,
         })
         .await
         .map_err(|e| match ApiError::from(e) {
@@ -206,7 +214,7 @@ async fn create_device(
             }
             other => other,
         })?;
-    Ok((StatusCode::CREATED, Json(with_vendor(&oui, device))))
+    Ok((StatusCode::CREATED, Json(enrich(&oui, device))))
 }
 
 /// Changes to a device. Omitted fields are left as they are; `null` clears a field.
@@ -232,6 +240,10 @@ pub struct UpdateDevice {
     /// uses any more are deleted.
     #[schema(example = json!(["IoT", "family"]))]
     tags: Option<Vec<String>>,
+    /// Kind of device; `null` switches back to automatic detection.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<DeviceType>)]
+    device_type: Option<Option<DeviceType>>,
 }
 
 /// Update a device
@@ -281,10 +293,13 @@ async fn update_device(
     if let Some(tags) = req.tags {
         changes.tags = validate_tags(tags)?;
     }
+    if let Some(kind) = req.device_type {
+        changes.device_type = kind;
+    }
 
     db.update_device(id, changes)
         .await?
-        .map(|d| Json(with_vendor(&oui, d)))
+        .map(|d| Json(enrich(&oui, d)))
         .ok_or_else(|| not_found(id))
 }
 

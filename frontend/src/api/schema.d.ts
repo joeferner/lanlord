@@ -238,6 +238,7 @@ export interface components {
         /** @description A device added by hand, e.g. one that is rarely online. */
         CreateDevice: {
             comments?: string | null;
+            device_type?: components["schemas"]["DeviceType"] | null;
             /** @example 192.168.1.20 */
             ip?: string | null;
             /** @description Whether you recognize the device. Defaults to `true` for devices added by hand. */
@@ -270,6 +271,9 @@ export interface components {
             comments?: string | null;
             /** Format: date-time */
             created_at: string;
+            device_type?: components["schemas"]["DeviceType"] | null;
+            device_type_inferred?: components["schemas"]["DeviceType"] | null;
+            device_type_user?: components["schemas"]["DeviceType"] | null;
             /**
              * Format: date-time
              * @description `null` for devices added by hand that the scanner has not seen yet.
@@ -322,6 +326,11 @@ export interface components {
             /** @description Only for `ip_change`. */
             previous_ip?: string | null;
         };
+        /**
+         * @description What kind of device it is; the UI shows a matching icon.
+         * @enum {string}
+         */
+        DeviceType: "router" | "access_point" | "switch" | "computer" | "laptop" | "phone" | "tablet" | "tv" | "media_player" | "speaker" | "smart_home" | "camera" | "printer" | "nas" | "server" | "game_console" | "wearable" | "other";
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
             /**
@@ -458,6 +467,7 @@ export interface components {
         /** @description Changes to a device. Omitted fields are left as they are; `null` clears a field. */
         UpdateDevice: {
             comments?: string | null;
+            device_type?: components["schemas"]["DeviceType"] | null;
             /** @description Mark the device as recognized (or not). */
             known?: boolean | null;
             /** Format: int64 */

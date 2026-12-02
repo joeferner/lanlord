@@ -1,12 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { History, Trash2 } from "lucide-react";
-import type { Device } from "@/api/client";
+import type { Device, DeviceType } from "@/api/client";
 import { useCreateDevice, useDeleteDevice, useUpdateDevice, handled } from "@/api/hooks";
 import { displayName, fullDate, timeAgo } from "@/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
 import { TagInput } from "@/components/TagInput";
+import { DeviceTypeSelect } from "@/components/DeviceTypeSelect";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -68,6 +69,7 @@ function DeviceForm({
   // Devices added by hand are known; the API defaults to that too.
   const [known, setKnown] = useState(device?.known ?? true);
   const [tags, setTags] = useState<string[]>(device?.tags ?? []);
+  const [deviceType, setDeviceType] = useState<DeviceType | null>(device?.device_type_user ?? null);
   const [macs, setMacs] = useState("");
   const [ip, setIp] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -88,6 +90,7 @@ function DeviceForm({
       watched,
       known,
       tags,
+      device_type: deviceType,
     };
     if (isNew) {
       await create.mutateAsync({
@@ -162,6 +165,15 @@ function DeviceForm({
           }
         >
           <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Living room speaker" />
+        </Field>
+
+        <Field label="Type" htmlFor="device-type">
+          <DeviceTypeSelect
+            id="device-type"
+            value={deviceType}
+            inferred={device?.device_type_inferred ?? null}
+            onChange={setDeviceType}
+          />
         </Field>
 
         <Field label="Location" htmlFor="location">

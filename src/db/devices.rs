@@ -4,6 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use utoipa::ToSchema;
 
+use crate::device_type::DeviceType;
+
 use super::{
     Db,
     tags::{prune_unused_tags, set_device_tags},
@@ -28,6 +30,12 @@ pub struct Device {
     /// Manufacturer of the first MAC with a known one (IEEE OUI registry).
     /// `null` if unknown, e.g. for random/private MACs.
     pub vendor: Option<String>,
+    /// Kind of device: `device_type_user` if set, otherwise `device_type_inferred`.
+    pub device_type: Option<DeviceType>,
+    /// Kind of device as set by the user; `null` means automatic.
+    pub device_type_user: Option<DeviceType>,
+    /// Kind of device guessed from its name and vendor.
+    pub device_type_inferred: Option<DeviceType>,
     /// Last known IPv4 address.
     pub ip: Option<String>,
     pub static_ip: bool,
@@ -57,6 +65,7 @@ pub struct NewDevice {
     pub static_ip: bool,
     pub watched: bool,
     pub known: bool,
+    pub device_type: Option<DeviceType>,
 }
 
 /// The user-editable fields of a device, applied as a whole.
@@ -71,6 +80,7 @@ pub struct DeviceChanges {
     pub known: bool,
     /// Tag names, trimmed and without duplicates (ignoring case).
     pub tags: Vec<String>,
+    pub device_type: Option<DeviceType>,
 }
 
 impl From<&Device> for DeviceChanges {
@@ -84,6 +94,7 @@ impl From<&Device> for DeviceChanges {
             watched: d.watched,
             known: d.known,
             tags: d.tags.clone(),
+            device_type: d.device_type_user,
         }
     }
 }
@@ -100,6 +111,7 @@ struct DeviceRow {
     static_ip: bool,
     watched: bool,
     known: bool,
+    device_type: Option<String>,
     online: bool,
     first_seen: Option<DateTime<Utc>>,
     last_seen: Option<DateTime<Utc>>,
@@ -119,6 +131,9 @@ impl DeviceRow {
             macs,
             tags,
             vendor: None,
+            device_type: None,
+            device_type_user: self.device_type.as_deref().and_then(DeviceType::parse),
+            device_type_inferred: None,
             ip: self.ip,
             static_ip: self.static_ip,
             watched: self.watched,
@@ -138,7 +153,7 @@ macro_rules! select_devices {
     ($rest:literal) => {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
-     d.comments, d.ip, d.static_ip, d.watched, d.known, d.online, d.first_seen, d.last_seen, \
+     d.comments, d.ip, d.static_ip, d.watched, d.known, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id ",
             $rest
@@ -209,8 +224,8 @@ impl Db {
             let mut tx = p.begin().await?;
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
-                 known, online, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, $9, $9) RETURNING id",
+                 known, device_type, online, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, FALSE, $10, $10) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -220,6 +235,7 @@ impl Db {
             .bind(new.static_ip)
             .bind(new.watched)
             .bind(new.known)
+            .bind(new.device_type.map(DeviceType::as_str))
             .bind(now)
             .fetch_one(&mut *tx)
             .await?;
@@ -244,7 +260,7 @@ impl Db {
             let mut tx = p.begin().await?;
             let affected = sqlx::query(
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
-                 static_ip = $5, watched = $6, known = $7, updated_at = $8 WHERE id = $9",
+                 static_ip = $5, watched = $6, known = $7, device_type = $8, updated_at = $9 WHERE id = $10",
             )
             .bind(&c.name)
             .bind(&c.name_source)
@@ -253,6 +269,7 @@ impl Db {
             .bind(c.static_ip)
             .bind(c.watched)
             .bind(c.known)
+            .bind(c.device_type.map(DeviceType::as_str))
             .bind(now)
             .bind(id)
             .execute(&mut *tx)

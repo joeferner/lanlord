@@ -4,6 +4,8 @@ import { ArrowLeft, Check, Eye, Pencil, Pin } from "lucide-react";
 import { ApiError, type Device, type DeviceEvent } from "@/api/client";
 import { useAllDeviceEvents, useDevice, useDeviceEvents, useSettings } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
+import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
+import { deviceTypes } from "@/deviceTypes";
 import { EventList } from "@/components/EventList";
 import { PresenceBar } from "@/components/PresenceBar";
 import { Badge } from "@/components/ui/badge";
@@ -52,12 +54,16 @@ function DeviceDetail({ device }: { device: Device }) {
       <BackLink />
 
       <div className="flex flex-wrap items-center gap-3">
-        <span
-          className={cn(
-            "size-3 rounded-full",
-            device.online ? "bg-emerald-500 shadow-[0_0_0_4px] shadow-emerald-500/20" : "bg-muted-foreground/30",
-          )}
-        />
+        <span className="relative grid size-11 place-items-center rounded-xl bg-muted">
+          <DeviceTypeIcon type={device.device_type ?? "other"} className="size-5 text-foreground" />
+          <span
+            title={device.online ? "Online" : "Offline"}
+            className={cn(
+              "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-background",
+              device.online ? "bg-emerald-500" : "bg-muted-foreground/40",
+            )}
+          />
+        </span>
         <div className="min-w-0">
           <h1 className={cn("text-xl font-semibold tracking-tight", !device.name && "text-muted-foreground italic")}>
             {device.name ?? "Unnamed device"}
@@ -106,6 +112,12 @@ function DetailsCard({ device }: { device: Device }) {
                 {m}
               </div>
             ))}
+          </Item>
+          <Item label="Type">
+            {device.device_type ? deviceTypes[device.device_type].label : "Unknown"}
+            {device.device_type && !device.device_type_user && (
+              <span className="text-muted-foreground"> (detected)</span>
+            )}
           </Item>
           <Item label="Vendor">{device.vendor ?? "—"}</Item>
           <Item label="Location">{device.location_name ?? "—"}</Item>

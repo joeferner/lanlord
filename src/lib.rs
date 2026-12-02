@@ -1,6 +1,7 @@
 pub mod api;
 pub mod config;
 pub mod db;
+pub mod device_type;
 pub mod mac;
 pub mod oui;
 pub mod retention;

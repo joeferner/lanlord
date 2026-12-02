@@ -200,13 +200,16 @@ We build this in small, usable steps. Each phase ends with something that runs.
    - [x] OUI vendor lookup: IEEE MA-L/MA-M/MA-S snapshot compiled in (`data/oui.tsv`, refreshed by
      `scripts/update-oui.sh`), longest prefix wins, no vendor for locally administered MACs. `oui.path` adds newer
      IEEE CSVs at startup. `vendor` on devices; Vendor column, search, edit panel and device page.
-   - device-type icons
+   - [x] Device-type icons: 18 types (`device_type` on devices). Guessed from the name and single-purpose vendors
+     (`src/device_type.rs`), or set by the user (`device_type_user`; `null` = automatic). Icon in the list and on the
+     device page, type picker in the edit panel.
    - random-MAC flag
    - live updates via SSE.
 3. **Packaging & first deploy**
    - Multi-arch container image, Helm chart, `/healthz`, `/readyz`, `/metrics`, CI.
 4. **Authentication**
-   - OIDC login, group-based roles, API tokens (also usable in `/api/docs`).
+   - OIDC login, group-based roles
+   - API tokens (also usable in `/api/docs`).
 5. **Alerts**
    - New-device and watched up/down alerts with grace period; ntfy and Gotify notifiers; alert settings UI.
 6. **Deco integration**
@@ -218,6 +221,7 @@ We build this in small, usable steps. Each phase ends with something that runs.
    - merge devices (random MACs).
 8. **Active introspection**
    - Job queue, nmap `-O -sV`, SNMP, results on the device page, Rescan button.
+9. **CSV Export**
 
 # Out of Scope (v1)
 

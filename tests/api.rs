@@ -580,3 +580,49 @@ async fn vendor_from_oui() {
         .collect();
     assert_eq!(vendors, [&json!("YAMAHA CORPORATION"), &Value::Null]);
 }
+
+#[tokio::test]
+async fn device_types() {
+    let app = app().await;
+    // Brother makes printers; the name is more specific than the vendor.
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Kitchen Echo", "macs": ["00:1b:a9:00:00:01"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["device_type"], "speaker");
+    assert_eq!(dev["device_type_inferred"], "speaker");
+    assert_eq!(dev["device_type_user"], Value::Null);
+    let uri = format!("/api/v1/devices/{}", dev["id"]);
+
+    // Without the name, the vendor decides.
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"name": null}))).await;
+    assert_eq!(dev["device_type"], "printer");
+
+    // The user's choice wins; null goes back to automatic.
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"device_type": "nas"}))).await;
+    assert_eq!(dev["device_type"], "nas");
+    assert_eq!(dev["device_type_user"], "nas");
+    assert_eq!(dev["device_type_inferred"], "printer");
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"comments": "x"}))).await;
+    assert_eq!(dev["device_type"], "nas", "other changes keep the type");
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"device_type": null}))).await;
+    assert_eq!(dev["device_type"], "printer");
+    assert_eq!(dev["device_type_user"], Value::Null);
+
+    let (s, _) = call(&app, "PATCH", &uri, Some(json!({"device_type": "toaster"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:09"], "device_type": "tv"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["device_type"], "tv");
+}

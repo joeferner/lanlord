@@ -887,6 +887,17 @@
               "null"
             ]
           },
+          "device_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "Kind of device; omit or `null` to detect it automatically."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ip": {
             "type": [
               "string",
@@ -972,6 +983,39 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "device_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "Kind of device: `device_type_user` if set, otherwise `device_type_inferred`."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device_type_inferred": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "Kind of device guessed from its name and vendor."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "device_type_user": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "Kind of device as set by the user; `null` means automatic."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "first_seen": {
             "type": [
@@ -1114,6 +1158,30 @@
             "description": "Only for `ip_change`."
           }
         }
+      },
+      "DeviceType": {
+        "type": "string",
+        "description": "What kind of device it is; the UI shows a matching icon.",
+        "enum": [
+          "router",
+          "access_point",
+          "switch",
+          "computer",
+          "laptop",
+          "phone",
+          "tablet",
+          "tv",
+          "media_player",
+          "speaker",
+          "smart_home",
+          "camera",
+          "printer",
+          "nas",
+          "server",
+          "game_console",
+          "wearable",
+          "other"
+        ]
       },
       "ErrorBody": {
         "type": "object",
@@ -1412,6 +1480,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "device_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "Kind of device; `null` switches back to automatic detection."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "known": {
