@@ -107,6 +107,7 @@ function DetailsCard({ device }: { device: Device }) {
               </div>
             ))}
           </Item>
+          <Item label="Vendor">{device.vendor ?? "—"}</Item>
           <Item label="Location">{device.location_name ?? "—"}</Item>
           {device.tags.length > 0 && (
             <Item label="Tags">

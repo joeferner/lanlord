@@ -16,7 +16,9 @@ use serde::{Deserialize, Deserializer};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::{db::Db, scan::Scanner};
+use std::sync::Arc;
+
+use crate::{db::Db, oui::Oui, scan::Scanner};
 
 pub use error::{ApiError, ErrorBody};
 
@@ -26,6 +28,7 @@ pub use error::{ApiError, ErrorBody};
 pub struct AppState {
     pub db: Db,
     pub scanner: Scanner,
+    pub oui: Arc<Oui>,
 }
 
 #[derive(OpenApi)]

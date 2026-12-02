@@ -48,7 +48,7 @@ export function DevicesPage() {
       if (locationFilter !== "all" && locationFilter !== "none" && d.location_id !== Number(locationFilter)) return false;
       if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;
       if (!q) return true;
-      return [d.name, d.ip, d.comments, d.location_name, ...d.macs, ...d.tags].some((v) => v?.toLowerCase().includes(q));
+      return [d.name, d.ip, d.comments, d.location_name, d.vendor, ...d.macs, ...d.tags].some((v) => v?.toLowerCase().includes(q));
     });
   }, [all, presence, locationFilter, activeTag, search]);
 
@@ -94,7 +94,7 @@ export function DevicesPage() {
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-8"
-            placeholder="Search name, IP, MAC…"
+            placeholder="Search name, IP, MAC, vendor…"
             aria-label="Search devices"
             value={search}
             onChange={(e) => setSearch(e.target.value)}

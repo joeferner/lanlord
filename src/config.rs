@@ -9,7 +9,10 @@
 //! Runtime settings (scan interval, alert rules, ...) live in the database and
 //! are edited in the UI; they do not belong here.
 
-use std::{net::SocketAddr, path::Path};
+use std::{
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use anyhow::Context;
 use figment::{
@@ -28,6 +31,18 @@ pub struct Config {
     pub database_url: String,
     pub auth: AuthConfig,
     pub scan: ScanConfig,
+    pub oui: OuiConfig,
+}
+
+/// MAC vendor lookup. A snapshot of the IEEE registry is built in.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OuiConfig {
+    /// Newer IEEE OUI CSV files (`oui.csv`, `mam.csv`, `oui36.csv` from
+    /// standards-oui.ieee.org): one file, or a directory of `*.csv` files.
+    /// Added on top of the built-in snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<PathBuf>,
 }
 
 /// Which network to scan. The interval and offline threshold are runtime
@@ -71,6 +86,7 @@ impl Default for Config {
                 interface: None,
                 cidr: None,
             },
+            oui: OuiConfig::default(),
         }
     }
 }
@@ -109,6 +125,7 @@ mod tests {
             assert!(cfg.scan.enabled);
             assert_eq!(cfg.scan.interface, None);
             assert_eq!(cfg.scan.cidr, None);
+            assert_eq!(cfg.oui.path, None);
 
             jail.create_file(
                 "netscan.toml",
@@ -116,11 +133,13 @@ mod tests {
             )?;
             jail.set_env("NETSCAN_DATABASE_URL", "postgres://localhost/netscan");
             jail.set_env("NETSCAN_SCAN__CIDR", "10.1.0.0/22");
+            jail.set_env("NETSCAN_OUI__PATH", "/data/oui");
             let cfg = Config::load(Some(Path::new("netscan.toml"))).unwrap();
             assert_eq!(cfg.listen, "127.0.0.1:9000".parse().unwrap());
             assert_eq!(cfg.database_url, "postgres://localhost/netscan");
             assert_eq!(cfg.scan.interface.as_deref(), Some("eth0"));
             assert_eq!(cfg.scan.cidr, Some("10.1.0.0/22".parse().unwrap()));
+            assert_eq!(cfg.oui.path, Some(PathBuf::from("/data/oui")));
             Ok(())
         });
     }

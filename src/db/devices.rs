@@ -25,6 +25,9 @@ pub struct Device {
     pub macs: Vec<String>,
     /// Tag names, sorted ignoring case.
     pub tags: Vec<String>,
+    /// Manufacturer of the first MAC with a known one (IEEE OUI registry).
+    /// `null` if unknown, e.g. for random/private MACs.
+    pub vendor: Option<String>,
     /// Last known IPv4 address.
     pub ip: Option<String>,
     pub static_ip: bool,
@@ -115,6 +118,7 @@ impl DeviceRow {
             comments: self.comments,
             macs,
             tags,
+            vendor: None,
             ip: self.ip,
             static_ip: self.static_ip,
             watched: self.watched,

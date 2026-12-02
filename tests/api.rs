@@ -13,7 +13,11 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use netscan::{api::AppState, db::Db, scan::Scanner, web};
+use std::sync::{Arc, LazyLock};
+
+use netscan::{api::AppState, db::Db, oui::Oui, scan::Scanner, web};
+
+static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
 
 async fn app() -> Router {
     let _ = tracing_subscriber::fmt()
@@ -33,6 +37,7 @@ async fn app() -> Router {
     web::router(AppState {
         db,
         scanner: Scanner::disabled(),
+        oui: OUI.clone(),
     })
 }
 
@@ -541,4 +546,37 @@ async fn tags() {
     let long = "x".repeat(51);
     let (s, _) = call(&app, "PATCH", &b_uri, Some(json!({"tags": [long]}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn vendor_from_oui() {
+    let app = app().await;
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        // Locally administered first: no vendor; the second MAC has one.
+        Some(json!({"macs": ["02:00:00:00:00:01", "00:a0:de:12:34:56"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["vendor"], "YAMAHA CORPORATION");
+
+    let (_, random) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["da:a1:19:00:00:01"]})),
+    )
+    .await;
+    assert_eq!(random["vendor"], Value::Null);
+
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    let vendors: Vec<&Value> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| &d["vendor"])
+        .collect();
+    assert_eq!(vendors, [&json!("YAMAHA CORPORATION"), &Value::Null]);
 }

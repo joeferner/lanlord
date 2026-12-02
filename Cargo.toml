@@ -11,6 +11,7 @@ anyhow = "1"
 axum = { version = "0.8", features = ["macros"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive", "env"] }
+csv = "1.4.0"
 figment = { version = "0.10", features = ["env", "toml"] }
 ipnetwork = "0.20"
 mime_guess = "2"

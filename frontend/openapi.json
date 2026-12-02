@@ -1054,6 +1054,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "vendor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Manufacturer of the first MAC with a known one (IEEE OUI registry).\n`null` if unknown, e.g. for random/private MACs."
+          },
           "watched": {
             "type": "boolean",
             "description": "Watched devices get up/down alerts."

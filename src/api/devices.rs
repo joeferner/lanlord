@@ -6,6 +6,7 @@ use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::AppState;
+use std::sync::Arc;
 
 use super::{
     ErrorBody, clean,
@@ -15,7 +16,18 @@ use super::{
 use crate::{
     db::{Db, Device, DeviceChanges, NewDevice},
     mac,
+    oui::Oui,
 };
+
+/// Fills in the vendor from the MACs.
+fn with_vendor(oui: &Oui, mut device: Device) -> Device {
+    device.vendor = device
+        .macs
+        .iter()
+        .find_map(|m| oui.lookup(m))
+        .map(str::to_string);
+    device
+}
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -57,9 +69,15 @@ pub struct DeviceQuery {
 )]
 async fn list_devices(
     State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
     Query(q): Query<DeviceQuery>,
 ) -> ApiResult<Json<Vec<Device>>> {
-    let mut devices = db.list_devices().await?;
+    let mut devices: Vec<Device> = db
+        .list_devices()
+        .await?
+        .into_iter()
+        .map(|d| with_vendor(&oui, d))
+        .collect();
     devices.retain(|d| {
         q.status
             .is_none_or(|s| d.online == (s == PresenceFilter::Online))
@@ -84,10 +102,14 @@ async fn list_devices(
         (status = 404, body = ErrorBody),
     ),
 )]
-async fn get_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<Json<Device>> {
+async fn get_device(
+    State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Device>> {
     db.get_device(id)
         .await?
-        .map(Json)
+        .map(|d| Json(with_vendor(&oui, d)))
         .ok_or_else(|| not_found(id))
 }
 
@@ -135,6 +157,7 @@ fn default_true() -> bool {
 )]
 async fn create_device(
     State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
     Json(req): Json<CreateDevice>,
 ) -> ApiResult<(StatusCode, Json<Device>)> {
     if req.macs.is_empty() {
@@ -183,7 +206,7 @@ async fn create_device(
             }
             other => other,
         })?;
-    Ok((StatusCode::CREATED, Json(device)))
+    Ok((StatusCode::CREATED, Json(with_vendor(&oui, device))))
 }
 
 /// Changes to a device. Omitted fields are left as they are; `null` clears a field.
@@ -226,6 +249,7 @@ pub struct UpdateDevice {
 )]
 async fn update_device(
     State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
     Path(id): Path<i64>,
     Json(req): Json<UpdateDevice>,
 ) -> ApiResult<Json<Device>> {
@@ -260,7 +284,7 @@ async fn update_device(
 
     db.update_device(id, changes)
         .await?
-        .map(Json)
+        .map(|d| Json(with_vendor(&oui, d)))
         .ok_or_else(|| not_found(id))
 }
 

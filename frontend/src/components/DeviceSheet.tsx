@@ -125,6 +125,7 @@ function DeviceForm({
             <Info label={device.macs.length > 1 ? "MACs" : "MAC"}>
               <span className="font-mono">{device.macs.join(", ")}</span>
             </Info>
+            <Info label="Vendor">{device.vendor ?? "—"}</Info>
             <Info label="First seen">
               <span title={fullDate(device.first_seen)}>{timeAgo(device.first_seen)}</span>
             </Info>

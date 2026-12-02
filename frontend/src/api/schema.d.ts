@@ -298,6 +298,11 @@ export interface components {
             tags: string[];
             /** Format: date-time */
             updated_at: string;
+            /**
+             * @description Manufacturer of the first MAC with a known one (IEEE OUI registry).
+             *     `null` if unknown, e.g. for random/private MACs.
+             */
+            vendor?: string | null;
             /** @description Watched devices get up/down alerts. */
             watched: boolean;
         };

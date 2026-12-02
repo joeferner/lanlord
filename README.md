@@ -109,8 +109,18 @@ environment variables. Nested keys use `__` in variable names.
 | `scan.enabled`   | `NETSCAN_SCAN__ENABLED`   | `true`                                    |
 | `scan.interface` | `NETSCAN_SCAN__INTERFACE` | interface of the default route            |
 | `scan.cidr`      | `NETSCAN_SCAN__CIDR`      | the interface's IPv4 subnet (/16 at most) |
+| `oui.path`       | `NETSCAN_OUI__PATH`       | none (built-in vendor list only)          |
 
 Logging uses `RUST_LOG` (default `netscan=info,tower_http=info`).
+
+Vendor names come from a snapshot of the IEEE MAC registry built into the binary. For newer data without a new
+release, download `oui.csv`, `mam.csv` and `oui36.csv` from <https://standards-oui.ieee.org/> and point `oui.path` at
+one file or a directory of them (e.g. a mounted ConfigMap). They are added on top of the built-in list at startup.
+
+### Updating the vendor list
+
+`scripts/update-oui.sh` downloads the IEEE registry and rewrites `data/oui.tsv`, which is compiled into the binary.
+Run it before a release and commit the result.
 
 ### Project layout
 
@@ -123,6 +133,9 @@ src/
   db/           queries, written once for SQLite and Postgres
   scan/         interface detection, ARP sweep, sweep scheduler
   retention.rs  hourly pruning of old history
+  oui.rs        MAC vendor lookup
+data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
+examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
 tests/          end-to-end API and presence tests

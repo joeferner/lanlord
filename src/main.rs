@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -8,6 +8,7 @@ use netscan::{
     api::{self, AppState},
     config::Config,
     db::Db,
+    oui::Oui,
     scan::Scanner,
     web,
 };
@@ -54,10 +55,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         tracing::warn!("auth mode is `none`: anyone who can reach the server can change it");
     }
 
+    let oui = Arc::new(Oui::load(config.oui.path.as_deref())?);
+    tracing::info!("{} MAC vendor prefixes loaded", oui.len());
+
     let db = Db::connect(&config.database_url).await?;
     let scanner = Scanner::start(db.clone(), config.scan.clone());
     netscan::retention::start(db.clone());
-    let app = web::router(AppState { db, scanner });
+    let app = web::router(AppState { db, scanner, oui });
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await

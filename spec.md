@@ -197,7 +197,9 @@ We build this in small, usable steps. Each phase ends with something that runs.
    - [x] Tags: free-form, several per device, unique ignoring case. Assigned with `tags` on the device endpoints
      (unknown tags are created, unused ones deleted); `/api/v1/tags` lists, renames and deletes them;
      `/api/v1/devices?tag=` filters. UI: tag picker in the edit panel, Tags column and filter, Tags dialog.
-   - OUI vendor lookup
+   - [x] OUI vendor lookup: IEEE MA-L/MA-M/MA-S snapshot compiled in (`data/oui.tsv`, refreshed by
+     `scripts/update-oui.sh`), longest prefix wins, no vendor for locally administered MACs. `oui.path` adds newer
+     IEEE CSVs at startup. `vendor` on devices; Vendor column, search, edit panel and device page.
    - device-type icons
    - random-MAC flag
    - live updates via SSE.

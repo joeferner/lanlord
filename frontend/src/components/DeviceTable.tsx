@@ -6,12 +6,13 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-type SortKey = "status" | "name" | "ip" | "location" | "known" | "first_seen" | "last_seen";
+type SortKey = "status" | "name" | "ip" | "vendor" | "location" | "known" | "first_seen" | "last_seen";
 
 const sorters: Record<SortKey, (a: Device, b: Device) => number> = {
   status: (a, b) => Number(b.online) - Number(a.online),
   name: (a, b) => displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }),
   ip: (a, b) => ipSortKey(a.ip) - ipSortKey(b.ip),
+  vendor: (a, b) => (a.vendor ?? "\uffff").localeCompare(b.vendor ?? "\uffff", undefined, { sensitivity: "base" }),
   location: (a, b) => (a.location_name ?? "￿").localeCompare(b.location_name ?? "￿"),
   // Unknown devices first.
   known: (a, b) => Number(a.known) - Number(b.known),
@@ -61,6 +62,7 @@ export function DeviceTable({
             {header("name", "Name")}
             {header("ip", "IP address")}
             <TableHead>MAC</TableHead>
+            {header("vendor", "Vendor")}
             {header("location", "Location")}
             <TableHead>Tags</TableHead>
             {header("known", "Known")}
@@ -112,6 +114,9 @@ export function DeviceTable({
               <TableCell className="font-mono text-xs text-muted-foreground">
                 {d.macs[0]}
                 {d.macs.length > 1 && <span className="ml-1">+{d.macs.length - 1}</span>}
+              </TableCell>
+              <TableCell className="max-w-44 truncate text-muted-foreground" title={d.vendor ?? undefined}>
+                {d.vendor ?? "—"}
               </TableCell>
               <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
               <TableCell>
