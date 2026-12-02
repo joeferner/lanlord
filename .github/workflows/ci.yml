@@ -89,30 +89,24 @@ jobs:
       - run: helm lint --strict charts/lanlord
       - run: helm template lanlord charts/lanlord > /dev/null
 
+  # amd64 only; the arm64 cross-build is checked by image-arm64.yml when the
+  # build inputs change, and by every release.
   image:
-    name: Container image (amd64, arm64)
+    name: Container image (amd64)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
       - name: Build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          platforms: linux/amd64,linux/arm64
-          push: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-      # Smoke test: the amd64 image starts and answers /healthz and /metrics.
-      - name: Load amd64 image
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64
           load: true
           tags: lanlord:ci
-          cache-from: type=gha
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,scope=amd64,mode=max
+      # Smoke test: the image starts and answers /healthz and /metrics.
       - name: Smoke test
         run: |
           docker run -d --name lanlord -p 8686:8686 -e LANLORD_SCAN__ENABLED=false lanlord:ci

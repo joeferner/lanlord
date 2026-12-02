@@ -48,13 +48,21 @@ RUN set -eux; \
     { echo "export CARGO_BUILD_TARGET=$triple"; \
       echo "export CARGO_TARGET_$(echo "$triple" | tr a-z- A-Z_)_LINKER=$gnu-gcc"; \
       echo "export CC_$(echo "$triple" | tr - _)=$gnu-gcc"; } > /cross-env
+# Compile the dependencies against stub sources. This layer depends only on
+# Cargo.toml/Cargo.lock, so it is reused from the layer cache (including CI's)
+# until they change. lanlord's own stub artifacts are cleaned so the real
+# sources below are always rebuilt, whatever their timestamps.
+RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs \
+    && . /cross-env \
+    && cargo build --release --locked --offline --bin lanlord \
+    && cargo clean --release --offline -p lanlord \
+    && rm -rf src
 COPY build.rs ./
 COPY src src
 COPY migrations migrations
 COPY data data
 COPY --from=frontend /src/frontend/dist frontend/dist
-RUN --mount=type=cache,target=/src/target,id=lanlord-target-$TARGETARCH \
-    . /cross-env \
+RUN . /cross-env \
     && cargo build --release --locked --offline --bin lanlord \
     && cp "target/$CARGO_BUILD_TARGET/release/lanlord" /lanlord
 
