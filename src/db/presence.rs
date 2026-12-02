@@ -17,6 +17,8 @@ pub struct SeenHost {
 pub struct SweepOutcome {
     pub seen: u32,
     pub new_devices: u32,
+    /// IDs of the devices created by this sweep.
+    pub new_device_ids: Vec<i64>,
     pub came_online: u32,
     pub went_offline: u32,
 }
@@ -126,6 +128,7 @@ impl Db {
                         .execute(&mut *tx)
                         .await?;
                         out.new_devices += 1;
+                        out.new_device_ids.push(id);
                     }
                 }
                 out.seen += 1;
@@ -134,10 +137,11 @@ impl Db {
             // The offline event is stamped with the last sighting, which is
             // when the device actually left (not when we noticed).
             let gone: Vec<(i64, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-                "UPDATE devices SET online = FALSE WHERE online AND missed_sweeps >= $1 \
+                "UPDATE devices SET online = FALSE, offline_since = $2 WHERE online AND missed_sweeps >= $1 \
                  RETURNING id, ip, last_seen",
             )
             .bind(i64::from(offline_after))
+            .bind(at)
             .fetch_all(&mut *tx)
             .await?;
             for (id, ip, last_seen) in &gone {

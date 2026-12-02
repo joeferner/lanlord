@@ -14,7 +14,7 @@ use super::{
     nullable,
 };
 use crate::{
-    db::{Db, Device, DeviceChanges, NewDevice},
+    db::{Db, Device, DeviceChanges, NewDevice, Settings},
     device_type::{self, DeviceType},
     mac,
     oui::Oui,
@@ -139,6 +139,10 @@ pub struct CreateDevice {
     static_ip: bool,
     #[serde(default)]
     watched: bool,
+    /// Minutes the device may be offline before a down alert (watched
+    /// devices); omit or `null` to use the `alert_down_grace_minutes` setting.
+    #[schema(minimum = 0, maximum = 10080)]
+    alert_grace_minutes: Option<u32>,
     /// Whether you recognize the device. Defaults to `true` for devices added by hand.
     #[serde(default = "default_true")]
     known: bool,
@@ -197,6 +201,7 @@ async fn create_device(
     }
     let name = clean(req.name);
     let tags = validate_tags(req.tags)?;
+    check_grace(req.alert_grace_minutes)?;
     let device = db
         .create_device(NewDevice {
             name_source: name.as_ref().map(|_| "user".into()),
@@ -207,6 +212,7 @@ async fn create_device(
             ip,
             static_ip: req.static_ip,
             watched: req.watched,
+            alert_grace_minutes: req.alert_grace_minutes,
             known: req.known,
             tags,
             device_type: req.device_type,
@@ -238,6 +244,11 @@ pub struct UpdateDevice {
     comments: Option<Option<String>>,
     static_ip: Option<bool>,
     watched: Option<bool>,
+    /// Minutes the device may be offline before a down alert; `null` uses
+    /// the `alert_down_grace_minutes` setting.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<u32>, minimum = 0, maximum = 10080)]
+    alert_grace_minutes: Option<Option<u32>>,
     /// Mark the device as recognized (or not).
     known: Option<bool>,
     /// Replaces the device's tags; unknown tags are created, tags no device
@@ -290,6 +301,10 @@ async fn update_device(
     }
     if let Some(v) = req.watched {
         changes.watched = v;
+    }
+    if let Some(v) = req.alert_grace_minutes {
+        check_grace(v)?;
+        changes.alert_grace_minutes = v;
     }
     if let Some(v) = req.known {
         changes.known = v;
@@ -354,6 +369,18 @@ pub(super) fn validate_tags(tags: Vec<String>) -> ApiResult<Vec<String>> {
         )));
     }
     Ok(out)
+}
+
+fn check_grace(minutes: Option<u32>) -> ApiResult<()> {
+    let range = Settings::GRACE_RANGE;
+    match minutes {
+        Some(m) if !range.contains(&m) => Err(ApiError::BadRequest(format!(
+            "alert_grace_minutes must be between {} and {}",
+            range.start(),
+            range.end()
+        ))),
+        _ => Ok(()),
+    }
 }
 
 async fn check_location(db: &Db, id: i64) -> ApiResult<()> {

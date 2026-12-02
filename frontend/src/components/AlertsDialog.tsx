@@ -1,0 +1,392 @@
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Check, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import type { AlertChannel, ChannelKind, Settings } from "@/api/client";
+import {
+  handled,
+  useAlertChannels,
+  useCreateAlertChannel,
+  useDeleteAlertChannel,
+  useSettings,
+  useTestAlertChannel,
+  useUpdateAlertChannel,
+  useUpdateSettings,
+} from "@/api/hooks";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+
+const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify" };
+
+/** When to alert, and where alerts go (admins only). */
+export function AlertsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { data: settings } = useSettings();
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader>
+          <DialogTitle>Alerts</DialogTitle>
+          <DialogDescription>
+            Get notified about new devices and about watched devices going down and coming back up.
+          </DialogDescription>
+        </DialogHeader>
+        {/* Remount when opened/closed so forms start from the saved values. */}
+        {settings ? (
+          <RulesForm key={String(open)} settings={settings} />
+        ) : (
+          <p className="text-sm text-muted-foreground">Loading…</p>
+        )}
+        <Channels key={`channels-${open}`} enabled={open} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function RulesForm({ settings }: { settings: Settings }) {
+  const update = useUpdateSettings();
+  const [newDevices, setNewDevices] = useState(settings.alert_new_devices);
+  const [ignoreRandom, setIgnoreRandom] = useState(settings.alert_ignore_random_mac);
+  const [grace, setGrace] = useState(String(settings.alert_down_grace_minutes));
+  const [saved, setSaved] = useState(false);
+
+  const dirty =
+    newDevices !== settings.alert_new_devices ||
+    ignoreRandom !== settings.alert_ignore_random_mac ||
+    Number(grace) !== settings.alert_down_grace_minutes;
+
+  const submit = handled(async (e: FormEvent) => {
+    e.preventDefault();
+    await update.mutateAsync({
+      alert_new_devices: newDevices,
+      alert_ignore_random_mac: ignoreRandom,
+      alert_down_grace_minutes: Number(grace),
+    });
+    setSaved(true);
+  });
+
+  // Offline detection already takes a few missed scans; the grace period comes on top.
+  const detectMinutes = (settings.scan_interval_secs / 60) * settings.offline_after_sweeps;
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      <SectionTitle>When to alert</SectionTitle>
+      <CheckboxField
+        checked={newDevices}
+        onChange={(v) => {
+          setNewDevices(v);
+          setSaved(false);
+        }}
+        label="New devices"
+        hint="A device joins the network for the first time."
+      />
+      <div className="pl-6.5">
+        <CheckboxField
+          checked={ignoreRandom}
+          disabled={!newDevices}
+          onChange={(v) => {
+            setIgnoreRandom(v);
+            setSaved(false);
+          }}
+          label="Ignore random MAC addresses"
+          hint="Phones and laptops use private MACs that change now and then, so they can show up as new again."
+        />
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="alert-grace">Watched devices: alert after offline for (minutes)</Label>
+        <Input
+          id="alert-grace"
+          type="number"
+          min={0}
+          max={10080}
+          step={1}
+          required
+          className="w-32"
+          value={grace}
+          onChange={(e) => {
+            setGrace(e.target.value);
+            setSaved(false);
+          }}
+        />
+        <p className="text-xs text-muted-foreground">
+          So that reboots and updates don't alert. It starts when the device is marked offline (about {detectMinutes}{" "}
+          minutes after it was last seen). Mark devices as Watched in their edit panel; each can have its own grace
+          period.
+        </p>
+      </div>
+      {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
+      <div className="flex items-center justify-end gap-2">
+        {saved && !dirty && (
+          <span className="flex items-center gap-1 text-xs text-muted-foreground">
+            <Check className="size-3.5" /> Saved
+          </span>
+        )}
+        <Button type="submit" size="sm" disabled={!dirty || update.isPending}>
+          Save
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function Channels({ enabled }: { enabled: boolean }) {
+  const channels = useAlertChannels(enabled);
+  // `"new"`, a channel ID being edited, or null.
+  const [editing, setEditing] = useState<"new" | number | null>(null);
+
+  return (
+    <div className="space-y-3 border-t pt-4">
+      <div className="flex items-center justify-between">
+        <SectionTitle>Where to send them</SectionTitle>
+        {editing === null && (
+          <Button size="sm" variant="outline" onClick={() => setEditing("new")}>
+            <Plus /> Add channel
+          </Button>
+        )}
+      </div>
+      {channels.data?.length === 0 && editing !== "new" && (
+        <p className="text-sm text-muted-foreground">
+          No channels yet: alerts are only logged. Add an <a href="https://ntfy.sh" className="underline">ntfy</a> topic
+          or a <a href="https://gotify.net" className="underline">Gotify</a> server.
+        </p>
+      )}
+      {channels.error && <p className="text-sm text-destructive">{channels.error.message}</p>}
+      <ul className="space-y-2">
+        {channels.data?.map((c) =>
+          editing === c.id ? (
+            <li key={c.id}>
+              <ChannelForm channel={c} onDone={() => setEditing(null)} />
+            </li>
+          ) : (
+            <ChannelRow key={c.id} channel={c} onEdit={editing === null ? () => setEditing(c.id) : undefined} />
+          ),
+        )}
+      </ul>
+      {editing === "new" && <ChannelForm channel={null} onDone={() => setEditing(null)} />}
+    </div>
+  );
+}
+
+function ChannelRow({ channel: c, onEdit }: { channel: AlertChannel; onEdit?: () => void }) {
+  const test = useTestAlertChannel();
+  const remove = useDeleteAlertChannel();
+  const [confirm, setConfirm] = useState(false);
+
+  return (
+    <li className="rounded-lg border p-3">
+      <div className="flex items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="truncate text-sm font-medium">{c.name}</span>
+            <Badge variant="secondary">{kindItems[c.kind]}</Badge>
+            {!c.enabled && <Badge variant="outline">disabled</Badge>}
+          </div>
+          <p className="truncate text-xs text-muted-foreground" title={c.url}>
+            {c.url}
+            {c.topic && ` · topic ${c.topic}`}
+            {c.has_token && " · token set"}
+          </p>
+          <p className="text-xs text-muted-foreground">
+            {[c.new_devices && "New devices", c.watched_devices && "Watched down/up"].filter(Boolean).join(", ") ||
+              "No alerts routed here"}
+          </p>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => test.mutate(c.id)}
+          disabled={test.isPending}
+          title="Send a test message"
+        >
+          {test.isSuccess ? <Check /> : <Send />} Test
+        </Button>
+        {onEdit && (
+          <Button variant="ghost" size="icon-sm" onClick={onEdit} aria-label={`Edit ${c.name}`}>
+            <Pencil />
+          </Button>
+        )}
+        <Button
+          variant="ghost"
+          size="icon-sm"
+          className="text-destructive hover:text-destructive"
+          onClick={() => setConfirm(true)}
+          aria-label={`Delete ${c.name}`}
+        >
+          <Trash2 />
+        </Button>
+      </div>
+      {test.error && <p className="mt-1 text-xs text-destructive">{test.error.message}</p>}
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={(o) => {
+          setConfirm(o);
+          if (!o) remove.reset();
+        }}
+        title={`Delete "${c.name}"?`}
+        description="Alerts are no longer sent there."
+        onConfirm={() => remove.mutate(c.id, { onSuccess: () => setConfirm(false) })}
+        pending={remove.isPending}
+        error={remove.error?.message}
+      />
+    </li>
+  );
+}
+
+function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone: () => void }) {
+  const create = useCreateAlertChannel();
+  const update = useUpdateAlertChannel();
+  const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "ntfy");
+  const [name, setName] = useState(channel?.name ?? "");
+  const [url, setUrl] = useState(channel?.url ?? "");
+  const [topic, setTopic] = useState(channel?.topic ?? "");
+  const [token, setToken] = useState("");
+  const [removeToken, setRemoveToken] = useState(false);
+  const [enabled, setEnabled] = useState(channel?.enabled ?? true);
+  const [newDevices, setNewDevices] = useState(channel?.new_devices ?? true);
+  const [watched, setWatched] = useState(channel?.watched_devices ?? true);
+  const error = create.error ?? update.error;
+
+  const submit = handled(async (e: FormEvent) => {
+    e.preventDefault();
+    const fields = {
+      kind,
+      name: name.trim(),
+      url: url.trim(),
+      topic: kind === "ntfy" ? topic.trim() || null : null,
+      enabled,
+      new_devices: newDevices,
+      watched_devices: watched,
+    };
+    if (channel) {
+      // An empty token field keeps the stored token.
+      const tokenChange = token.trim() ? { token: token.trim() } : removeToken ? { token: null } : {};
+      await update.mutateAsync({ id: channel.id, body: { ...fields, ...tokenChange } });
+    } else {
+      await create.mutateAsync({ ...fields, token: token.trim() || null });
+    }
+    onDone();
+  });
+
+  const hasStoredToken = channel?.has_token && !removeToken;
+  const tokenLabel = kind === "ntfy" ? "Access token (optional)" : "Application token";
+
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-lg border bg-muted/40 p-3">
+      <div className="grid grid-cols-[8rem_1fr] gap-2">
+        <Field label="Service" htmlFor="channel-kind">
+          <Select items={kindItems} value={kind} onValueChange={(v) => v && setKind(v as ChannelKind)}>
+            <SelectTrigger id="channel-kind" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {Object.entries(kindItems).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        <Field label="Name" htmlFor="channel-name">
+          <Input id="channel-name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="My phone" />
+        </Field>
+      </div>
+      <Field label="Server URL" htmlFor="channel-url">
+        <Input
+          id="channel-url"
+          type="url"
+          required
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder={kind === "ntfy" ? "https://ntfy.sh" : "https://gotify.example.com"}
+        />
+      </Field>
+      {kind === "ntfy" && (
+        <Field label="Topic" htmlFor="channel-topic" hint="On a public server, pick a name that is hard to guess: anyone who knows it can read the alerts.">
+          <Input
+            id="channel-topic"
+            required
+            maxLength={64}
+            pattern="[A-Za-z0-9_\-]+"
+            value={topic}
+            onChange={(e) => setTopic(e.target.value)}
+            placeholder="lanlord-alerts"
+          />
+        </Field>
+      )}
+      <Field
+        label={tokenLabel}
+        htmlFor="channel-token"
+        hint={kind === "gotify" ? "Create an application in Gotify and copy its token." : "Needed if the topic is protected."}
+      >
+        <Input
+          id="channel-token"
+          type="password"
+          autoComplete="off"
+          required={kind === "gotify" && !hasStoredToken}
+          value={token}
+          onChange={(e) => setToken(e.target.value)}
+          placeholder={hasStoredToken ? "Stored; leave empty to keep it" : ""}
+        />
+        {channel?.has_token && kind === "ntfy" && !token && (
+          <CheckboxField checked={removeToken} onChange={setRemoveToken} label="Remove the stored token" />
+        )}
+      </Field>
+      <div className="space-y-2">
+        <CheckboxField checked={newDevices} onChange={setNewDevices} label="New-device alerts" />
+        <CheckboxField checked={watched} onChange={setWatched} label="Watched devices down/up" />
+        <CheckboxField checked={enabled} onChange={setEnabled} label="Enabled" />
+      </div>
+      {error && <p className="text-sm text-destructive">{error.message}</p>}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={onDone}>
+          Cancel
+        </Button>
+        <Button type="submit" size="sm" disabled={create.isPending || update.isPending}>
+          {channel ? "Save" : "Add"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function SectionTitle({ children }: { children: ReactNode }) {
+  return <h3 className="text-sm font-semibold">{children}</h3>;
+}
+
+function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={htmlFor}>{label}</Label>
+      {children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+function CheckboxField({
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={disabled ? "flex items-start gap-2.5 opacity-50" : "flex cursor-pointer items-start gap-2.5"}>
+      <Checkbox className="mt-0.5" checked={checked} disabled={disabled} onCheckedChange={(v) => onChange(v)} />
+      <span>
+        <span className="block text-sm font-medium">{label}</span>
+        {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+      </span>
+    </label>
+  );
+}

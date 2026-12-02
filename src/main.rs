@@ -5,6 +5,7 @@ use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 use lanlord::{
+    alerts::Alerter,
     api::{self, AppState},
     auth::Auth,
     config::Config,
@@ -65,11 +66,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let db = Db::connect(&config.database_url, password).await?;
     let live = Live::new();
     let metrics = Metrics::new();
+    let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone());
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
         live.clone(),
         metrics.clone(),
+        alerter.clone(),
     );
     lanlord::retention::start(db.clone(), live.clone());
     let auth = Auth::new(&config.auth, db.clone())?;
@@ -81,6 +84,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         live: live.clone(),
         metrics,
         auth,
+        alerter,
     });
 
     let listener = tokio::net::TcpListener::bind(config.listen)

@@ -24,6 +24,8 @@ pub enum Topic {
     Tags,
     /// API tokens (`/tokens`).
     Tokens,
+    /// Alert channels (`/alerts/channels`).
+    Alerts,
 }
 
 impl Topic {
@@ -35,6 +37,7 @@ impl Topic {
         Topic::Locations,
         Topic::Tags,
         Topic::Tokens,
+        Topic::Alerts,
     ];
 }
 

@@ -53,6 +53,7 @@ async fn new_known_and_offline() {
         SweepOutcome {
             seen: 2,
             new_devices: 1,
+            new_device_ids: out.new_device_ids.clone(),
             came_online: 1,
             went_offline: 0
         }
@@ -70,6 +71,7 @@ async fn new_known_and_offline() {
     );
     assert!(printer.first_seen.is_some());
     let new = devices.iter().find(|d| d.id != manual.id).unwrap();
+    assert_eq!(out.new_device_ids, [new.id]);
     assert_eq!(new.macs, ["bb:bb:bb:bb:bb:02"]);
     assert_eq!(new.name, None);
     assert!(new.online);

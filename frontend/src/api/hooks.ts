@@ -3,10 +3,12 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   api,
   unwrap,
+  type CreateAlertChannel,
   type CreateApiToken,
   type CreateDevice,
   type DeviceEvent,
   type EventKind,
+  type UpdateAlertChannel,
   type UpdateDevice,
   type UpdateSettings,
 } from "./client";
@@ -22,6 +24,7 @@ const keys = {
   tags: ["tags"] as const,
   me: ["me"] as const,
   tokens: ["tokens"] as const,
+  alerts: ["alerts"] as const,
 };
 
 export function useDevices() {
@@ -156,6 +159,48 @@ export function useDeleteApiToken() {
   return useMutation({
     mutationFn: (id: number) => unwrap(api.DELETE("/api/v1/tokens/{id}", { params: { path: { id } } })),
     onSuccess: () => qc.invalidateQueries({ queryKey: keys.tokens }),
+  });
+}
+
+/** Alert channels (admins only). */
+export function useAlertChannels(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.alerts,
+    queryFn: () => unwrap(api.GET("/api/v1/alerts/channels")),
+    enabled,
+  });
+}
+
+export function useCreateAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateAlertChannel) => unwrap(api.POST("/api/v1/alerts/channels", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.alerts }),
+  });
+}
+
+export function useUpdateAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: number; body: UpdateAlertChannel }) =>
+      unwrap(api.PATCH("/api/v1/alerts/channels/{id}", { params: { path: { id } }, body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.alerts }),
+  });
+}
+
+export function useDeleteAlertChannel() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => unwrap(api.DELETE("/api/v1/alerts/channels/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.alerts }),
+  });
+}
+
+/** Sends a test message; fails with the notification service's error. */
+export function useTestAlertChannel() {
+  return useMutation({
+    mutationFn: (id: number) =>
+      unwrap(api.POST("/api/v1/alerts/channels/{id}/test", { params: { path: { id } } })),
   });
 }
 

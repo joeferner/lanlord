@@ -6,6 +6,7 @@
 //! query code once per backend so both use their native types (`BOOLEAN`,
 //! `TIMESTAMPTZ` on Postgres).
 
+mod alerts;
 mod api_tokens;
 mod devices;
 mod events;
@@ -24,6 +25,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+pub use alerts::{AlertChannelFields, AlertChannelRow, WatchState};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{Device, DeviceChanges, NewDevice};
 pub use events::{DeviceEvent, EventFilter, EventKind};
@@ -143,6 +145,7 @@ impl Db {
                 "DELETE FROM settings",
                 "DELETE FROM sessions",
                 "DELETE FROM api_tokens",
+                "DELETE FROM alert_channels",
             ] {
                 sqlx::query(sql).execute(p).await?;
             }

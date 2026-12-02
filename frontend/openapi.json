@@ -10,6 +10,206 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/alerts/channels": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "List alert channels",
+        "description": "Needs the admin role.",
+        "operationId": "list_channels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AlertChannel"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Add an alert channel",
+        "operationId": "create_channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAlertChannel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertChannel"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/channels/{id}": {
+      "delete": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Delete an alert channel",
+        "operationId": "delete_channel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Update an alert channel",
+        "operationId": "update_channel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAlertChannel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AlertChannel"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/alerts/channels/{id}/test": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Send a test alert",
+        "description": "Sends a test message to the channel now, even if it is disabled.",
+        "operationId": "test_channel",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Channel ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Sent"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The notification service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices": {
       "get": {
         "tags": [
@@ -1024,6 +1224,72 @@
   },
   "components": {
     "schemas": {
+      "AlertChannel": {
+        "type": "object",
+        "description": "Where alerts are sent. The token is never returned.",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "enabled",
+          "url",
+          "has_token",
+          "new_devices",
+          "watched_devices",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "Disabled channels get no alerts (test messages still work)."
+          },
+          "has_token": {
+            "type": "boolean",
+            "description": "Whether a token is stored."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChannelKind"
+          },
+          "name": {
+            "type": "string",
+            "example": "Phone"
+          },
+          "new_devices": {
+            "type": "boolean",
+            "description": "Gets new-device alerts."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ntfy topic; `null` for Gotify.",
+            "example": "lanlord-alerts"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "url": {
+            "type": "string",
+            "description": "Server URL.",
+            "example": "https://ntfy.sh"
+          },
+          "watched_devices": {
+            "type": "boolean",
+            "description": "Gets down/up alerts of watched devices."
+          }
+        }
+      },
       "ApiToken": {
         "type": "object",
         "description": "An API token (without the secret, which is shown only at creation).",
@@ -1103,6 +1369,61 @@
           }
         }
       },
+      "ChannelKind": {
+        "type": "string",
+        "description": "Kinds of alert channels.",
+        "enum": [
+          "ntfy",
+          "gotify"
+        ]
+      },
+      "CreateAlertChannel": {
+        "type": "object",
+        "required": [
+          "name",
+          "kind",
+          "url"
+        ],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChannelKind"
+          },
+          "name": {
+            "type": "string",
+            "example": "Phone"
+          },
+          "new_devices": {
+            "type": "boolean"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ntfy access token (optional) or Gotify application token (required)."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ntfy topic (required for ntfy).",
+            "example": "lanlord-alerts"
+          },
+          "url": {
+            "type": "string",
+            "description": "Server URL, e.g. `https://ntfy.sh` or your Gotify server.",
+            "example": "https://ntfy.sh"
+          },
+          "watched_devices": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
       "CreateApiToken": {
         "type": "object",
         "required": [
@@ -1139,6 +1460,16 @@
           "macs"
         ],
         "properties": {
+          "alert_grace_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes the device may be offline before a down alert (watched\ndevices); omit or `null` to use the `alert_down_grace_minutes` setting.",
+            "maximum": 10080,
+            "minimum": 0
+          },
           "comments": {
             "type": [
               "string",
@@ -1254,6 +1585,15 @@
           "updated_at"
         ],
         "properties": {
+          "alert_grace_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes this device may be offline before a down alert; `null` uses\nthe `alert_down_grace_minutes` setting.",
+            "minimum": 0
+          },
           "comments": {
             "type": [
               "string",
@@ -1477,7 +1817,7 @@
         "properties": {
           "error": {
             "type": "string",
-            "description": "Machine-readable code: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `internal`.",
+            "description": "Machine-readable code: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `bad_gateway`, `internal`.",
             "example": "not_found"
           },
           "message": {
@@ -1738,9 +2078,28 @@
         "required": [
           "scan_interval_secs",
           "offline_after_sweeps",
-          "retention_days"
+          "retention_days",
+          "alert_new_devices",
+          "alert_ignore_random_mac",
+          "alert_down_grace_minutes"
         ],
         "properties": {
+          "alert_down_grace_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes a watched device must be offline before a down alert. Devices\ncan override it.",
+            "example": 10,
+            "maximum": 10080,
+            "minimum": 0
+          },
+          "alert_ignore_random_mac": {
+            "type": "boolean",
+            "description": "No new-device alerts for random/private (locally administered) MACs,\nwhich phones and laptops change now and then."
+          },
+          "alert_new_devices": {
+            "type": "boolean",
+            "description": "Send an alert when a device joins the network for the first time."
+          },
           "offline_after_sweeps": {
             "type": "integer",
             "format": "int32",
@@ -1805,13 +2164,84 @@
           "settings",
           "locations",
           "tags",
-          "tokens"
+          "tokens",
+          "alerts"
         ]
+      },
+      "UpdateAlertChannel": {
+        "type": "object",
+        "description": "Changes to a channel. Omitted fields are left as they are.",
+        "properties": {
+          "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChannelKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "new_devices": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to keep the stored token; `null` or `\"\"` removes it."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "watched_devices": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false
       },
       "UpdateDevice": {
         "type": "object",
         "description": "Changes to a device. Omitted fields are left as they are; `null` clears a field.",
         "properties": {
+          "alert_grace_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Minutes the device may be offline before a down alert; `null` uses\nthe `alert_down_grace_minutes` setting.",
+            "maximum": 10080,
+            "minimum": 0
+          },
           "comments": {
             "type": [
               "string",
@@ -1884,6 +2314,27 @@
         "type": "object",
         "description": "Changes to the settings; omitted fields are left as they are.",
         "properties": {
+          "alert_down_grace_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 10080,
+            "minimum": 0
+          },
+          "alert_ignore_random_mac": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "alert_new_devices": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "offline_after_sweeps": {
             "type": [
               "integer",
@@ -1938,6 +2389,10 @@
     }
   ],
   "tags": [
+    {
+      "name": "alerts",
+      "description": "Where alerts are sent (which alerts: see settings)"
+    },
     {
       "name": "devices",
       "description": "Devices seen on the network"

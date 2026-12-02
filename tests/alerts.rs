@@ -1,0 +1,455 @@
+//! Alerts end to end: the alert logic and the channels API, sending to a fake
+//! ntfy/Gotify server on localhost.
+
+use std::sync::{Arc, LazyLock, Mutex};
+
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    http::{HeaderMap, Request, StatusCode, Uri, header},
+};
+use chrono::{Duration, Utc};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use lanlord::{
+    alerts::{Alerter, Dispatcher},
+    api::AppState,
+    auth::Auth,
+    db::{AlertChannelFields, Db, NewDevice, SeenHost},
+    live::Live,
+    metrics::Metrics,
+    oui::Oui,
+    scan::Scanner,
+    web,
+};
+
+static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
+
+async fn db() -> Db {
+    match std::env::var("LANLORD_TEST_DATABASE_URL") {
+        Ok(url) => {
+            let db = Db::connect_with(&url, 2).await.unwrap();
+            db.reset_for_tests().await.unwrap();
+            db
+        }
+        Err(_) => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
+    }
+}
+
+/// A request the fake notification server received.
+#[derive(Debug, Clone)]
+struct Received {
+    path: String,
+    auth: Option<String>,
+    gotify_key: Option<String>,
+    body: Value,
+}
+
+/// A notification server that records what it gets. Paths containing
+/// `fail` answer 500.
+struct FakeServer {
+    url: String,
+    received: Arc<Mutex<Vec<Received>>>,
+}
+
+impl FakeServer {
+    async fn start() -> Self {
+        let received = Arc::new(Mutex::new(Vec::new()));
+        let log = received.clone();
+        let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
+            let log = log.clone();
+            async move {
+                let header = |name: &str| {
+                    headers
+                        .get(name)
+                        .and_then(|v| v.to_str().ok())
+                        .map(str::to_string)
+                };
+                log.lock().unwrap().push(Received {
+                    path: uri.path().to_string(),
+                    auth: header("authorization"),
+                    gotify_key: header("x-gotify-key"),
+                    body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+                });
+                if uri.path().contains("fail") {
+                    (StatusCode::INTERNAL_SERVER_ERROR, "boom")
+                } else {
+                    (StatusCode::OK, "{}")
+                }
+            }
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { url, received }
+    }
+
+    /// The requests received since the last call.
+    fn take(&self) -> Vec<Received> {
+        std::mem::take(&mut *self.received.lock().unwrap())
+    }
+}
+
+fn ntfy(url: &str) -> AlertChannelFields {
+    AlertChannelFields {
+        name: "ntfy".into(),
+        kind: "ntfy".into(),
+        enabled: true,
+        url: url.into(),
+        topic: Some("lan".into()),
+        token: Some("tk_secret".into()),
+        new_devices: true,
+        watched_devices: false,
+    }
+}
+
+fn gotify(url: &str) -> AlertChannelFields {
+    AlertChannelFields {
+        name: "gotify".into(),
+        kind: "gotify".into(),
+        enabled: true,
+        url: format!("{url}/gotify/"),
+        topic: None,
+        token: Some("app-token".into()),
+        new_devices: false,
+        watched_devices: true,
+    }
+}
+
+fn host(mac: &str, ip: &str) -> SeenHost {
+    SeenHost {
+        mac: mac.into(),
+        ip: ip.into(),
+    }
+}
+
+#[tokio::test]
+async fn new_device_alerts() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    let t0 = Utc::now();
+
+    // One vendor MAC (Apple), one random MAC.
+    let out = db
+        .apply_sweep(
+            &[
+                host("00:03:93:00:00:01", "10.0.0.2"),
+                host("da:00:00:00:00:02", "10.0.0.3"),
+            ],
+            t0,
+            3,
+        )
+        .await
+        .unwrap();
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 2, "only the ntfy channel takes new devices");
+    let first = &got[0];
+    assert_eq!(first.path, "/");
+    assert_eq!(first.auth.as_deref(), Some("Bearer tk_secret"));
+    assert_eq!(first.body["topic"], "lan");
+    assert_eq!(first.body["priority"], 3);
+    let title = first.body["title"].as_str().unwrap();
+    assert!(title.starts_with("New device: Apple"), "{title}");
+    let message = first.body["message"].as_str().unwrap();
+    assert!(message.contains("IP: 10.0.0.2"), "{message}");
+    assert!(
+        got[1].body["message"]
+            .as_str()
+            .unwrap()
+            .contains("random/private"),
+        "{:?}",
+        got[1].body
+    );
+
+    // Random MACs can be ignored.
+    let mut settings = db.settings().await.unwrap();
+    settings.alert_ignore_random_mac = true;
+    db.save_settings(&settings).await.unwrap();
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    assert_eq!(server.take().len(), 1);
+
+    // New-device alerts can be turned off.
+    settings.alert_new_devices = false;
+    db.save_settings(&settings).await.unwrap();
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    assert!(server.take().is_empty());
+
+    // Many at once: one summary.
+    settings.alert_new_devices = true;
+    db.save_settings(&settings).await.unwrap();
+    let hosts: Vec<_> = (10..15)
+        .map(|i| host(&format!("00:03:93:00:00:{i}"), &format!("10.0.0.{i}")))
+        .collect();
+    let out = db.apply_sweep(&hosts, t0, 3).await.unwrap();
+    assert_eq!(out.new_device_ids.len(), 5);
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["title"], "5 new devices");
+}
+
+#[tokio::test]
+async fn watched_down_and_up() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+
+    let mk = |name: &str, mac: &str, watched: bool, grace: Option<u32>| NewDevice {
+        name: Some(name.into()),
+        name_source: Some("user".into()),
+        macs: vec![mac.into()],
+        watched,
+        alert_grace_minutes: grace,
+        known: true,
+        ..Default::default()
+    };
+    db.create_device(mk("Printer", "aa:00:00:00:00:01", true, None))
+        .await
+        .unwrap();
+    db.create_device(mk("NAS", "aa:00:00:00:00:02", true, Some(0)))
+        .await
+        .unwrap();
+    db.create_device(mk("Phone", "aa:00:00:00:00:03", false, None))
+        .await
+        .unwrap();
+    // Watched but never seen: no alert.
+    db.create_device(mk("Spare", "aa:00:00:00:00:04", true, Some(0)))
+        .await
+        .unwrap();
+
+    let all = [
+        host("aa:00:00:00:00:01", "10.0.0.1"),
+        host("aa:00:00:00:00:02", "10.0.0.2"),
+        host("aa:00:00:00:00:03", "10.0.0.3"),
+    ];
+    let t0 = Utc::now() - Duration::hours(1);
+    db.apply_sweep(&all, t0, 1).await.unwrap();
+    d.check_watched(t0).await.unwrap();
+    assert!(server.take().is_empty(), "all up");
+
+    // Everything leaves; offline after 1 missed sweep, at t1.
+    let t1 = t0 + Duration::minutes(5);
+    db.apply_sweep(&[], t1, 1).await.unwrap();
+
+    // NAS has a grace of 0: alert right away. Printer waits 10 minutes.
+    d.check_watched(t1).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].path, "/gotify/message");
+    assert_eq!(got[0].gotify_key.as_deref(), Some("app-token"));
+    assert_eq!(got[0].body["title"], "NAS is down");
+    assert_eq!(got[0].body["priority"], 8);
+    assert!(
+        got[0].body["message"]
+            .as_str()
+            .unwrap()
+            .starts_with("Last seen 5 minutes ago."),
+        "{:?}",
+        got[0].body
+    );
+
+    d.check_watched(t1 + Duration::minutes(9)).await.unwrap();
+    assert!(
+        server.take().is_empty(),
+        "printer still in its grace period"
+    );
+    d.check_watched(t1 + Duration::minutes(10)).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["title"], "Printer is down");
+
+    // Not repeated.
+    d.check_watched(t1 + Duration::minutes(30)).await.unwrap();
+    assert!(server.take().is_empty());
+
+    // Printer comes back: up alert. NAS gets unwatched: forgotten quietly.
+    let nas = db
+        .list_devices()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|x| x.name.as_deref() == Some("NAS"))
+        .unwrap();
+    let mut changes = lanlord::db::DeviceChanges::from(&nas);
+    changes.watched = false;
+    db.update_device(nas.id, changes.clone()).await.unwrap();
+    let t2 = t1 + Duration::minutes(40);
+    db.apply_sweep(&all, t2, 1).await.unwrap();
+    d.check_watched(t2).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].body["title"], "Printer is back up");
+    assert_eq!(got[0].body["priority"], 5);
+
+    // NAS watched again and back online: no up alert (its down alert was forgotten).
+    changes.watched = true;
+    db.update_device(nas.id, changes).await.unwrap();
+    d.check_watched(t2).await.unwrap();
+    assert!(server.take().is_empty());
+
+    // A short drop within the grace period sends nothing, also not when it returns.
+    let t3 = t2 + Duration::minutes(5);
+    db.apply_sweep(&all[1..], t3, 1).await.unwrap();
+    d.check_watched(t3 + Duration::minutes(2)).await.unwrap();
+    db.apply_sweep(&all, t3 + Duration::minutes(5), 1)
+        .await
+        .unwrap();
+    d.check_watched(t3 + Duration::minutes(20)).await.unwrap();
+    assert!(server.take().is_empty());
+}
+
+async fn app(db: Db) -> Router {
+    web::router(AppState {
+        db: db.clone(),
+        scanner: Scanner::disabled(),
+        oui: OUI.clone(),
+        live: Live::new(),
+        metrics: Metrics::new(),
+        auth: Auth::none(),
+        alerter: Alerter::without_task(db, OUI.clone(), Metrics::new()),
+    })
+}
+
+async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(v) => {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, value)
+}
+
+#[tokio::test]
+async fn channels_api() {
+    let db = db().await;
+    let app = app(db).await;
+    let server = FakeServer::start().await;
+
+    for body in [
+        json!({"name": "x", "kind": "ntfy", "url": server.url}),
+        json!({"name": "x", "kind": "ntfy", "url": server.url, "topic": "has space"}),
+        json!({"name": "x", "kind": "gotify", "url": server.url}),
+        json!({"name": "x", "kind": "gotify", "url": "ftp://example.com", "token": "t"}),
+        json!({"name": " ", "kind": "gotify", "url": server.url, "token": "t"}),
+        json!({"name": "x", "kind": "email", "url": server.url}),
+    ] {
+        let (s, err) = call(&app, "POST", "/api/v1/alerts/channels", Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
+    }
+
+    let (s, ch) = call(
+        &app,
+        "POST",
+        "/api/v1/alerts/channels",
+        Some(json!({"name": " Phone ", "kind": "ntfy", "url": server.url, "topic": "lan"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(ch["name"], "Phone");
+    assert_eq!(ch["enabled"], true);
+    assert_eq!(ch["new_devices"], true);
+    assert_eq!(ch["watched_devices"], true);
+    assert_eq!(ch["has_token"], false);
+    let id = ch["id"].as_i64().unwrap();
+    let path = format!("/api/v1/alerts/channels/{id}");
+
+    // Setting a token; it is never returned.
+    let (s, ch) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"token": "tk_1", "new_devices": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["has_token"], true);
+    assert_eq!(ch["new_devices"], false);
+    assert!(ch.get("token").is_none());
+    // Omitting it keeps it.
+    let (_, ch) = call(&app, "PATCH", &path, Some(json!({"name": "Mobile"}))).await;
+    assert_eq!(ch["has_token"], true);
+
+    // Test message.
+    let (s, _) = call(&app, "POST", &format!("{path}/test"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].auth.as_deref(), Some("Bearer tk_1"));
+    assert_eq!(got[0].body["title"], "lanlord test alert");
+
+    // Failures are reported.
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"url": format!("{}/fail", server.url)})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, err) = call(&app, "POST", &format!("{path}/test"), None).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{err}");
+    assert!(err["message"].as_str().unwrap().contains("500"), "{err}");
+
+    // Switching to Gotify needs a token (it has one) and drops the topic.
+    let (s, ch) = call(&app, "PATCH", &path, Some(json!({"kind": "gotify"}))).await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["topic"], Value::Null);
+    let (s, _) = call(&app, "PATCH", &path, Some(json!({"token": null}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (_, list) = call(&app, "GET", "/api/v1/alerts/channels", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (s, _) = call(&app, "DELETE", &path, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = call(&app, "DELETE", &path, None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn device_grace_override() {
+    let db = db().await;
+    let app = app(db).await;
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:00:00:00:00:09"], "watched": true, "alert_grace_minutes": 30})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["alert_grace_minutes"], 30);
+    let path = format!("/api/v1/devices/{}", dev["id"]);
+    let (_, dev) = call(&app, "PATCH", &path, Some(json!({"comments": "x"}))).await;
+    assert_eq!(dev["alert_grace_minutes"], 30, "kept");
+    let (_, dev) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"alert_grace_minutes": null})),
+    )
+    .await;
+    assert_eq!(dev["alert_grace_minutes"], Value::Null);
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"alert_grace_minutes": 10081})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

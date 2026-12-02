@@ -1,0 +1,320 @@
+//! Alert channels: where alerts are sent. Which alerts are sent at all is in
+//! the runtime settings (`alert_*`).
+
+use axum::{Extension, extract::State, http::StatusCode};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use super::{
+    AppState, ErrorBody, clean,
+    error::{ApiError, ApiResult, Json, Path},
+    nullable,
+};
+use crate::{
+    alerts::{Alerter, ChannelKind},
+    auth::{Principal, Role},
+    db::{AlertChannelFields, AlertChannelRow, Db},
+};
+
+const MAX_NAME_LEN: usize = 100;
+
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new()
+        .routes(routes!(list_channels, create_channel))
+        .routes(routes!(update_channel, delete_channel))
+        .routes(routes!(test_channel))
+}
+
+/// Where alerts are sent. The token is never returned.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct AlertChannel {
+    pub id: i64,
+    #[schema(example = "Phone")]
+    pub name: String,
+    pub kind: ChannelKind,
+    /// Disabled channels get no alerts (test messages still work).
+    pub enabled: bool,
+    /// Server URL.
+    #[schema(example = "https://ntfy.sh")]
+    pub url: String,
+    /// ntfy topic; `null` for Gotify.
+    #[schema(example = "lanlord-alerts")]
+    pub topic: Option<String>,
+    /// Whether a token is stored.
+    pub has_token: bool,
+    /// Gets new-device alerts.
+    pub new_devices: bool,
+    /// Gets down/up alerts of watched devices.
+    pub watched_devices: bool,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl TryFrom<AlertChannelRow> for AlertChannel {
+    type Error = ApiError;
+
+    fn try_from(row: AlertChannelRow) -> ApiResult<Self> {
+        let kind = ChannelKind::parse(&row.kind).ok_or_else(|| {
+            anyhow::anyhow!("alert channel {} has unknown kind {:?}", row.id, row.kind)
+        })?;
+        Ok(Self {
+            id: row.id,
+            name: row.name,
+            kind,
+            enabled: row.enabled,
+            url: row.url,
+            topic: row.topic,
+            has_token: row.token.is_some(),
+            new_devices: row.new_devices,
+            watched_devices: row.watched_devices,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateAlertChannel {
+    #[schema(example = "Phone")]
+    name: String,
+    kind: ChannelKind,
+    /// Server URL, e.g. `https://ntfy.sh` or your Gotify server.
+    #[schema(example = "https://ntfy.sh")]
+    url: String,
+    /// ntfy topic (required for ntfy).
+    #[schema(example = "lanlord-alerts")]
+    topic: Option<String>,
+    /// ntfy access token (optional) or Gotify application token (required).
+    token: Option<String>,
+    #[serde(default = "default_true")]
+    enabled: bool,
+    #[serde(default = "default_true")]
+    new_devices: bool,
+    #[serde(default = "default_true")]
+    watched_devices: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Changes to a channel. Omitted fields are left as they are.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateAlertChannel {
+    name: Option<String>,
+    kind: Option<ChannelKind>,
+    url: Option<String>,
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    topic: Option<Option<String>>,
+    /// Omit to keep the stored token; `null` or `""` removes it.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    token: Option<Option<String>>,
+    enabled: Option<bool>,
+    new_devices: Option<bool>,
+    watched_devices: Option<bool>,
+}
+
+/// Channels hold secrets (tokens, and ntfy topics are often secret too), so
+/// only admins see them.
+fn ensure_admin(user: &Principal) -> ApiResult<()> {
+    if user.role < Role::Admin {
+        return Err(ApiError::Forbidden("this requires the admin role".into()));
+    }
+    Ok(())
+}
+
+/// Trims and checks the fields; returns them ready to store.
+fn validate(mut f: AlertChannelFields) -> ApiResult<AlertChannelFields> {
+    f.name = f.name.trim().to_string();
+    if f.name.is_empty() {
+        return Err(ApiError::BadRequest("name must not be empty".into()));
+    }
+    if f.name.chars().count() > MAX_NAME_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "name is longer than {MAX_NAME_LEN} characters"
+        )));
+    }
+    f.url = f.url.trim().to_string();
+    let url = url::Url::parse(&f.url)
+        .map_err(|_| ApiError::BadRequest(format!("invalid URL: {}", f.url)))?;
+    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+        return Err(ApiError::BadRequest(
+            "the URL must be http(s)://host…".into(),
+        ));
+    }
+    f.topic = clean(f.topic);
+    f.token = clean(f.token);
+    let kind = ChannelKind::parse(&f.kind).expect("kind comes from ChannelKind");
+    if kind != ChannelKind::Ntfy {
+        f.topic = None;
+    }
+    kind.validate(f.topic.as_deref(), f.token.as_deref())
+        .map_err(ApiError::BadRequest)?;
+    Ok(f)
+}
+
+/// List alert channels
+///
+/// Needs the admin role.
+#[utoipa::path(
+    get,
+    path = "/alerts/channels",
+    tag = "alerts",
+    responses((status = 200, body = Vec<AlertChannel>)),
+)]
+async fn list_channels(
+    State(db): State<Db>,
+    Extension(user): Extension<Principal>,
+) -> ApiResult<Json<Vec<AlertChannel>>> {
+    ensure_admin(&user)?;
+    let rows = db.list_alert_channels().await?;
+    Ok(Json(
+        rows.into_iter()
+            .map(AlertChannel::try_from)
+            .collect::<ApiResult<_>>()?,
+    ))
+}
+
+/// Add an alert channel
+#[utoipa::path(
+    post,
+    path = "/alerts/channels",
+    tag = "alerts",
+    request_body = CreateAlertChannel,
+    responses(
+        (status = 201, body = AlertChannel),
+        (status = 400, body = ErrorBody),
+    ),
+)]
+async fn create_channel(
+    State(db): State<Db>,
+    Json(req): Json<CreateAlertChannel>,
+) -> ApiResult<(StatusCode, Json<AlertChannel>)> {
+    let fields = validate(AlertChannelFields {
+        name: req.name,
+        kind: req.kind.as_str().into(),
+        enabled: req.enabled,
+        url: req.url,
+        topic: req.topic,
+        token: req.token,
+        new_devices: req.new_devices,
+        watched_devices: req.watched_devices,
+    })?;
+    let row = db.create_alert_channel(&fields).await?;
+    Ok((StatusCode::CREATED, Json(row.try_into()?)))
+}
+
+/// Update an alert channel
+#[utoipa::path(
+    patch,
+    path = "/alerts/channels/{id}",
+    tag = "alerts",
+    params(("id" = i64, Path, description = "Channel ID")),
+    request_body = UpdateAlertChannel,
+    responses(
+        (status = 200, body = AlertChannel),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn update_channel(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateAlertChannel>,
+) -> ApiResult<Json<AlertChannel>> {
+    let current = db
+        .get_alert_channel(id)
+        .await?
+        .ok_or_else(|| not_found(id))?;
+    let mut f = AlertChannelFields::from(&current);
+    if let Some(v) = req.name {
+        f.name = v;
+    }
+    if let Some(v) = req.kind {
+        f.kind = v.as_str().into();
+    }
+    if let Some(v) = req.url {
+        f.url = v;
+    }
+    if let Some(v) = req.topic {
+        f.topic = v;
+    }
+    if let Some(v) = req.token {
+        f.token = v;
+    }
+    if let Some(v) = req.enabled {
+        f.enabled = v;
+    }
+    if let Some(v) = req.new_devices {
+        f.new_devices = v;
+    }
+    if let Some(v) = req.watched_devices {
+        f.watched_devices = v;
+    }
+    let f = validate(f)?;
+    let row = db
+        .update_alert_channel(id, &f)
+        .await?
+        .ok_or_else(|| not_found(id))?;
+    Ok(Json(row.try_into()?))
+}
+
+/// Delete an alert channel
+#[utoipa::path(
+    delete,
+    path = "/alerts/channels/{id}",
+    tag = "alerts",
+    params(("id" = i64, Path, description = "Channel ID")),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn delete_channel(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    if db.delete_alert_channel(id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found(id))
+    }
+}
+
+/// Send a test alert
+///
+/// Sends a test message to the channel now, even if it is disabled.
+#[utoipa::path(
+    post,
+    path = "/alerts/channels/{id}/test",
+    tag = "alerts",
+    params(("id" = i64, Path, description = "Channel ID")),
+    responses(
+        (status = 204, description = "Sent"),
+        (status = 404, body = ErrorBody),
+        (status = 502, description = "The notification service failed", body = ErrorBody),
+    ),
+)]
+async fn test_channel(
+    State(db): State<Db>,
+    State(alerter): State<Alerter>,
+    Path(id): Path<i64>,
+) -> ApiResult<StatusCode> {
+    let channel = db
+        .get_alert_channel(id)
+        .await?
+        .ok_or_else(|| not_found(id))?;
+    alerter
+        .dispatcher()
+        .send_test(&channel)
+        .await
+        .map_err(|err| ApiError::BadGateway(format!("sending failed: {err:#}")))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn not_found(id: i64) -> ApiError {
+    ApiError::NotFound(format!("alert channel {id} not found"))
+}

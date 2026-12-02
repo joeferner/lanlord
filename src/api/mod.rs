@@ -2,6 +2,7 @@
 //!
 //! The React app uses this API too; there are no private endpoints.
 
+mod alerts;
 mod devices;
 mod error;
 mod events;
@@ -36,6 +37,7 @@ use utoipa_axum::router::OpenApiRouter;
 use std::sync::Arc;
 
 use crate::{
+    alerts::Alerter,
     auth::{self, Auth},
     db::Db,
     live::{Live, Topic},
@@ -56,6 +58,7 @@ pub struct AppState {
     pub live: Live,
     pub metrics: Metrics,
     pub auth: Auth,
+    pub alerter: Alerter,
 }
 
 #[derive(OpenApi)]
@@ -66,6 +69,7 @@ pub struct AppState {
         license(name = "MIT", identifier = "MIT"),
     ),
     tags(
+        (name = "alerts", description = "Where alerts are sent (which alerts: see settings)"),
         (name = "devices", description = "Devices seen on the network"),
         (name = "events", description = "Device history: presence and IP changes"),
         (name = "locations", description = "Places devices can be assigned to"),
@@ -154,6 +158,7 @@ fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(
         "/api/v1",
         OpenApiRouter::new()
+            .merge(alerts::router())
             .merge(devices::router())
             .merge(events::router())
             .merge(locations::router())
@@ -206,6 +211,7 @@ fn topics_for_path(path: &str) -> &'static [Topic] {
         // The scan interval moves the next sweep.
         "settings" => &[Settings, Scan],
         "tokens" => &[Tokens],
+        "alerts" => &[Alerts],
         "scan" => &[Scan],
         _ => &[],
     }

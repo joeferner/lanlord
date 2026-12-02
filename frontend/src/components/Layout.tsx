@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
-import { BookOpen, KeyRound, LogOut, Settings as SettingsIcon } from "lucide-react";
+import { Bell, BookOpen, KeyRound, LogOut, Settings as SettingsIcon } from "lucide-react";
 import { useMe, useServerInfo } from "@/api/hooks";
 import { useLiveConnected, useLiveUpdates } from "@/api/live";
+import { AlertsDialog } from "@/components/AlertsDialog";
 import { SettingsDialog } from "@/components/SettingsDialog";
 import { TokensDialog } from "@/components/TokensDialog";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +22,7 @@ export function Layout() {
   const live = useLiveConnected();
   const [showSettings, setShowSettings] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
+  const [showAlerts, setShowAlerts] = useState(false);
   const { pathname } = useLocation();
   // A device's page belongs to "Devices".
   const section = pathname.startsWith("/events") ? "events" : "devices";
@@ -48,6 +50,11 @@ export function Layout() {
             {me?.role === "admin" && (
               <Button variant="ghost" onClick={() => setShowTokens(true)}>
                 <KeyRound /> Tokens
+              </Button>
+            )}
+            {me?.role === "admin" && (
+              <Button variant="ghost" onClick={() => setShowAlerts(true)}>
+                <Bell /> Alerts
               </Button>
             )}
             {me?.role === "admin" && (
@@ -86,6 +93,7 @@ export function Layout() {
 
       <SettingsDialog open={showSettings} onOpenChange={setShowSettings} />
       <TokensDialog open={showTokens} onOpenChange={setShowTokens} />
+      <AlertsDialog open={showAlerts} onOpenChange={setShowAlerts} />
       <ScrollRestoration />
     </div>
   );

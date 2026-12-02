@@ -42,6 +42,14 @@ struct ChangeLabels {
     change: &'static str,
 }
 
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct AlertLabels {
+    /// Channel kind: `ntfy`, `gotify`.
+    channel: &'static str,
+    /// `ok` or `error`.
+    result: &'static str,
+}
+
 fn flag(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
@@ -61,6 +69,7 @@ struct Inner {
     new_devices: Counter,
     presence_changes: Family<ChangeLabels, Counter>,
     devices: Family<DeviceLabels, Gauge>,
+    alerts: Family<AlertLabels, Counter>,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -82,6 +91,7 @@ impl Metrics {
         let new_devices = Counter::default();
         let presence_changes = Family::<ChangeLabels, Counter>::default();
         let devices = Family::<DeviceLabels, Gauge>::default();
+        let alerts = Family::<AlertLabels, Counter>::default();
 
         registry.register(
             "build",
@@ -119,6 +129,11 @@ impl Metrics {
             "Devices, by status, whether they are known, and whether they are watched",
             devices.clone(),
         );
+        registry.register(
+            "alerts",
+            "Alert messages sent, by channel kind and result",
+            alerts.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -130,6 +145,7 @@ impl Metrics {
                 new_devices,
                 presence_changes,
                 devices,
+                alerts,
                 scrape: Mutex::new(()),
             }),
         }
@@ -156,6 +172,15 @@ impl Metrics {
             None => "error",
         };
         m.scans.get_or_create(&ScanLabels { result }).inc();
+    }
+
+    /// Counts one alert message sent to a channel of this kind.
+    pub fn record_alert(&self, channel: &'static str, ok: bool) {
+        let result = if ok { "ok" } else { "error" };
+        self.inner
+            .alerts
+            .get_or_create(&AlertLabels { channel, result })
+            .inc();
     }
 
     /// The metrics in OpenMetrics text format, with device counts read now.

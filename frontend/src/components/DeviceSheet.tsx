@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { History, Trash2 } from "lucide-react";
 import type { Device, DeviceType } from "@/api/client";
-import { useCreateDevice, useDeleteDevice, useUpdateDevice, handled } from "@/api/hooks";
+import { useCreateDevice, useDeleteDevice, useSettings, useUpdateDevice, handled } from "@/api/hooks";
 import { displayName, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
@@ -66,6 +66,9 @@ function DeviceForm({
   const [comments, setComments] = useState(device?.comments ?? "");
   const [staticIp, setStaticIp] = useState(device?.static_ip ?? false);
   const [watched, setWatched] = useState(device?.watched ?? false);
+  // Empty: the global grace period.
+  const [grace, setGrace] = useState(device?.alert_grace_minutes != null ? String(device.alert_grace_minutes) : "");
+  const { data: settings } = useSettings();
   // Devices added by hand are known; the API defaults to that too.
   const [known, setKnown] = useState(device?.known ?? true);
   const [tags, setTags] = useState<string[]>(device?.tags ?? []);
@@ -88,6 +91,7 @@ function DeviceForm({
       comments: comments.trim() || null,
       static_ip: staticIp,
       watched,
+      alert_grace_minutes: grace.trim() === "" ? null : Number(grace),
       known,
       tags,
       device_type: deviceType,
@@ -201,6 +205,23 @@ function DeviceForm({
           <CheckboxField checked={known} onChange={setKnown} label="Known" hint="You recognize this device. Unknown devices are flagged in the list." />
           <CheckboxField checked={staticIp} onChange={setStaticIp} label="Static IP" hint="The address is reserved for this device." />
           <CheckboxField checked={watched} onChange={setWatched} label="Watched" hint="Send alerts when this device goes down or comes back." />
+          {watched && (
+            <div className="space-y-1.5 pl-6.5">
+              <Label htmlFor="grace">Alert after offline for (minutes)</Label>
+              <Input
+                id="grace"
+                type="number"
+                min={0}
+                max={10080}
+                step={1}
+                className="w-40"
+                value={grace}
+                onChange={(e) => setGrace(e.target.value)}
+                placeholder={settings ? `Default (${settings.alert_down_grace_minutes})` : "Default"}
+              />
+              <p className="text-xs text-muted-foreground">Leave empty to use the default from Alerts.</p>
+            </div>
+          )}
         </div>
 
         {error && <p className="text-sm text-destructive">{error.message}</p>}

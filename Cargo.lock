@@ -1644,6 +1644,7 @@ dependencies = [
  "pnet_datalink",
  "pnet_packet",
  "prometheus-client",
+ "reqwest",
  "rust-embed",
  "serde",
  "serde_json",

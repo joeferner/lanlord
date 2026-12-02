@@ -4,6 +4,65 @@
  */
 
 export interface paths {
+    "/api/v1/alerts/channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List alert channels
+         * @description Needs the admin role.
+         */
+        get: operations["list_channels"];
+        put?: never;
+        /** Add an alert channel */
+        post: operations["create_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/alerts/channels/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete an alert channel */
+        delete: operations["delete_channel"];
+        options?: never;
+        head?: never;
+        /** Update an alert channel */
+        patch: operations["update_channel"];
+        trace?: never;
+    };
+    "/api/v1/alerts/channels/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send a test alert
+         * @description Sends a test message to the channel now, even if it is disabled.
+         */
+        post: operations["test_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices": {
         parameters: {
             query?: never;
@@ -324,6 +383,36 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Where alerts are sent. The token is never returned. */
+        AlertChannel: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Disabled channels get no alerts (test messages still work). */
+            enabled: boolean;
+            /** @description Whether a token is stored. */
+            has_token: boolean;
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["ChannelKind"];
+            /** @example Phone */
+            name: string;
+            /** @description Gets new-device alerts. */
+            new_devices: boolean;
+            /**
+             * @description ntfy topic; `null` for Gotify.
+             * @example lanlord-alerts
+             */
+            topic?: string | null;
+            /** Format: date-time */
+            updated_at: string;
+            /**
+             * @description Server URL.
+             * @example https://ntfy.sh
+             */
+            url: string;
+            /** @description Gets down/up alerts of watched devices. */
+            watched_devices: boolean;
+        };
         /** @description An API token (without the secret, which is shown only at creation). */
         ApiToken: {
             /** Format: date-time */
@@ -358,6 +447,31 @@ export interface components {
         Change: {
             topics: components["schemas"]["Topic"][];
         };
+        /**
+         * @description Kinds of alert channels.
+         * @enum {string}
+         */
+        ChannelKind: "ntfy" | "gotify";
+        CreateAlertChannel: {
+            enabled?: boolean;
+            kind: components["schemas"]["ChannelKind"];
+            /** @example Phone */
+            name: string;
+            new_devices?: boolean;
+            /** @description ntfy access token (optional) or Gotify application token (required). */
+            token?: string | null;
+            /**
+             * @description ntfy topic (required for ntfy).
+             * @example lanlord-alerts
+             */
+            topic?: string | null;
+            /**
+             * @description Server URL, e.g. `https://ntfy.sh` or your Gotify server.
+             * @example https://ntfy.sh
+             */
+            url: string;
+            watched_devices?: boolean;
+        };
         CreateApiToken: {
             /**
              * Format: int32
@@ -374,6 +488,12 @@ export interface components {
         };
         /** @description A device added by hand, e.g. one that is rarely online. */
         CreateDevice: {
+            /**
+             * Format: int32
+             * @description Minutes the device may be offline before a down alert (watched
+             *     devices); omit or `null` to use the `alert_down_grace_minutes` setting.
+             */
+            alert_grace_minutes?: number | null;
             comments?: string | null;
             device_type?: components["schemas"]["DeviceType"] | null;
             /** @example 192.168.1.20 */
@@ -414,6 +534,12 @@ export interface components {
         DatabaseKind: "sqlite" | "postgres";
         /** @description A device on the network, identified by one or more MAC addresses. */
         Device: {
+            /**
+             * Format: int32
+             * @description Minutes this device may be offline before a down alert; `null` uses
+             *     the `alert_down_grace_minutes` setting.
+             */
+            alert_grace_minutes?: number | null;
             comments?: string | null;
             /** Format: date-time */
             created_at: string;
@@ -486,7 +612,7 @@ export interface components {
         ErrorBody: {
             /**
              * @description Machine-readable code: `bad_request`, `unauthorized`, `forbidden`,
-             *     `not_found`, `conflict`, `internal`.
+             *     `not_found`, `conflict`, `bad_gateway`, `internal`.
              * @example not_found
              */
             error: string;
@@ -601,6 +727,20 @@ export interface components {
         Settings: {
             /**
              * Format: int32
+             * @description Minutes a watched device must be offline before a down alert. Devices
+             *     can override it.
+             * @example 10
+             */
+            alert_down_grace_minutes: number;
+            /**
+             * @description No new-device alerts for random/private (locally administered) MACs,
+             *     which phones and laptops change now and then.
+             */
+            alert_ignore_random_mac: boolean;
+            /** @description Send an alert when a device joins the network for the first time. */
+            alert_new_devices: boolean;
+            /**
+             * Format: int32
              * @description A device goes offline after missing this many sweeps in a row.
              * @example 3
              */
@@ -640,9 +780,27 @@ export interface components {
          * @description A kind of data that changed. Clients refetch what they show of it.
          * @enum {string}
          */
-        Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens";
+        Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens" | "alerts";
+        /** @description Changes to a channel. Omitted fields are left as they are. */
+        UpdateAlertChannel: {
+            enabled?: boolean | null;
+            kind?: components["schemas"]["ChannelKind"] | null;
+            name?: string | null;
+            new_devices?: boolean | null;
+            /** @description Omit to keep the stored token; `null` or `""` removes it. */
+            token?: string | null;
+            topic?: string | null;
+            url?: string | null;
+            watched_devices?: boolean | null;
+        };
         /** @description Changes to a device. Omitted fields are left as they are; `null` clears a field. */
         UpdateDevice: {
+            /**
+             * Format: int32
+             * @description Minutes the device may be offline before a down alert; `null` uses
+             *     the `alert_down_grace_minutes` setting.
+             */
+            alert_grace_minutes?: number | null;
             comments?: string | null;
             device_type?: components["schemas"]["DeviceType"] | null;
             /** @description Mark the device as recognized (or not). */
@@ -670,6 +828,10 @@ export interface components {
         /** @description Changes to the settings; omitted fields are left as they are. */
         UpdateSettings: {
             /** Format: int32 */
+            alert_down_grace_minutes?: number | null;
+            alert_ignore_random_mac?: boolean | null;
+            alert_new_devices?: boolean | null;
+            /** Format: int32 */
             offline_after_sweeps?: number | null;
             /** Format: int32 */
             retention_days?: number | null;
@@ -685,6 +847,165 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_channels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"][];
+                };
+            };
+        };
+    };
+    create_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAlertChannel"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    update_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAlertChannel"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AlertChannel"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Channel ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The notification service failed */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
     list_devices: {
         parameters: {
             query?: {

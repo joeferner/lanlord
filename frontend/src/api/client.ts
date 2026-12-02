@@ -21,6 +21,10 @@ export type Me = components["schemas"]["Me"];
 export type Role = components["schemas"]["Role"];
 export type ApiToken = components["schemas"]["ApiToken"];
 export type CreateApiToken = components["schemas"]["CreateApiToken"];
+export type AlertChannel = components["schemas"]["AlertChannel"];
+export type CreateAlertChannel = components["schemas"]["CreateAlertChannel"];
+export type UpdateAlertChannel = components["schemas"]["UpdateAlertChannel"];
+export type ChannelKind = components["schemas"]["ChannelKind"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
 export const api = createClient<paths>({ baseUrl: "/" });

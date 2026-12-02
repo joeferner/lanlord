@@ -232,7 +232,15 @@ We build this in small, usable steps. Each phase ends with something that runs.
      `/api/v1/tokens` (list, create, revoke) needs an admin session, not a token. A request with a token is judged
      by the token alone; token requests skip the cross-origin check. UI: Tokens dialog in the header (admins).
 5. **Alerts**
-   - New-device and watched up/down alerts with grace period; ntfy and Gotify notifiers; alert settings UI.
+   - [x] New-device and watched up/down alerts with grace period; ntfy and Gotify notifiers; alert settings UI.
+     Settings `alert_new_devices`, `alert_ignore_random_mac` (no new-device alerts for random MACs) and
+     `alert_down_grace_minutes` (default 10, counted from when the device is marked offline; per-device override
+     `alert_grace_minutes`). More than 3 new devices in one sweep send one summary. Down alerts are sent once and
+     stored on the device (`down_alerted`), so restarts neither repeat them nor lose the up alert; unwatching a
+     device forgets it. Checked after every sweep and every 30 s. Channels (`/api/v1/alerts/channels`, admins
+     only; tokens write-only): ntfy or Gotify behind the `Notifier` trait, each enabled or not and routed to
+     new-device and/or watched alerts, with a test button (`POST …/{id}/test`). `lanlord_alerts_total` metric.
+     UI: Alerts dialog in the header, grace override in the device edit panel.
 6. **Deco integration**
    - `RouterIntegration` trait, Deco client (port of the unofficial API), name auto-fill, static IP from reservations.
 7. **Passive discovery**

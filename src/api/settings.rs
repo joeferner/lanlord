@@ -37,6 +37,10 @@ pub struct UpdateSettings {
     offline_after_sweeps: Option<u32>,
     #[schema(minimum = 1, maximum = 3650)]
     retention_days: Option<u32>,
+    alert_new_devices: Option<bool>,
+    alert_ignore_random_mac: Option<bool>,
+    #[schema(minimum = 0, maximum = 10080)]
+    alert_down_grace_minutes: Option<u32>,
 }
 
 /// Update settings
@@ -67,6 +71,15 @@ async fn update_settings(
     }
     if let Some(v) = req.retention_days {
         settings.retention_days = v;
+    }
+    if let Some(v) = req.alert_new_devices {
+        settings.alert_new_devices = v;
+    }
+    if let Some(v) = req.alert_ignore_random_mac {
+        settings.alert_ignore_random_mac = v;
+    }
+    if let Some(v) = req.alert_down_grace_minutes {
+        settings.alert_down_grace_minutes = v;
     }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;

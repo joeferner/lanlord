@@ -19,6 +19,7 @@ use tokio::{sync::mpsc, time::Duration};
 use utoipa::ToSchema;
 
 use crate::{
+    alerts::Alerter,
     config::ScanConfig,
     db::{Db, SeenHost},
     live::{Live, Topic},
@@ -89,7 +90,7 @@ impl Scanner {
     }
 
     /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled` is off.
-    pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) -> Self {
+    pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, alerter: Alerter) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
             return Self::disabled();
@@ -102,7 +103,15 @@ impl Scanner {
             })),
             commands: Some(tx),
         };
-        tokio::spawn(run(db, cfg, scanner.status.clone(), rx, live, metrics));
+        tokio::spawn(run(
+            db,
+            cfg,
+            scanner.status.clone(),
+            rx,
+            live,
+            metrics,
+            alerter,
+        ));
         scanner
     }
 
@@ -139,10 +148,11 @@ async fn run(
     mut rx: mpsc::UnboundedReceiver<Command>,
     live: Live,
     metrics: Metrics,
+    alerter: Alerter,
 ) {
     loop {
         let started = Instant::now();
-        sweep_once(&db, &cfg, &status, &live, &metrics).await;
+        sweep_once(&db, &cfg, &status, &live, &metrics, &alerter).await;
 
         let mut next = started + interval(&db).await;
         loop {
@@ -175,6 +185,7 @@ async fn sweep_once(
     status: &RwLock<ScanStatus>,
     live: &Live,
     metrics: &Metrics,
+    alerter: &Alerter,
 ) {
     status.write().unwrap().running = true;
     live.notify(&[Topic::Scan]);
@@ -202,6 +213,8 @@ async fn sweep_once(
                 offline = outcome.went_offline,
                 "sweep finished in {duration_ms} ms"
             );
+            alerter.new_devices(outcome.new_device_ids.clone());
+            alerter.check();
             ScanSummary {
                 started_at,
                 duration_ms,

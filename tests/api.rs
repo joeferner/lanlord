@@ -16,7 +16,8 @@ use tower::ServiceExt;
 use std::sync::{Arc, LazyLock};
 
 use lanlord::{
-    api::AppState, auth::Auth, db::Db, live::Live, metrics::Metrics, oui::Oui, scan::Scanner, web,
+    alerts::Alerter, api::AppState, auth::Auth, db::Db, live::Live, metrics::Metrics, oui::Oui,
+    scan::Scanner, web,
 };
 
 static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
@@ -41,12 +42,13 @@ async fn app_with_live(live: Live) -> Router {
         None => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
     };
     web::router(AppState {
-        db,
+        db: db.clone(),
         scanner: Scanner::disabled(),
         oui: OUI.clone(),
         live,
         metrics: Metrics::new(),
         auth: Auth::none(),
+        alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
     })
 }
 
@@ -348,24 +350,32 @@ async fn settings_api() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         settings,
-        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90})
+        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90,
+               "alert_new_devices": true, "alert_ignore_random_mac": false,
+               "alert_down_grace_minutes": 10})
     );
 
     let (s, settings) = call(
         &app,
         "PATCH",
         "/api/v1/settings",
-        Some(json!({"scan_interval_secs": 120})),
+        Some(
+            json!({"scan_interval_secs": 120, "alert_new_devices": false,
+                    "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0}),
+        ),
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{settings}");
     assert_eq!(
         settings,
-        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90})
+        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90,
+               "alert_new_devices": false, "alert_ignore_random_mac": true,
+               "alert_down_grace_minutes": 0})
     );
 
     for body in [
         json!({"scan_interval_secs": 5}),
+        json!({"alert_down_grace_minutes": 10081}),
         json!({"offline_after_sweeps": 0}),
         json!({"retention_days": 0}),
         json!({"nope": 1}),

@@ -22,6 +22,7 @@ use tower::ServiceExt;
 use url::Url;
 
 use lanlord::{
+    alerts::Alerter,
     api::AppState,
     auth::Auth,
     config::{AuthConfig, AuthMode, OidcConfig},
@@ -182,6 +183,7 @@ async fn app(viewer_group: &str) -> TestApp {
         live: Live::new(),
         metrics: Metrics::new(),
         auth,
+        alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
     });
     TestApp { app, provider, db }
 }
@@ -503,12 +505,13 @@ async fn callback_needs_the_login_cookie() {
 async fn mode_none_is_admin() {
     let db = Db::connect_with("sqlite::memory:", 1).await.unwrap();
     let app = web::router(AppState {
-        db,
+        db: db.clone(),
         scanner: Scanner::disabled(),
         oui: OUI.clone(),
         live: Live::new(),
         metrics: Metrics::new(),
         auth: Auth::none(),
+        alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
     });
     let res = call(&app, "GET", "/api/v1/me", None, None).await;
     assert_eq!(
@@ -704,5 +707,15 @@ async fn api_token_validation_and_expiry() {
     let res = login(&t, "/", json!({"groups": ["lanlord-viewers"]}), None).await;
     let viewer = res.cookie("lanlord_session").unwrap();
     let res = call(&t.app, "GET", "/api/v1/tokens", Some(&viewer), None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+    // Nor alert channels (they hold tokens and secret topics).
+    let res = call(
+        &t.app,
+        "GET",
+        "/api/v1/alerts/channels",
+        Some(&viewer),
+        None,
+    )
+    .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
 }
