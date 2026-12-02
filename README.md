@@ -129,7 +129,9 @@ The backend serves the API and the web UI on port 8686. The ARP sweep needs raw-
 the devcontainer user does not have, and `setcap` has to be repeated after every build. The script does both:
 
 ```sh
-scripts/run-dev.sh             # cargo build + sudo setcap + run; arguments are passed through
+scripts/run-dev.sh             # cargo build + sudo setcap + run; lanlord arguments go after --; see --help
+scripts/run-dev.sh --postgres  # ... against the Postgres from compose.yaml (started if needed)
+scripts/run-dev.sh --oidc      # ... with OIDC login through a local Authentik (started if needed)
 ```
 
 Plain `cargo run` works too, but every sweep fails with a permission error, shown in the UI. That's fine when you only
@@ -182,6 +184,16 @@ schema change needs a migration for **both**. To develop against Postgres, start
 docker compose up -d
 LANLORD_DATABASE_URL=postgres://lanlord:lanlord@localhost:5432/lanlord cargo run
 ```
+
+### Login and API tokens
+
+`compose.yaml` also has an Authentik under the `oidc` profile, set up by a blueprint with a lanlord application and
+three users (username = password): `admin` (in `lanlord-admins`), `viewer` (in `lanlord-viewers`) and `outsider` (in
+no group, so refused). `scripts/run-dev.sh --oidc` starts it and sets the `LANLORD_AUTH__*` variables; the first start
+takes a minute or two. Open <http://localhost:8686/>, log in, and create API tokens under **Tokens**. Authentik's own
+admin UI is at <http://localhost:9000/> (`akadmin` / `akadmin`). With the Vite dev server, set
+`LANLORD_AUTH__OIDC__REDIRECT_URL=http://localhost:5173/auth/callback` (also registered). Everything here is for
+development only: its secrets are public. `docker compose --profile oidc down -v` removes it with its data.
 
 ### Tests and checks
 
