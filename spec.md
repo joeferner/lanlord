@@ -159,7 +159,7 @@ The project is intended to be **public** so others can use it: nothing may be ha
   image contains only one artifact. Tailwind CSS with shadcn/ui components on Base UI primitives (copied into the repo,
   accessible dialogs/selects/menus), TanStack Query for data fetching, `openapi-fetch` + `openapi-typescript` for the
   generated API client. (TanStack Table can be added when the device list needs more than sorting and filtering.)
-- **Packet capture / ARP**: `pnet` or raw sockets for ARP; raw UDP listeners for mDNS (own DNS parser: only A/PTR/SRV/TXT are needed), SSDP and DHCP.
+- **Packet capture / ARP**: `pnet` or raw sockets for ARP; UDP listeners for mDNS (own DNS parser: only A/PTR/SRV/TXT are needed) and SSDP; a filtered packet socket for DHCP.
 - **OUI database**: IEEE OUI list bundled at build time and refreshable.
 
 ## Development Environment
@@ -289,11 +289,21 @@ We build this in small, usable steps. Each phase ends with something that runs.
      none) and the type guess. `GET /api/v1/devices/{id}/upnp`; UPnP card on the device page; runtime setting
      `ssdp_enabled`; metrics `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total{result}`. The UPnP
      description fetch moved here from phase 8; Rescan can force one later.
-   - DHCP fingerprinting listeners
-   - merge devices (random MACs).
+   - [x] DHCP fingerprinting. A packet socket (`AF_PACKET`, `CAP_NET_RAW` as for ARP) on the scan interface with a
+     classic BPF filter for unfragmented IPv4 UDP to port 67 sees the DISCOVER/REQUEST/INFORM messages clients
+     broadcast (not the DHCP server's replies, not unicast renewals). Matched by `chaddr`. Stored per MAC (no foreign
+     key: the first DISCOVER comes before the sweep) in `dhcp_clients`: options 12, 60, 55, 81, 50, the option codes
+     in order, message type and count; unchanged messages written at most every 10 minutes; pruned with the
+     retention setting. Option 12 (or 81's first label) is the `dhcp` name candidate unless it looks generated;
+     synced when the message changes and after sweeps that add devices. OS guess from the vendor class (`MSFT`,
+     `android-dhcp-N`, `dhcpcd-…:<os>-…:<arch>:<hardware>`, `udhcp`) or an exact parameter list (Windows, macOS, iOS,
+     dhclient, NetworkManager, lwIP); `Device.os`; feeds the type guess after mDNS. `GET
+     /api/v1/devices/{id}/dhcp`; DHCP card; runtime setting `dhcp_enabled`; metric `lanlord_dhcp_messages_total`.
+   - [ ] merge devices (random MACs).
 8. **Active introspection**
-   - Job queue, nmap `-O -sV`, SNMP, results on the device page, Rescan button.
+   - [ ] Job queue, nmap `-O -sV`, SNMP, results on the device page, Rescan button.
 9. **CSV Export**
+   - [ ] Export device list to CSV
 
 # Out of Scope (v1)
 

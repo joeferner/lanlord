@@ -104,6 +104,28 @@ export interface paths {
         patch: operations["update_device"];
         trace?: never;
     };
+    "/api/v1/devices/{id}/dhcp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * DHCP details of a device
+         * @description The DHCP messages its MACs broadcast (latest per MAC): host name, vendor
+         *     class, parameter request list (its fingerprint) and the operating system
+         *     guessed from them. Empty if none was seen.
+         */
+        get: operations["get_device_dhcp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}/events": {
         parameters: {
             query?: never;
@@ -643,6 +665,11 @@ export interface components {
             name_source?: string | null;
             online: boolean;
             /**
+             * @description Operating system guessed from its DHCP fingerprint, e.g. `Windows`,
+             *     `Android 14`, `iOS`.
+             */
+            os?: string | null;
+            /**
              * @description At least one MAC is random/private (locally administered): the device
              *     may show up again under a new MAC, as a new device.
              */
@@ -687,6 +714,39 @@ export interface components {
          * @enum {string}
          */
         DeviceType: "router" | "access_point" | "switch" | "computer" | "laptop" | "phone" | "tablet" | "tv" | "media_player" | "speaker" | "smart_home" | "camera" | "printer" | "nas" | "server" | "game_console" | "wearable" | "other";
+        /** @description What a device's DHCP client says about it. */
+        DhcpClient: {
+            /** Format: date-time */
+            first_seen: string;
+            /** @description Option 81: fully qualified domain name. */
+            fqdn?: string | null;
+            /** @description Option 12: the host name the client sends. */
+            hostname?: string | null;
+            /** Format: date-time */
+            last_seen: string;
+            mac: string;
+            /** @description Type of the latest message: `DISCOVER`, `REQUEST`, ... */
+            message_type: string;
+            /**
+             * Format: int64
+             * @description Messages seen.
+             */
+            messages: number;
+            /** @description The option codes of its latest message, in order. */
+            option_codes?: string | null;
+            /** @description Operating system guessed from the vendor class or parameter list. */
+            os?: string | null;
+            /** @description What `os` is based on: `vendor class` or `parameter list`. */
+            os_basis?: string | null;
+            /**
+             * @description Option 55: the options the client asks for, in its order
+             *     (`1,3,6,15,...`). Characteristic of its operating system.
+             */
+            parameter_list?: string | null;
+            requested_ip?: string | null;
+            /** @description Option 60, e.g. `MSFT 5.0`, `android-dhcp-14`. */
+            vendor_class?: string | null;
+        };
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
             /**
@@ -952,6 +1012,11 @@ export interface components {
             /** @description Send an alert when a device joins the network for the first time. */
             alert_new_devices: boolean;
             /**
+             * @description Watch the DHCP messages clients broadcast: host names and operating
+             *     systems (fingerprints).
+             */
+            dhcp_enabled: boolean;
+            /**
              * @description Listen for mDNS (Bonjour) announcements and ask devices for their
              *     host names and services: names, models and kinds of device.
              */
@@ -1058,6 +1123,7 @@ export interface components {
             alert_down_grace_minutes?: number | null;
             alert_ignore_random_mac?: boolean | null;
             alert_new_devices?: boolean | null;
+            dhcp_enabled?: boolean | null;
             mdns_enabled?: boolean | null;
             /** Format: int32 */
             offline_after_sweeps?: number | null;
@@ -1433,6 +1499,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_device_dhcp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DhcpClient"][];
                 };
             };
             404: {

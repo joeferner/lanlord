@@ -82,6 +82,7 @@ struct Inner {
     ssdp_announcements: Counter,
     upnp_fetches: Family<ScanLabels, Counter>,
     mdns_responses: Counter,
+    dhcp_messages: Counter,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -108,6 +109,7 @@ impl Metrics {
         let ssdp_announcements = Counter::default();
         let upnp_fetches = Family::<ScanLabels, Counter>::default();
         let mdns_responses = Counter::default();
+        let dhcp_messages = Counter::default();
 
         registry.register(
             "build",
@@ -170,6 +172,11 @@ impl Metrics {
             "mDNS responses (announcements and answers) received from the subnet",
             mdns_responses.clone(),
         );
+        registry.register(
+            "dhcp_messages",
+            "DHCP client messages (DISCOVER, REQUEST, ...) seen on the subnet",
+            dhcp_messages.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -186,6 +193,7 @@ impl Metrics {
                 ssdp_announcements,
                 upnp_fetches,
                 mdns_responses,
+                dhcp_messages,
                 scrape: Mutex::new(()),
             }),
         }
@@ -234,6 +242,10 @@ impl Metrics {
 
     pub fn record_ssdp_announcement(&self) {
         self.inner.ssdp_announcements.inc();
+    }
+
+    pub fn record_dhcp_message(&self) {
+        self.inner.dhcp_messages.inc();
     }
 
     pub fn record_mdns_response(&self) {

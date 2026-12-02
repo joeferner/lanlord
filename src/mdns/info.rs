@@ -108,7 +108,7 @@ pub fn best_name(services: &[ServiceInfo], hostnames: &[&str]) -> Option<String>
 }
 
 /// Host names some systems pick themselves rather than a person.
-fn meaningful_hostname(h: &str) -> bool {
+pub fn meaningful_hostname(h: &str) -> bool {
     let lower = h.to_ascii_lowercase();
     !looks_like_id(h)
         && ![

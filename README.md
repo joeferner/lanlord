@@ -170,6 +170,20 @@ unless it looks like a serial number or ID. The device page lists host names, se
 (Google Cast `md`, Apple model identifiers, printers' `usb_MDL`) and services (printing, HomeKit, Matter) help guess
 the device type. Turn it off in Settings (`mdns_enabled`).
 
+### DHCP fingerprints
+
+Devices broadcast a DHCP request when they join or reconnect. lanlord is not the DHCP server; it only watches these
+requests (a raw socket on the scan interface with a kernel filter for UDP port 67: the same permission as the ARP
+sweep, no privileged port, and no clash with a DHCP server on the same host). Requests carry the device's MAC, so they
+are matched by MAC, and one that arrives before the sweep finds the device is used once it does.
+
+The host name a device sends names devices you have not named (after the router's name, before mDNS and UPnP), unless
+it looks generated (`android-1a2b…`). The vendor class (`MSFT 5.0`, `android-dhcp-14`, `dhcpcd-…:Raspberry Pi`) and
+the list of options the client asks for (each DHCP client asks in its own order) give the operating system: Windows,
+macOS, iOS, Android, Linux and microcontrollers (lwIP) are recognized; other lists are shown but not guessed. The OS
+appears in the device details and helps guess the device type. Lease renewals go to the router directly and are not
+seen. Turn it off in Settings (`dhcp_enabled`).
+
 ### Health and metrics
 
 - `/healthz`: the process is up (liveness).
@@ -177,7 +191,7 @@ the device type. Turn it off in Settings (`mdns_enabled`).
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
-  `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total` and `lanlord_mdns_responses_total`. The chart can create a Prometheus
+  `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total`, `lanlord_mdns_responses_total` and `lanlord_dhcp_messages_total`. The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -349,6 +363,7 @@ src/
   router/       router integrations (RouterIntegration trait; deco/: TP-Link Deco client)
   ssdp/         SSDP listener and search, UPnP device descriptions
   mdns/         mDNS listener and queries, names and models from DNS-SD records
+  dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
   retention.rs  hourly pruning of old history
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -356,7 +371,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device) and mDNS tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS and DHCP tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows

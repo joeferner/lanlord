@@ -88,6 +88,12 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             metrics.clone(),
         ),
     };
+    lanlord::dhcp::start(
+        db.clone(),
+        config.scan.clone(),
+        live.clone(),
+        metrics.clone(),
+    );
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),

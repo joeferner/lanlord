@@ -14,7 +14,10 @@ use super::{
     nullable,
 };
 use crate::{
-    db::{Db, Device, DeviceChanges, MdnsDetails, NewDevice, RouterDetails, Settings, UpnpDevice},
+    db::{
+        Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice, RouterDetails, Settings,
+        UpnpDevice,
+    },
     device_type::{self, DeviceType},
     mac,
     oui::Oui,
@@ -34,7 +37,7 @@ fn enrich(oui: &Oui, mut device: Device) -> Device {
         device.name.as_deref(),
         device.model.as_deref(),
         device.upnp_device_type.as_deref(),
-        device.mdns_type_hint,
+        &[device.mdns_type_hint, device.os_type_hint],
         &[device.vendor.as_deref(), device.manufacturer.as_deref()],
     );
     device.device_type = device.device_type_user.or(device.device_type_inferred);
@@ -48,6 +51,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_device_upnp))
         .routes(routes!(get_device_mdns))
         .routes(routes!(get_device_router))
+        .routes(routes!(get_device_dhcp))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -203,6 +207,31 @@ async fn get_device_router(
         return Err(not_found(id));
     }
     Ok(Json(db.router_details(id).await?))
+}
+
+/// DHCP details of a device
+///
+/// The DHCP messages its MACs broadcast (latest per MAC): host name, vendor
+/// class, parameter request list (its fingerprint) and the operating system
+/// guessed from them. Empty if none was seen.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/dhcp",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = Vec<DhcpClient>),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_device_dhcp(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<DhcpClient>>> {
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    Ok(Json(db.dhcp_clients(id).await?))
 }
 
 /// A device added by hand, e.g. one that is rarely online.

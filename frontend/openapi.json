@@ -474,6 +474,51 @@
         }
       }
     },
+    "/api/v1/devices/{id}/dhcp": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "DHCP details of a device",
+        "description": "The DHCP messages its MACs broadcast (latest per MAC): host name, vendor\nclass, parameter request list (its fingerprint) and the operating system\nguessed from them. Empty if none was seen.",
+        "operationId": "get_device_dhcp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DhcpClient"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/{id}/events": {
       "get": {
         "tags": [
@@ -1848,6 +1893,13 @@
           "online": {
             "type": "boolean"
           },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Operating system guessed from its DHCP fingerprint, e.g. `Windows`,\n`Android 14`, `iOS`."
+          },
           "random_mac": {
             "type": "boolean",
             "description": "At least one MAC is random/private (locally administered): the device\nmay show up again under a new MAC, as a new device."
@@ -1958,6 +2010,94 @@
           "wearable",
           "other"
         ]
+      },
+      "DhcpClient": {
+        "type": "object",
+        "description": "What a device's DHCP client says about it.",
+        "required": [
+          "mac",
+          "message_type",
+          "messages",
+          "first_seen",
+          "last_seen"
+        ],
+        "properties": {
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "fqdn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Option 81: fully qualified domain name."
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Option 12: the host name the client sends."
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mac": {
+            "type": "string"
+          },
+          "message_type": {
+            "type": "string",
+            "description": "Type of the latest message: `DISCOVER`, `REQUEST`, ..."
+          },
+          "messages": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Messages seen."
+          },
+          "option_codes": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The option codes of its latest message, in order."
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Operating system guessed from the vendor class or parameter list."
+          },
+          "os_basis": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What `os` is based on: `vendor class` or `parameter list`."
+          },
+          "parameter_list": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Option 55: the options the client asks for, in its order\n(`1,3,6,15,...`). Characteristic of its operating system."
+          },
+          "requested_ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "vendor_class": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Option 60, e.g. `MSFT 5.0`, `android-dhcp-14`."
+          }
+        }
       },
       "ErrorBody": {
         "type": "object",
@@ -2609,7 +2749,8 @@
           "alert_ignore_random_mac",
           "alert_down_grace_minutes",
           "ssdp_enabled",
-          "mdns_enabled"
+          "mdns_enabled",
+          "dhcp_enabled"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -2627,6 +2768,10 @@
           "alert_new_devices": {
             "type": "boolean",
             "description": "Send an alert when a device joins the network for the first time."
+          },
+          "dhcp_enabled": {
+            "type": "boolean",
+            "description": "Watch the DHCP messages clients broadcast: host names and operating\nsystems (fingerprints)."
           },
           "mdns_enabled": {
             "type": "boolean",
@@ -2867,6 +3012,12 @@
             ]
           },
           "alert_new_devices": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "dhcp_enabled": {
             "type": [
               "boolean",
               "null"

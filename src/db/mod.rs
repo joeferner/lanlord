@@ -9,6 +9,7 @@
 mod alerts;
 mod api_tokens;
 mod devices;
+mod dhcp;
 mod events;
 mod locations;
 mod mdns;
@@ -32,6 +33,7 @@ use sqlx::{
 pub use alerts::{AlertChannelFields, AlertChannelRow, WatchState};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{Device, DeviceChanges, NewDevice};
+pub use dhcp::DhcpClient;
 pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
@@ -152,6 +154,7 @@ impl Db {
                 "DELETE FROM mdns_services",
                 "DELETE FROM router_clients",
                 "DELETE FROM router_nodes",
+                "DELETE FROM dhcp_clients",
                 "DELETE FROM tags",
                 "DELETE FROM device_macs",
                 "DELETE FROM devices",

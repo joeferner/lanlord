@@ -29,6 +29,7 @@ pub async fn prune(db: &Db) -> sqlx::Result<u64> {
     let days = db.settings().await?.retention_days;
     let cutoff = Utc::now() - chrono::Duration::days(days.into());
     let deleted = db.prune_events(cutoff).await?;
+    db.prune_dhcp(cutoff).await?;
     if deleted > 0 {
         tracing::info!(deleted, "pruned events older than {days} days");
     }

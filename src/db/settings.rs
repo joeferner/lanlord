@@ -32,6 +32,9 @@ pub struct Settings {
     /// Listen for mDNS (Bonjour) announcements and ask devices for their
     /// host names and services: names, models and kinds of device.
     pub mdns_enabled: bool,
+    /// Watch the DHCP messages clients broadcast: host names and operating
+    /// systems (fingerprints).
+    pub dhcp_enabled: bool,
 }
 
 impl Default for Settings {
@@ -45,6 +48,7 @@ impl Default for Settings {
             alert_down_grace_minutes: 10,
             ssdp_enabled: true,
             mdns_enabled: true,
+            dhcp_enabled: true,
         }
     }
 }

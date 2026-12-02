@@ -43,6 +43,7 @@ pub struct UpdateSettings {
     alert_down_grace_minutes: Option<u32>,
     ssdp_enabled: Option<bool>,
     mdns_enabled: Option<bool>,
+    dhcp_enabled: Option<bool>,
 }
 
 /// Update settings
@@ -88,6 +89,9 @@ async fn update_settings(
     }
     if let Some(v) = req.mdns_enabled {
         settings.mdns_enabled = v;
+    }
+    if let Some(v) = req.dhcp_enabled {
+        settings.dhcp_enabled = v;
     }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;

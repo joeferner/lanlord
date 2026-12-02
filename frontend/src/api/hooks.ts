@@ -62,6 +62,14 @@ export function useDeviceRouter(id: number) {
   });
 }
 
+/** The DHCP messages a device's MACs broadcast (latest per MAC). */
+export function useDeviceDhcp(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "dhcp"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/dhcp", { params: { path: { id } } })),
+  });
+}
+
 /** The host names and services a device announced over mDNS. */
 export function useDeviceMdns(id: number) {
   return useQuery({

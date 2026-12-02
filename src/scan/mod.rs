@@ -391,6 +391,10 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
     let outcome = db
         .apply_sweep(&hosts, now, settings.offline_after_sweeps)
         .await?;
+    // New devices may have sent DHCP messages before the sweep found them.
+    if !outcome.new_device_ids.is_empty() {
+        db.sync_dhcp_names(None).await?;
+    }
     // After the sweep, so that devices it created get their names too
     // (before new-device alerts go out).
     if let Some(snapshot) = snapshot {

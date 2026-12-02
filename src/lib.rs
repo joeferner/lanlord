@@ -4,6 +4,7 @@ pub mod auth;
 pub mod config;
 pub mod db;
 pub mod device_type;
+pub mod dhcp;
 pub mod live;
 pub mod mac;
 pub mod mdns;

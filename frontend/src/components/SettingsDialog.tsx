@@ -34,6 +34,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [retention, setRetention] = useState(String(settings.retention_days));
   const [ssdp, setSsdp] = useState(settings.ssdp_enabled);
   const [mdns, setMdns] = useState(settings.mdns_enabled);
+  const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -43,6 +44,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       retention_days: Number(retention),
       ssdp_enabled: ssdp,
       mdns_enabled: mdns,
+      dhcp_enabled: dhcp,
     });
     onDone();
   });
@@ -86,6 +88,16 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           <span className="block text-xs text-muted-foreground">
             Collects the host names and services devices announce, and asks them after every scan: names of Macs, Google and
             AirPlay speakers, printers, …
+          </span>
+        </span>
+      </label>
+      <label className="flex cursor-pointer items-start gap-2.5">
+        <Checkbox className="mt-0.5" checked={dhcp} onCheckedChange={(v) => setDhcp(v)} />
+        <span>
+          <span className="block text-sm font-medium">Watch DHCP requests</span>
+          <span className="block text-xs text-muted-foreground">
+            Reads the host name and fingerprint devices send when they join the network, to name them and guess their operating
+            system.
           </span>
         </span>
       </label>

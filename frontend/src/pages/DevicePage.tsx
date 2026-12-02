@@ -1,11 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Check, Eye, Pencil, Pin, Shuffle } from "lucide-react";
-import { ApiError, type Device, type DeviceEvent, type MdnsService, type UpnpDevice } from "@/api/client";
+import { ApiError, type Device, type DeviceEvent, type DhcpClient, type MdnsService, type UpnpDevice } from "@/api/client";
 import {
   useAllDeviceEvents,
   useCanEdit,
   useDevice,
+  useDeviceDhcp,
   useDeviceEvents,
   useDeviceMdns,
   useDeviceRouter,
@@ -97,6 +98,7 @@ function DeviceDetail({ device }: { device: Device }) {
         <IpHistoryCard device={device} />
         <TimelineCard device={device} className="lg:col-span-2" />
         <RouterCard device={device} className="lg:col-span-3" />
+        <DhcpCard device={device} className="lg:col-span-3" />
         <UpnpCard device={device} className="lg:col-span-3" />
         <MdnsCard device={device} className="lg:col-span-3" />
       </div>
@@ -147,6 +149,7 @@ function DetailsCard({ device }: { device: Device }) {
           </Item>
           <Item label="Vendor">{device.vendor ?? device.manufacturer ?? "—"}</Item>
           {device.model && <Item label="Model">{device.model}</Item>}
+          {device.os && <Item label="OS">{device.os}</Item>}
           <Item label="Location">{device.location_name ?? "—"}</Item>
           {device.tags.length > 0 && (
             <Item label="Tags">
@@ -659,5 +662,113 @@ function RawJson({ label, json }: { label: string; json: string }) {
       <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{label}</summary>
       <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-relaxed">{pretty}</pre>
     </details>
+  );
+}
+
+/** Common DHCP option codes (RFC 2132 and later), for the fingerprint tooltip. */
+const dhcpOptions: Record<number, string> = {
+  1: "subnet mask",
+  2: "time offset",
+  3: "router",
+  6: "DNS servers",
+  12: "host name",
+  15: "domain name",
+  26: "MTU",
+  28: "broadcast address",
+  31: "router discovery",
+  33: "static routes",
+  42: "NTP servers",
+  43: "vendor specific",
+  44: "NetBIOS name servers",
+  46: "NetBIOS node type",
+  47: "NetBIOS scope",
+  50: "requested address",
+  51: "lease time",
+  53: "message type",
+  54: "server",
+  55: "parameter list",
+  57: "maximum message size",
+  58: "renewal time",
+  59: "rebinding time",
+  60: "vendor class",
+  61: "client ID",
+  81: "FQDN",
+  95: "LDAP",
+  108: "IPv6-only preferred",
+  114: "captive portal",
+  119: "domain search",
+  121: "classless routes",
+  249: "classless routes (Microsoft)",
+  252: "proxy auto-config",
+};
+
+function DhcpCard({ device, className }: { device: Device; className?: string }) {
+  const { data: clients, error } = useDeviceDhcp(device.id);
+  const { data: settings } = useSettings();
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>DHCP</CardTitle>
+        <CardDescription>What the device sends when it asks for an address</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-6 md:grid-cols-2">
+        {error && <p className="text-sm text-destructive">{error.message}</p>}
+        {clients?.length === 0 && (
+          <NothingAnnounced off={settings?.dhcp_enabled === false} setting="Watch DHCP requests">
+            No DHCP request from this device seen yet. Devices send one when they join or reconnect; renewals go to the router
+            directly and are not seen.
+          </NothingAnnounced>
+        )}
+        {clients?.map((c) => (
+          <DhcpClientInfo key={c.mac} client={c} />
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+function DhcpClientInfo({ client: c }: { client: DhcpClient }) {
+  return (
+    <dl className="grid min-w-0 grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+      {c.os && (
+        <Item label="OS">
+          {c.os} <span className="text-muted-foreground">(from its {c.os_basis})</span>
+        </Item>
+      )}
+      {c.hostname && <Item label="Host name">{c.hostname}</Item>}
+      {c.fqdn && c.fqdn !== c.hostname && <Item label="FQDN">{c.fqdn}</Item>}
+      {c.vendor_class && (
+        <Item label="Vendor class">
+          <span className="font-mono text-xs">{c.vendor_class}</span>
+        </Item>
+      )}
+      {c.parameter_list && (
+        <Item label="Fingerprint">
+          <span className="font-mono text-xs break-all" title="Options the client asks for, in its order">
+            {c.parameter_list.split(",").map((code, i) => (
+              <span key={i} title={dhcpOptions[Number(code)] ?? `option ${code}`}>
+                {i > 0 && ","}
+                {code}
+              </span>
+            ))}
+          </span>
+        </Item>
+      )}
+      {c.requested_ip && (
+        <Item label="Asked for">
+          <span className="font-mono text-xs">{c.requested_ip}</span>
+        </Item>
+      )}
+      <Item label="Last message">
+        {c.message_type} <span title={fullDate(c.last_seen)}>{timeAgo(c.last_seen)}</span>
+        <span className="text-muted-foreground">
+          {" "}
+          · {c.messages} {c.messages === 1 ? "message" : "messages"} since {timeAgo(c.first_seen)}
+        </span>
+      </Item>
+      <Item label="MAC">
+        <span className="font-mono text-xs">{c.mac}</span>
+      </Item>
+    </dl>
   );
 }

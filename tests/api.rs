@@ -352,7 +352,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90,
                "alert_new_devices": true, "alert_ignore_random_mac": false,
-               "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true})
+               "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true})
     );
 
     let (s, settings) = call(
@@ -370,7 +370,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90,
                "alert_new_devices": false, "alert_ignore_random_mac": true,
-               "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true})
+               "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true})
     );
 
     for body in [
@@ -864,6 +864,16 @@ async fn upnp_details_and_setting() {
     assert_eq!(router, json!({"client": null, "node": null}));
     let (s, _) = call(&app, "GET", "/api/v1/devices/999999/router", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, dhcp) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/dhcp", d["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(dhcp, json!([]));
+    assert_eq!(d["os"], Value::Null);
     assert!(d.get("mdns_type_hint").is_none(), "internal field");
 
     let (_, settings) = call(&app, "GET", "/api/v1/settings", None).await;
