@@ -11,8 +11,10 @@ mod api_tokens;
 mod devices;
 mod events;
 mod locations;
+mod mdns;
 mod presence;
 mod router;
+mod router_details;
 mod sessions;
 mod settings;
 mod tags;
@@ -32,8 +34,10 @@ pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{Device, DeviceChanges, NewDevice};
 pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
+pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
 pub use presence::{SeenHost, SweepOutcome};
 pub use router::{NAME_SOURCES, RouterOutcome};
+pub use router_details::{RouterClientInfo, RouterDetails, RouterNodeInfo};
 pub use sessions::Session;
 pub use settings::Settings;
 pub use tags::Tag;
@@ -144,6 +148,10 @@ impl Db {
                 "DELETE FROM device_tags",
                 "DELETE FROM mac_names",
                 "DELETE FROM upnp_devices",
+                "DELETE FROM mdns_hosts",
+                "DELETE FROM mdns_services",
+                "DELETE FROM router_clients",
+                "DELETE FROM router_nodes",
                 "DELETE FROM tags",
                 "DELETE FROM device_macs",
                 "DELETE FROM devices",

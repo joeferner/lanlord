@@ -81,6 +81,7 @@ struct Inner {
     router_polls: Family<RouterLabels, Counter>,
     ssdp_announcements: Counter,
     upnp_fetches: Family<ScanLabels, Counter>,
+    mdns_responses: Counter,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -106,6 +107,7 @@ impl Metrics {
         let router_polls = Family::<RouterLabels, Counter>::default();
         let ssdp_announcements = Counter::default();
         let upnp_fetches = Family::<ScanLabels, Counter>::default();
+        let mdns_responses = Counter::default();
 
         registry.register(
             "build",
@@ -163,6 +165,11 @@ impl Metrics {
             "UPnP device description fetches, by result",
             upnp_fetches.clone(),
         );
+        registry.register(
+            "mdns_responses",
+            "mDNS responses (announcements and answers) received from the subnet",
+            mdns_responses.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -178,6 +185,7 @@ impl Metrics {
                 router_polls,
                 ssdp_announcements,
                 upnp_fetches,
+                mdns_responses,
                 scrape: Mutex::new(()),
             }),
         }
@@ -226,6 +234,10 @@ impl Metrics {
 
     pub fn record_ssdp_announcement(&self) {
         self.inner.ssdp_announcements.inc();
+    }
+
+    pub fn record_mdns_response(&self) {
+        self.inner.mdns_responses.inc();
     }
 
     pub fn record_upnp_fetch(&self, ok: bool) {

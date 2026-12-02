@@ -14,14 +14,15 @@ use super::{
     nullable,
 };
 use crate::{
-    db::{Db, Device, DeviceChanges, NewDevice, Settings, UpnpDevice},
+    db::{Db, Device, DeviceChanges, MdnsDetails, NewDevice, RouterDetails, Settings, UpnpDevice},
     device_type::{self, DeviceType},
     mac,
     oui::Oui,
 };
 
 /// Fills in what is derived rather than stored: the vendor from the MACs and
-/// the guessed device type (also from what the device reports over UPnP).
+/// the guessed device type (also from what the device reports over UPnP and
+/// mDNS).
 fn enrich(oui: &Oui, mut device: Device) -> Device {
     device.vendor = device
         .macs
@@ -33,6 +34,7 @@ fn enrich(oui: &Oui, mut device: Device) -> Device {
         device.name.as_deref(),
         device.model.as_deref(),
         device.upnp_device_type.as_deref(),
+        device.mdns_type_hint,
         &[device.vendor.as_deref(), device.manufacturer.as_deref()],
     );
     device.device_type = device.device_type_user.or(device.device_type_inferred);
@@ -44,6 +46,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(list_devices, create_device))
         .routes(routes!(get_device, update_device, delete_device))
         .routes(routes!(get_device_upnp))
+        .routes(routes!(get_device_mdns))
+        .routes(routes!(get_device_router))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -150,6 +154,55 @@ async fn get_device_upnp(
         return Err(not_found(id));
     }
     Ok(Json(db.upnp_devices(id).await?))
+}
+
+/// mDNS details of a device
+///
+/// The host names and DNS-SD services (Bonjour) the device announced, with
+/// their TXT records. Empty lists if it announced none.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/mdns",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = MdnsDetails),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_device_mdns(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<MdnsDetails>> {
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    Ok(Json(db.mdns_details(id).await?))
+}
+
+/// Router details of a device
+///
+/// What the router (e.g. a Deco mesh) reported about the device in its
+/// latest poll: its name there, how and where it is connected, its address
+/// reservation, and, for the router's own units, model, role and firmware.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/router",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = RouterDetails),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_device_router(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<RouterDetails>> {
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    Ok(Json(db.router_details(id).await?))
 }
 
 /// A device added by hand, e.g. one that is rarely online.

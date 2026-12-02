@@ -352,7 +352,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90,
                "alert_new_devices": true, "alert_ignore_random_mac": false,
-               "alert_down_grace_minutes": 10, "ssdp_enabled": true})
+               "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true})
     );
 
     let (s, settings) = call(
@@ -370,7 +370,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90,
                "alert_new_devices": false, "alert_ignore_random_mac": true,
-               "alert_down_grace_minutes": 0, "ssdp_enabled": true})
+               "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true})
     );
 
     for body in [
@@ -842,6 +842,29 @@ async fn upnp_details_and_setting() {
     assert_eq!(list, json!([]));
     let (s, _) = call(&app, "GET", "/api/v1/devices/999999/upnp", None).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, mdns) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/mdns", d["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(mdns, json!({"hosts": [], "services": []}));
+    let (s, _) = call(&app, "GET", "/api/v1/devices/999999/mdns", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, router) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/router", d["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(router, json!({"client": null, "node": null}));
+    let (s, _) = call(&app, "GET", "/api/v1/devices/999999/router", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert!(d.get("mdns_type_hint").is_none(), "internal field");
 
     let (_, settings) = call(&app, "GET", "/api/v1/settings", None).await;
     assert_eq!(settings["ssdp_enabled"], true);
@@ -854,4 +877,13 @@ async fn upnp_details_and_setting() {
     .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(settings["ssdp_enabled"], false);
+    assert_eq!(settings["mdns_enabled"], true);
+    let (_, settings) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"mdns_enabled": false})),
+    )
+    .await;
+    assert_eq!(settings["mdns_enabled"], false);
 }

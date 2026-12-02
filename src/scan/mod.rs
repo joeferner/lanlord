@@ -26,13 +26,14 @@ use crate::{
     config::ScanConfig,
     db::{Db, SeenHost},
     live::{Live, Topic},
+    mdns::Mdns,
     metrics::{Metrics, SweepCounts},
     router::{RouterIntegration, RouterSnapshot},
     ssdp::Ssdp,
 };
 
 /// How long a router poll may take before the sweep goes on without it.
-const ROUTER_TIMEOUT: Duration = Duration::from_secs(90);
+const ROUTER_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// The state of the scanner, as shown in the UI.
 #[derive(Debug, Clone, Default, Serialize, ToSchema)]
@@ -125,7 +126,7 @@ impl Scanner {
         db: Db,
         cfg: ScanConfig,
         router: Option<Arc<dyn RouterIntegration>>,
-        ssdp: Ssdp,
+        discovery: Discovery,
         live: Live,
         metrics: Metrics,
         alerter: Alerter,
@@ -159,7 +160,7 @@ impl Scanner {
             db,
             cfg,
             router,
-            ssdp,
+            discovery,
             status: scanner.status.clone(),
             live,
             metrics,
@@ -195,13 +196,34 @@ impl Scanner {
     }
 }
 
+/// The passive listeners, asked to look actively after every successful
+/// sweep so that new devices are described soon.
+#[derive(Clone)]
+pub struct Discovery {
+    pub ssdp: Ssdp,
+    pub mdns: Mdns,
+}
+
+impl Discovery {
+    pub fn disabled() -> Self {
+        Self {
+            ssdp: Ssdp::disabled(),
+            mdns: Mdns::disabled(),
+        }
+    }
+
+    fn after_sweep(&self) {
+        self.ssdp.search();
+        self.mdns.query();
+    }
+}
+
 /// What the scanner task works with.
 struct Ctx {
     db: Db,
     cfg: ScanConfig,
     router: Option<Arc<dyn RouterIntegration>>,
-    /// Searched after every successful sweep, so new devices get described.
-    ssdp: Ssdp,
+    discovery: Discovery,
     status: Arc<RwLock<ScanStatus>>,
     live: Live,
     metrics: Metrics,
@@ -277,7 +299,7 @@ async fn sweep_once(ctx: &Ctx) {
             );
             alerter.new_devices(outcome.new_device_ids.clone());
             alerter.check();
-            ctx.ssdp.search();
+            ctx.discovery.after_sweep();
             ScanSummary {
                 started_at,
                 duration_ms,
@@ -372,15 +394,15 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
     // After the sweep, so that devices it created get their names too
     // (before new-device alerts go out).
     if let Some(snapshot) = snapshot {
-        let names: Vec<(String, String)> = snapshot
-            .clients
-            .iter()
-            .flatten()
-            .filter_map(|c| Some((c.mac.clone(), c.name.clone()?)))
-            .collect();
+        let unit_prefix = match ctx.router.as_ref().map(|r| r.kind()) {
+            Some("deco") => "Deco",
+            _ => "Router",
+        };
+        let names = snapshot.names(unit_prefix);
         let changed = db
-            .apply_router(&names, snapshot.reserved_macs.as_deref(), now)
+            .apply_router(&names, snapshot.reserved_macs().as_deref(), now)
             .await?;
+        db.record_router_details(&snapshot, now).await?;
         if changed.renamed > 0 || changed.static_ip_changed > 0 {
             tracing::info!(
                 renamed = changed.renamed,
@@ -413,7 +435,7 @@ async fn poll_router(ctx: &Ctx) -> Option<RouterSnapshot> {
             let clients = snapshot.clients.as_deref();
             rs.clients = clients.map(|c| c.len() as u32);
             rs.online = clients.map(|c| c.iter().filter(|c| c.online).count() as u32);
-            rs.reservations = snapshot.reserved_macs.as_ref().map(|m| m.len() as u32);
+            rs.reservations = snapshot.reservations.as_ref().map(|m| m.len() as u32);
             rs.error = if snapshot.problems.is_empty() {
                 None
             } else {

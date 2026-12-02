@@ -11,10 +11,11 @@ use lanlord::{
     config::Config,
     db::Db,
     live::Live,
+    mdns::Mdns,
     metrics::Metrics,
     oui::Oui,
     router,
-    scan::Scanner,
+    scan::{Discovery, Scanner},
     ssdp::Ssdp,
     web,
 };
@@ -73,17 +74,25 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if let Some(r) = &router {
         tracing::info!("router integration: {}", r.kind());
     }
-    let ssdp = Ssdp::start(
-        db.clone(),
-        config.scan.clone(),
-        live.clone(),
-        metrics.clone(),
-    );
+    let discovery = Discovery {
+        ssdp: Ssdp::start(
+            db.clone(),
+            config.scan.clone(),
+            live.clone(),
+            metrics.clone(),
+        ),
+        mdns: Mdns::start(
+            db.clone(),
+            config.scan.clone(),
+            live.clone(),
+            metrics.clone(),
+        ),
+    };
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
         router,
-        ssdp,
+        discovery,
         live.clone(),
         metrics.clone(),
         alerter.clone(),

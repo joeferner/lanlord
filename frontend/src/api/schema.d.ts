@@ -124,6 +124,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/mdns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * mDNS details of a device
+         * @description The host names and DNS-SD services (Bonjour) the device announced, with
+         *     their TXT records. Empty lists if it announced none.
+         */
+        get: operations["get_device_mdns"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/router": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Router details of a device
+         * @description What the router (e.g. a Deco mesh) reported about the device in its
+         *     latest poll: its name there, how and where it is connected, its address
+         *     reservation, and, for the router's own units, model, role and firmware.
+         */
+        get: operations["get_device_router"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}/upnp": {
         parameters: {
             query?: never;
@@ -590,9 +633,9 @@ export interface components {
             location_name?: string | null;
             /** @description MAC addresses, lowercase and colon-separated. */
             macs: string[];
-            /** @description Manufacturer the device reports over UPnP. */
+            /** @description Manufacturer the device reports over UPnP or mDNS. */
             manufacturer?: string | null;
-            /** @description Model the device reports over UPnP (model name and number). */
+            /** @description Model the device reports over UPnP (model name and number) or mDNS. */
             model?: string | null;
             /** @description Display name; `null` if no name is known. */
             name?: string | null;
@@ -686,6 +729,43 @@ export interface components {
             /** @example Living room */
             name: string;
         };
+        /** @description What a device announces over mDNS. */
+        MdnsDetails: {
+            /** @description Host names, most recently seen first. */
+            hosts: components["schemas"]["MdnsHost"][];
+            /** @description Service instances, by service type then name. */
+            services: components["schemas"]["MdnsService"][];
+        };
+        MdnsHost: {
+            /** Format: date-time */
+            first_seen: string;
+            /** @description Without `.local`. */
+            hostname: string;
+            /** Format: date-time */
+            last_seen: string;
+            /** @description The device's MAC this was announced from. */
+            mac: string;
+        };
+        MdnsService: {
+            /** Format: date-time */
+            first_seen: string;
+            /** @description Host name the service runs on (SRV record), without `.local`. */
+            hostname?: string | null;
+            /** @description Instance name, e.g. `Living Room`. */
+            instance: string;
+            /** Format: date-time */
+            last_seen: string;
+            /** @description The device's MAC this was announced from. */
+            mac: string;
+            /** Format: int32 */
+            port?: number | null;
+            /** @description Service type, e.g. `_airplay._tcp`. */
+            service: string;
+            /** @description TXT record: keys and values. */
+            txt: {
+                [key: string]: string;
+            };
+        };
         /** @description The caller. */
         Me: {
             /**
@@ -710,6 +790,66 @@ export interface components {
          * @enum {string}
          */
         Role: "viewer" | "admin";
+        RouterClientInfo: {
+            /** @description MAC of the mesh unit the client is connected to. */
+            access_point?: string | null;
+            /**
+             * Format: int64
+             * @description The lanlord device that unit is, if known.
+             */
+            access_point_device_id?: number | null;
+            /** @description That unit's name. */
+            access_point_name?: string | null;
+            /** @description The router's own label for the client, e.g. `phone`, `iot_device`. */
+            client_type?: string | null;
+            /** @description `wired`, `2.4 GHz`, `5 GHz`, `6 GHz` or `wireless`. */
+            connection?: string | null;
+            ip?: string | null;
+            mac: string;
+            /** @description The name the router shows. */
+            name?: string | null;
+            /** @description Connected as of the latest client list. */
+            online: boolean;
+            /** @description The client list entry as the router sent it (JSON text). */
+            raw?: string | null;
+            /** @description Address of its DHCP reservation; `null` if it has none. */
+            reserved_ip?: string | null;
+            /**
+             * Format: date-time
+             * @description Last client list that included it.
+             */
+            seen_at?: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description What the router says about a device. */
+        RouterDetails: {
+            client?: components["schemas"]["RouterClientInfo"] | null;
+            node?: components["schemas"]["RouterNodeInfo"] | null;
+        };
+        RouterNodeInfo: {
+            /** @description How a satellite reaches the mesh: `wired`, `5 GHz`, ... */
+            backhaul?: string | null;
+            /**
+             * Format: int64
+             * @description Clients connected to it as of the latest poll.
+             */
+            clients: number;
+            firmware?: string | null;
+            hardware?: string | null;
+            ip?: string | null;
+            mac: string;
+            model?: string | null;
+            name?: string | null;
+            /** @description Its internet connection works. */
+            online: boolean;
+            /** @description The unit as the router sent it (JSON text). */
+            raw?: string | null;
+            /** @description `main` (the gateway) or `satellite`. */
+            role?: string | null;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /** @description The result of the last router poll. */
         RouterStatus: {
             /**
@@ -812,6 +952,11 @@ export interface components {
             /** @description Send an alert when a device joins the network for the first time. */
             alert_new_devices: boolean;
             /**
+             * @description Listen for mDNS (Bonjour) announcements and ask devices for their
+             *     host names and services: names, models and kinds of device.
+             */
+            mdns_enabled: boolean;
+            /**
              * Format: int32
              * @description A device goes offline after missing this many sweeps in a row.
              * @example 3
@@ -913,6 +1058,7 @@ export interface components {
             alert_down_grace_minutes?: number | null;
             alert_ignore_random_mac?: boolean | null;
             alert_new_devices?: boolean | null;
+            mdns_enabled?: boolean | null;
             /** Format: int32 */
             offline_after_sweeps?: number | null;
             /** Format: int32 */
@@ -1334,6 +1480,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_device_mdns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MdnsDetails"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_device_router: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RouterDetails"];
                 };
             };
             404: {

@@ -571,6 +571,90 @@
         }
       }
     },
+    "/api/v1/devices/{id}/mdns": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "mDNS details of a device",
+        "description": "The host names and DNS-SD services (Bonjour) the device announced, with\ntheir TXT records. Empty lists if it announced none.",
+        "operationId": "get_device_mdns",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MdnsDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/router": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Router details of a device",
+        "description": "What the router (e.g. a Deco mesh) reported about the device in its\nlatest poll: its name there, how and where it is connected, its address\nreservation, and, for the router's own units, model, role and firmware.",
+        "operationId": "get_device_router",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouterDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/{id}/upnp": {
       "get": {
         "tags": [
@@ -1738,14 +1822,14 @@
               "string",
               "null"
             ],
-            "description": "Manufacturer the device reports over UPnP."
+            "description": "Manufacturer the device reports over UPnP or mDNS."
           },
           "model": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Model the device reports over UPnP (model name and number)."
+            "description": "Model the device reports over UPnP (model name and number) or mDNS."
           },
           "name": {
             "type": [
@@ -1968,6 +2052,115 @@
         },
         "additionalProperties": false
       },
+      "MdnsDetails": {
+        "type": "object",
+        "description": "What a device announces over mDNS.",
+        "required": [
+          "hosts",
+          "services"
+        ],
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdnsHost"
+            },
+            "description": "Host names, most recently seen first."
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MdnsService"
+            },
+            "description": "Service instances, by service type then name."
+          }
+        }
+      },
+      "MdnsHost": {
+        "type": "object",
+        "required": [
+          "mac",
+          "hostname",
+          "first_seen",
+          "last_seen"
+        ],
+        "properties": {
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hostname": {
+            "type": "string",
+            "description": "Without `.local`."
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mac": {
+            "type": "string",
+            "description": "The device's MAC this was announced from."
+          }
+        }
+      },
+      "MdnsService": {
+        "type": "object",
+        "required": [
+          "mac",
+          "service",
+          "instance",
+          "txt",
+          "first_seen",
+          "last_seen"
+        ],
+        "properties": {
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Host name the service runs on (SRV record), without `.local`."
+          },
+          "instance": {
+            "type": "string",
+            "description": "Instance name, e.g. `Living Room`."
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mac": {
+            "type": "string",
+            "description": "The device's MAC this was announced from."
+          },
+          "port": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "minimum": 0
+          },
+          "service": {
+            "type": "string",
+            "description": "Service type, e.g. `_airplay._tcp`."
+          },
+          "txt": {
+            "type": "object",
+            "description": "TXT record: keys and values.",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          }
+        }
+      },
       "Me": {
         "type": "object",
         "description": "The caller.",
@@ -2019,6 +2212,204 @@
           "viewer",
           "admin"
         ]
+      },
+      "RouterClientInfo": {
+        "type": "object",
+        "required": [
+          "mac",
+          "online",
+          "updated_at"
+        ],
+        "properties": {
+          "access_point": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "MAC of the mesh unit the client is connected to."
+          },
+          "access_point_device_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The lanlord device that unit is, if known."
+          },
+          "access_point_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That unit's name."
+          },
+          "client_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The router's own label for the client, e.g. `phone`, `iot_device`."
+          },
+          "connection": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`wired`, `2.4 GHz`, `5 GHz`, `6 GHz` or `wireless`."
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mac": {
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name the router shows."
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Connected as of the latest client list."
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The client list entry as the router sent it (JSON text)."
+          },
+          "reserved_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Address of its DHCP reservation; `null` if it has none."
+          },
+          "seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Last client list that included it."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RouterDetails": {
+        "type": "object",
+        "description": "What the router says about a device.",
+        "properties": {
+          "client": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RouterClientInfo",
+                "description": "The device as a client of the router; `null` if the router never\nlisted it and it has no reservation."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "node": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RouterNodeInfo",
+                "description": "The device is one of the router's own units (a mesh node)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "RouterNodeInfo": {
+        "type": "object",
+        "required": [
+          "mac",
+          "online",
+          "clients",
+          "updated_at"
+        ],
+        "properties": {
+          "backhaul": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How a satellite reaches the mesh: `wired`, `5 GHz`, ..."
+          },
+          "clients": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Clients connected to it as of the latest poll."
+          },
+          "firmware": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hardware": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mac": {
+            "type": "string"
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "online": {
+            "type": "boolean",
+            "description": "Its internet connection works."
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The unit as the router sent it (JSON text)."
+          },
+          "role": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`main` (the gateway) or `satellite`."
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
       },
       "RouterStatus": {
         "type": "object",
@@ -2217,7 +2608,8 @@
           "alert_new_devices",
           "alert_ignore_random_mac",
           "alert_down_grace_minutes",
-          "ssdp_enabled"
+          "ssdp_enabled",
+          "mdns_enabled"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -2235,6 +2627,10 @@
           "alert_new_devices": {
             "type": "boolean",
             "description": "Send an alert when a device joins the network for the first time."
+          },
+          "mdns_enabled": {
+            "type": "boolean",
+            "description": "Listen for mDNS (Bonjour) announcements and ask devices for their\nhost names and services: names, models and kinds of device."
           },
           "offline_after_sweeps": {
             "type": "integer",
@@ -2471,6 +2867,12 @@
             ]
           },
           "alert_new_devices": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "mdns_enabled": {
             "type": [
               "boolean",
               "null"

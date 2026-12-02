@@ -121,10 +121,13 @@ cannot be used to make new ones. Tokens are checked only with `auth.mode = oidc`
 lanlord can read your router's client list and DHCP reservations on every sweep (read-only). It then:
 
 - counts clients the router reports online as seen, so devices that ignore ARP requests (sleeping phones) stay online,
-- names devices after the router's client names, unless you named the device yourself (clearing your name brings the
-  router's back),
+- names devices after the router's client names, and the Deco units themselves `Deco <unit name>` (e.g. `Deco
+  Basement`), unless you named the device yourself (clearing your name brings the router's back),
 - ticks **Static IP** for devices with a DHCP address reservation, unless you set that box yourself (**Follow the
-  router** in the edit panel hands it back).
+  router** in the edit panel hands it back),
+- shows on the device page what the router reports: its name there, whether it is connected, by wire or which band,
+  which Deco unit it is connected to, the Deco's own kind of device, and its reservation. A Deco unit's page shows the
+  unit: model, main or satellite, backhaul, internet status, firmware and clients connected.
 
 Supported: TP-Link Deco in router mode (the Deco is the DHCP server), through the unofficial local API its web UI uses.
 Clients outside the swept subnet (e.g. the guest network) are ignored.
@@ -149,9 +152,23 @@ TVs, streaming sticks, speakers, receivers, printers and routers announce themse
 port 1900 (shared with other UPnP software on the host) and asks once at startup and after every sweep. For each
 device it reads the UPnP description once (and again when the device reboots or after a day) and shows its
 manufacturer, model and the raw description on the device page. The device's own name (`friendlyName`) names devices
-you have not named, after the router's name. The manufacturer fills the vendor column when the MAC registry has none
+you have not named, after the router's and mDNS names. The manufacturer fills the vendor column when the MAC registry has none
 (random MACs), and both help guess the device type. Descriptions are fetched only from the announcing device's own
 address. Turn it off in Settings (`ssdp_enabled`).
+
+### Bonjour (mDNS)
+
+Macs, iPhones, Google and Nest speakers, Chromecasts, AirPlay TVs and speakers, printers, NAS boxes and smart-home hubs
+announce their host names and services over mDNS. lanlord listens on UDP port 5353 (shared with Avahi and other mDNS
+software on the host) and asks at startup and after every sweep: which service types there are, which devices offer
+them, and each online device's host name (reverse lookup of its address). Records are matched to devices by the
+address their host name resolves to, so a sleep proxy answering for a sleeping Mac does not get the Mac's name.
+
+The best name a device announces names devices you have not named, after the router's name and before UPnP: the name
+set in the Google Home app, then AirPlay and other service names (`Living Room`), printer names, then the host name
+unless it looks like a serial number or ID. The device page lists host names, services and their TXT records. Models
+(Google Cast `md`, Apple model identifiers, printers' `usb_MDL`) and services (printing, HomeKit, Matter) help guess
+the device type. Turn it off in Settings (`mdns_enabled`).
 
 ### Health and metrics
 
@@ -160,7 +177,7 @@ address. Turn it off in Settings (`ssdp_enabled`).
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
-  `lanlord_ssdp_announcements_total` and `lanlord_upnp_fetches_total`. The chart can create a Prometheus
+  `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total` and `lanlord_mdns_responses_total`. The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -331,6 +348,7 @@ src/
   scan/         interface detection, ARP sweep, sweep scheduler (also polls the router)
   router/       router integrations (RouterIntegration trait; deco/: TP-Link Deco client)
   ssdp/         SSDP listener and search, UPnP device descriptions
+  mdns/         mDNS listener and queries, names and models from DNS-SD records
   retention.rs  hourly pruning of old history
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -338,7 +356,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco) and SSDP (against a fake UPnP device) tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device) and mDNS tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows

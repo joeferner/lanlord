@@ -83,6 +83,8 @@ struct FakeState {
     reservation_calls: u32,
     /// The client list fails with HTTP 502, as a hung Deco answers.
     client_list_broken: bool,
+    /// The firmware has no unit list.
+    units_missing: bool,
 }
 
 type Fake = Arc<Mutex<FakeState>>;
@@ -197,18 +199,57 @@ async fn admin_endpoint(
             if st.client_list_broken {
                 return StatusCode::BAD_GATEWAY.into_response();
             }
-            assert_eq!(
-                payload,
-                json!({"operation": "read", "params": {"device_mac": "default"}})
-            );
+            assert_eq!(payload["operation"], "read");
+            // One unit's clients (as real units answer: same entries).
+            match payload["params"]["device_mac"].as_str().unwrap() {
+                "default" => {}
+                "50-D4-F7-00-00-01" => {
+                    return sealed(
+                        &st,
+                        json!({"error_code": 0, "result": {"client_list": [
+                            {"mac": "AA-BB-CC-00-00-01", "ip": "192.168.68.10", "online": true},
+                        ]}}),
+                    );
+                }
+                "50-D4-F7-00-00-02" => {
+                    return sealed(
+                        &st,
+                        json!({"error_code": 0, "result": {"client_list": [
+                            {"mac": "AA-BB-CC-00-00-03", "online": true},
+                        ]}}),
+                    );
+                }
+                other => panic!("unexpected unit {other}"),
+            }
             sealed(
                 &st,
                 json!({"error_code": 0, "result": {"client_list": [
                     {"mac": "AA-BB-CC-00-00-01", "ip": "192.168.68.10", "online": true,
-                     "name": STANDARD.encode("Office printer"), "connection_type": "wired"},
+                     "name": STANDARD.encode("Office printer"), "connection_type": "wired",
+                     "client_type": "other", "wire_type": "wired", "down_speed": 0},
                     {"mac": "AA-BB-CC-00-00-02", "ip": "192.168.68.11", "online": false,
                      "name": STANDARD.encode("Old phone")},
-                    {"mac": "AA-BB-CC-00-00-03", "ip": "UNKNOWN", "online": true, "name": ""},
+                    {"mac": "AA-BB-CC-00-00-03", "ip": "UNKNOWN", "online": true, "name": "",
+                     "connection_type": "band5", "client_type": "phone"},
+                ]}}),
+            )
+        }
+        ("device", Some("device_list")) => {
+            assert_eq!(payload, json!({"operation": "read"}));
+            if st.units_missing {
+                return axum::Json(json!({"error_code": 1, "msg": "no such callback"}))
+                    .into_response();
+            }
+            sealed(
+                &st,
+                json!({"error_code": 0, "result": {"client_list": null, "device_list": [
+                    {"mac": "50-D4-F7-00-00-01", "device_ip": "192.168.68.1", "device_model": "M9Plus",
+                     "role": "master", "nickname": "Basement", "custom_nickname": STANDARD.encode("Basement"),
+                     "software_ver": "1.7.1 Build 20250905 Rel. 58382", "hardware_ver": "1.0",
+                     "inet_status": "online"},
+                    {"mac": "50-D4-F7-00-00-02", "device_ip": "192.168.68.250", "device_model": "M9Plus",
+                     "role": "slave", "nickname": "master_bedroom", "connection_type": ["band5"],
+                     "software_ver": "1.7.1", "hardware_ver": "1.0", "inet_status": "online"},
                 ]}}),
             )
         }
@@ -265,17 +306,44 @@ async fn deco_polls_clients_and_reservations() {
 
     let snap = deco.poll().await.unwrap();
     assert!(snap.problems.is_empty(), "{:?}", snap.problems);
-    let clients = snap.clients.unwrap();
+    let clients = snap.clients.clone().unwrap();
     assert_eq!(clients.len(), 3);
     let printer = &clients[0];
     assert_eq!(printer.mac, "aa:bb:cc:00:00:01");
     assert_eq!(printer.ip, Some("192.168.68.10".parse().unwrap()));
     assert_eq!(printer.name.as_deref(), Some("Office printer"));
     assert!(printer.online);
+    assert_eq!(printer.connection.as_deref(), Some("wired"));
+    assert_eq!(printer.access_point.as_deref(), Some("50:d4:f7:00:00:01"));
+    assert_eq!(
+        printer.raw["name"], "Office printer",
+        "decoded in the raw entry too"
+    );
+    assert_eq!(clients[2].connection.as_deref(), Some("5 GHz"));
+    assert_eq!(clients[2].client_type.as_deref(), Some("phone"));
+    assert_eq!(
+        clients[2].access_point.as_deref(),
+        Some("50:d4:f7:00:00:02")
+    );
+    assert_eq!(clients[1].access_point, None, "on no unit's list");
+    let nodes = snap.nodes.clone().unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert_eq!(nodes[0].mac, "50:d4:f7:00:00:01");
+    assert_eq!(nodes[0].name.as_deref(), Some("Basement"));
+    assert_eq!(nodes[0].role.as_deref(), Some("main"));
+    assert_eq!(nodes[0].model.as_deref(), Some("M9Plus"));
+    assert!(nodes[0].online);
+    assert_eq!(nodes[1].name.as_deref(), Some("master bedroom"));
+    assert_eq!(nodes[1].role.as_deref(), Some("satellite"));
+    assert_eq!(nodes[1].backhaul.as_deref(), Some("5 GHz"));
+    assert_eq!(
+        snap.reservations.as_ref().unwrap()[0].ip,
+        Some("192.168.68.10".parse().unwrap())
+    );
     assert!(!clients[1].online);
     assert_eq!((clients[2].ip, clients[2].name.as_deref()), (None, None));
     assert_eq!(
-        snap.reserved_macs,
+        snap.reserved_macs(),
         Some(vec!["aa:bb:cc:00:00:01".to_string()])
     );
 
@@ -296,13 +364,18 @@ async fn deco_without_reservations_and_wrong_password() {
     let deco = router::from_config(&deco_config(&url, PASSWORD))
         .unwrap()
         .unwrap();
+    fake.lock().unwrap().units_missing = true;
     for _ in 0..2 {
         let snap = deco.poll().await.unwrap();
-        assert_eq!(snap.clients.unwrap().len(), 3);
+        let clients = snap.clients.clone().unwrap();
+        assert_eq!(clients.len(), 3);
+        assert!(clients.iter().all(|c| c.access_point.is_none()));
         assert_eq!(
-            snap.reserved_macs, None,
+            snap.reserved_macs(),
+            None,
             "unsupported: static IPs are left alone"
         );
+        assert_eq!(snap.nodes, None);
         assert!(snap.problems.is_empty(), "unsupported is not a problem");
     }
     {
@@ -330,7 +403,7 @@ async fn deco_with_hanging_client_list() {
         let snap = deco.poll().await.unwrap();
         assert_eq!(snap.clients, None);
         assert_eq!(
-            snap.reserved_macs,
+            snap.reserved_macs(),
             Some(vec!["aa:bb:cc:00:00:01".to_string()])
         );
         assert_eq!(snap.problems.len(), 1, "{:?}", snap.problems);
@@ -541,4 +614,99 @@ async fn static_ip_from_reservations() {
     let d = db.get_device(reserved_dev.id).await.unwrap().unwrap();
     assert!(!d.static_ip);
     assert_eq!(d.static_ip_source, None);
+}
+
+#[tokio::test]
+async fn router_details_per_device() {
+    let db = db().await;
+    let now = Utc::now();
+    let out = db
+        .apply_sweep(
+            &[
+                host("aa:bb:cc:00:00:01", "192.168.68.10"),
+                host("aa:bb:cc:00:00:03", "192.168.68.12"),
+                host("50:d4:f7:00:00:01", "192.168.68.1"),
+            ],
+            now,
+            3,
+        )
+        .await
+        .unwrap();
+    let (printer, phone, unit) = (
+        out.new_device_ids[0],
+        out.new_device_ids[1],
+        out.new_device_ids[2],
+    );
+    let (_, url) = start_fake(true).await;
+    let deco = router::from_config(&deco_config(&url, PASSWORD))
+        .unwrap()
+        .unwrap();
+    let snap = deco.poll().await.unwrap();
+    db.record_router_details(&snap, now).await.unwrap();
+    // Units are named after their Deco name, unless the user named them.
+    db.apply_router(&snap.names("Deco"), None, now)
+        .await
+        .unwrap();
+    let d = db.get_device(unit).await.unwrap().unwrap();
+    assert_eq!(d.name.as_deref(), Some("Deco Basement"));
+    assert_eq!(d.name_source.as_deref(), Some("router"));
+
+    let d = db.router_details(printer).await.unwrap();
+    let c = d.client.unwrap();
+    assert_eq!(c.name.as_deref(), Some("Office printer"));
+    assert!(c.online);
+    assert_eq!(c.connection.as_deref(), Some("wired"));
+    assert_eq!(c.access_point.as_deref(), Some("50:d4:f7:00:00:01"));
+    assert_eq!(c.access_point_name.as_deref(), Some("Basement"));
+    assert_eq!(c.access_point_device_id, Some(unit));
+    assert_eq!(c.reserved_ip.as_deref(), Some("192.168.68.10"));
+    let raw: Value = serde_json::from_str(c.raw.as_deref().unwrap()).unwrap();
+    assert_eq!(raw["client_type"], "other");
+    assert!(d.node.is_none());
+
+    // The unit's own page: its details and how many clients it serves.
+    let n = db.router_details(unit).await.unwrap().node.unwrap();
+    assert_eq!(n.name.as_deref(), Some("Basement"));
+    assert_eq!(n.role.as_deref(), Some("main"));
+    assert_eq!(
+        n.firmware.as_deref(),
+        Some("1.7.1 Build 20250905 Rel. 58382")
+    );
+    assert_eq!(n.clients, 1);
+
+    // Gone from the next client list: offline, details kept; reservation
+    // dropped.
+    let mut next = snap.clone();
+    next.clients
+        .as_mut()
+        .unwrap()
+        .retain(|c| c.mac != "aa:bb:cc:00:00:01");
+    next.reservations = Some(vec![]);
+    let later = now + chrono::TimeDelta::minutes(5);
+    db.record_router_details(&next, later).await.unwrap();
+    let c = db.router_details(printer).await.unwrap().client.unwrap();
+    assert!(!c.online);
+    assert_eq!(c.name.as_deref(), Some("Office printer"));
+    assert_eq!(c.reserved_ip, None);
+    assert_eq!(c.seen_at.map(|t| t.timestamp()), Some(now.timestamp()));
+    assert!(
+        db.router_details(phone)
+            .await
+            .unwrap()
+            .client
+            .unwrap()
+            .online
+    );
+    // Parts the router could not read leave what is stored alone.
+    db.record_router_details(&Default::default(), later)
+        .await
+        .unwrap();
+    assert!(
+        db.router_details(phone)
+            .await
+            .unwrap()
+            .client
+            .unwrap()
+            .online
+    );
 }

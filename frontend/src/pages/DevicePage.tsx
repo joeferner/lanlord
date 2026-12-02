@@ -1,8 +1,18 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Check, Eye, Pencil, Pin, Shuffle } from "lucide-react";
-import { ApiError, type Device, type DeviceEvent, type UpnpDevice } from "@/api/client";
-import { useAllDeviceEvents, useCanEdit, useDevice, useDeviceEvents, useDeviceUpnp, useSettings } from "@/api/hooks";
+import { ApiError, type Device, type DeviceEvent, type MdnsService, type UpnpDevice } from "@/api/client";
+import {
+  useAllDeviceEvents,
+  useCanEdit,
+  useDevice,
+  useDeviceEvents,
+  useDeviceMdns,
+  useDeviceRouter,
+  useDeviceUpnp,
+  useScanStatus,
+  useSettings,
+} from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { deviceTypes } from "@/deviceTypes";
@@ -86,7 +96,9 @@ function DeviceDetail({ device }: { device: Device }) {
         <PresenceCard device={device} className="lg:col-span-2" />
         <IpHistoryCard device={device} />
         <TimelineCard device={device} className="lg:col-span-2" />
+        <RouterCard device={device} className="lg:col-span-3" />
         <UpnpCard device={device} className="lg:col-span-3" />
+        <MdnsCard device={device} className="lg:col-span-3" />
       </div>
 
       <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} historyLink={false} />
@@ -347,16 +359,23 @@ function shortUpnpType(type: string): string {
 }
 
 function UpnpCard({ device, className }: { device: Device; className?: string }) {
-  const { data: roots } = useDeviceUpnp(device.id);
-  if (!roots || roots.length === 0) return null;
+  const { data: roots, error } = useDeviceUpnp(device.id);
+  const { data: settings } = useSettings();
   return (
     <Card className={className}>
       <CardHeader>
-        <CardTitle>UPnP</CardTitle>
+        <CardTitle>SSDP / UPnP</CardTitle>
         <CardDescription>What the device says about itself (SSDP announcements and device descriptions)</CardDescription>
       </CardHeader>
       <CardContent className="grid gap-6 md:grid-cols-2">
-        {roots.map((r) => (
+        {error && <p className="text-sm text-destructive">{error.message}</p>}
+        {roots?.length === 0 && (
+          <NothingAnnounced off={settings?.ssdp_enabled === false} setting="Ask UPnP devices who they are">
+            No UPnP announcements from this device yet. TVs, streaming sticks, receivers and routers usually make them; phones
+            and computers rarely do.
+          </NothingAnnounced>
+        )}
+        {roots?.map((r) => (
           <UpnpRoot key={`${r.mac}/${r.uuid}`} root={r} />
         ))}
       </CardContent>
@@ -403,5 +422,242 @@ function UpnpRoot({ root: r }: { root: UpnpDevice }) {
         </details>
       )}
     </div>
+  );
+}
+
+/** Common DNS-SD service types by what they are. */
+const serviceNames: Record<string, string> = {
+  "_airplay._tcp": "AirPlay",
+  "_raop._tcp": "AirPlay audio",
+  "_googlecast._tcp": "Google Cast",
+  "_googlezone._tcp": "Google Cast zone",
+  "_spotify-connect._tcp": "Spotify Connect",
+  "_ipp._tcp": "Printing (IPP)",
+  "_ipps._tcp": "Printing (IPPS)",
+  "_printer._tcp": "Printing (LPD)",
+  "_pdl-datastream._tcp": "Printing (raw)",
+  "_scanner._tcp": "Scanning",
+  "_uscan._tcp": "Scanning (eSCL)",
+  "_uscans._tcp": "Scanning (eSCL)",
+  "_http._tcp": "Web",
+  "_https._tcp": "Web (HTTPS)",
+  "_ssh._tcp": "SSH",
+  "_sftp-ssh._tcp": "SFTP",
+  "_smb._tcp": "File sharing (SMB)",
+  "_afpovertcp._tcp": "File sharing (AFP)",
+  "_adisk._tcp": "Time Machine",
+  "_rfb._tcp": "Screen sharing",
+  "_workstation._tcp": "Workstation",
+  "_device-info._tcp": "Device info",
+  "_companion-link._tcp": "Apple companion link",
+  "_hap._tcp": "HomeKit",
+  "_hap._udp": "HomeKit",
+  "_matter._tcp": "Matter",
+  "_home-assistant._tcp": "Home Assistant",
+  "_smartthings._tcp": "SmartThings",
+};
+
+function MdnsCard({ device, className }: { device: Device; className?: string }) {
+  const { data, error } = useDeviceMdns(device.id);
+  const { data: settings } = useSettings();
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>mDNS</CardTitle>
+        <CardDescription>Host names and services the device announces (Bonjour)</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error && <p className="text-sm text-destructive">{error.message}</p>}
+        {data && data.hosts.length === 0 && data.services.length === 0 && (
+          <NothingAnnounced off={settings?.mdns_enabled === false} setting="Listen to Bonjour (mDNS)">
+            No host name or services from this device yet. Apple devices, Google and AirPlay speakers, printers and NAS boxes
+            usually announce them.
+          </NothingAnnounced>
+        )}
+        {data && data.hosts.length > 0 && (
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+            <Item label={data.hosts.length === 1 ? "Host name" : "Host names"}>
+              <div className="flex flex-wrap gap-x-3 gap-y-1">
+                {data.hosts.map((h) => (
+                  <span key={`${h.mac}/${h.hostname}`} className="font-mono text-xs" title={`Last seen ${fullDate(h.last_seen)}`}>
+                    {h.hostname}.local
+                  </span>
+                ))}
+              </div>
+            </Item>
+          </dl>
+        )}
+        {data && data.services.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow className="text-xs hover:bg-transparent">
+                <TableHead className="pl-0">Service</TableHead>
+                <TableHead>Name</TableHead>
+                <TableHead>Port</TableHead>
+                <TableHead className="pr-0">Details</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.services.map((s) => (
+                <MdnsServiceRow key={`${s.mac}/${s.service}/${s.instance}`} service={s} />
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function MdnsServiceRow({ service: s }: { service: MdnsService }) {
+  const txt = Object.entries(s.txt).filter(([k]) => k);
+  return (
+    <TableRow className="align-top hover:bg-transparent">
+      <TableCell className="pl-0">
+        <span title={s.service}>{serviceNames[s.service] ?? <span className="font-mono text-xs">{s.service}</span>}</span>
+      </TableCell>
+      <TableCell className="max-w-64 truncate" title={s.instance}>
+        {s.instance}
+      </TableCell>
+      <TableCell className="text-muted-foreground tabular-nums">{s.port ?? "—"}</TableCell>
+      <TableCell className="pr-0 whitespace-normal">
+        {txt.length === 0 ? (
+          <span className="text-muted-foreground">—</span>
+        ) : (
+          <details className="text-xs">
+            <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+              {txt.length} {txt.length === 1 ? "value" : "values"}
+            </summary>
+            <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 font-mono text-[11px]">
+              {txt.map(([k, v]) => (
+                <div key={k} className="contents">
+                  <dt className="text-muted-foreground">{k}</dt>
+                  <dd className="break-all">{v || "—"}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        )}
+      </TableCell>
+    </TableRow>
+  );
+}
+
+/** Empty state of the discovery cards; says so if the setting is off. */
+function NothingAnnounced({ off, setting, children }: { off: boolean; setting: string; children: ReactNode }) {
+  return (
+    <p className="text-sm text-muted-foreground md:col-span-2">
+      {off ? <>Turned off in Settings (&ldquo;{setting}&rdquo;).</> : children}
+    </p>
+  );
+}
+
+const routerNames: Record<string, string> = { deco: "Deco" };
+
+/** `iot_device` -> `IoT device`. */
+function clientTypeLabel(t: string): string {
+  const labels: Record<string, string> = { iot_device: "IoT device", pc: "Computer", entertainment: "Entertainment" };
+  return labels[t] ?? t.charAt(0).toUpperCase() + t.slice(1).replaceAll("_", " ");
+}
+
+function RouterCard({ device, className }: { device: Device; className?: string }) {
+  const { data, error } = useDeviceRouter(device.id);
+  const { data: scan } = useScanStatus();
+  const kind = scan?.router?.kind;
+  const empty = data && !data.client && !data.node;
+  // Nothing to say without a router integration.
+  if (!kind && (!data || empty)) return null;
+  const title = (kind && routerNames[kind]) ?? "Router";
+  const c = data?.client;
+  const n = data?.node;
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>{title}</CardTitle>
+        <CardDescription>What the router reports about this device, as of its latest poll</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-6 md:grid-cols-2">
+        {error && <p className="text-sm text-destructive">{error.message}</p>}
+        {empty && (
+          <p className="text-sm text-muted-foreground md:col-span-2">
+            The {title} has not reported this device. Devices outside its network, and ones only lanlord&apos;s scan sees, are
+            not in its client list.
+          </p>
+        )}
+        {n && (
+          <div className="min-w-0 space-y-2">
+            <h3 className="text-sm font-medium">{title} unit{n.name ? `: ${n.name}` : ""}</h3>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+              {n.model && <Item label="Model">{n.model}</Item>}
+              {n.role && <Item label="Role">{n.role === "main" ? "Main unit (gateway)" : "Satellite"}</Item>}
+              {n.backhaul && <Item label="Backhaul">{n.backhaul === "wired" ? "Wired" : n.backhaul}</Item>}
+              <Item label="Internet">{n.online ? "Online" : <span className="text-destructive">Offline</span>}</Item>
+              <Item label="Clients">{n.clients}</Item>
+              {n.firmware && <Item label="Firmware">{n.firmware}</Item>}
+              {n.hardware && <Item label="Hardware">{n.hardware}</Item>}
+              <Item label="Reported">
+                <span title={fullDate(n.updated_at)}>{timeAgo(n.updated_at)}</span>
+              </Item>
+            </dl>
+            {n.raw && <RawJson label="Unit as reported (JSON)" json={n.raw} />}
+          </div>
+        )}
+        {c && (
+          <div className="min-w-0 space-y-2">
+            {n && <h3 className="text-sm font-medium">As a client</h3>}
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+              {c.name && <Item label="Name">{c.name}</Item>}
+              {c.seen_at && (
+                <Item label="Status">
+                  {c.online ? "Connected" : "Not connected"}
+                  {c.connection && c.online && <span className="text-muted-foreground"> · {c.connection === "wired" ? "Wired" : c.connection}</span>}
+                </Item>
+              )}
+              {c.access_point && (
+                <Item label="Connected to">
+                  {c.access_point_device_id ? (
+                    <Link to={`/devices/${c.access_point_device_id}`} className="underline-offset-4 hover:underline">
+                      {c.access_point_name ?? c.access_point}
+                    </Link>
+                  ) : (
+                    (c.access_point_name ?? <span className="font-mono text-xs">{c.access_point}</span>)
+                  )}
+                </Item>
+              )}
+              {c.client_type && <Item label="Kind">{clientTypeLabel(c.client_type)}</Item>}
+              {c.ip && (
+                <Item label="Address">
+                  <span className="font-mono text-xs">{c.ip}</span>
+                </Item>
+              )}
+              <Item label="Reservation">
+                {c.reserved_ip ? <span className="font-mono text-xs">{c.reserved_ip}</span> : <span className="text-muted-foreground">none</span>}
+              </Item>
+              {c.seen_at && (
+                <Item label="Last listed">
+                  <span title={fullDate(c.seen_at)}>{timeAgo(c.seen_at)}</span>
+                </Item>
+              )}
+            </dl>
+            {c.raw && <RawJson label="Client as reported (JSON)" json={c.raw} />}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function RawJson({ label, json }: { label: string; json: string }) {
+  let pretty = json;
+  try {
+    pretty = JSON.stringify(JSON.parse(json), null, 2);
+  } catch {
+    // shown as stored
+  }
+  return (
+    <details className="text-xs">
+      <summary className="cursor-pointer text-muted-foreground hover:text-foreground">{label}</summary>
+      <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-relaxed">{pretty}</pre>
+    </details>
   );
 }

@@ -29,6 +29,9 @@ pub struct Settings {
     /// Listen for UPnP devices (SSDP) and read their descriptions: names,
     /// manufacturers and models.
     pub ssdp_enabled: bool,
+    /// Listen for mDNS (Bonjour) announcements and ask devices for their
+    /// host names and services: names, models and kinds of device.
+    pub mdns_enabled: bool,
 }
 
 impl Default for Settings {
@@ -41,6 +44,7 @@ impl Default for Settings {
             alert_ignore_random_mac: false,
             alert_down_grace_minutes: 10,
             ssdp_enabled: true,
+            mdns_enabled: true,
         }
     }
 }

@@ -111,6 +111,10 @@ const NAME_RULES: &[(&str, bool, DeviceType)] = &[
     ("speaker", false, Speaker),
     ("nest mini", false, Speaker),
     ("home mini", false, Speaker),
+    ("nest audio", false, Speaker),
+    ("google home", false, Speaker),
+    ("soundbar", false, Speaker),
+    ("nest hub", false, SmartHome),
     ("doorbell", false, Camera),
     ("camera", false, Camera),
     ("cam", true, Camera),
@@ -190,17 +194,19 @@ pub fn infer(name: Option<&str>, vendor: Option<&str>) -> Option<DeviceType> {
 }
 
 /// Guesses from everything known, in order: the name, the model a device
-/// reports over UPnP, its UPnP device type, then the vendors (MAC registry,
-/// UPnP manufacturer).
+/// reports, its UPnP device type, what its mDNS services suggest, then the
+/// vendors (MAC registry, reported manufacturer).
 pub fn infer_full(
     name: Option<&str>,
     model: Option<&str>,
     upnp_device_type: Option<&str>,
+    mdns_hint: Option<DeviceType>,
     vendors: &[Option<&str>],
 ) -> Option<DeviceType> {
     name.and_then(infer_from_name)
         .or_else(|| model.and_then(infer_from_name))
         .or_else(|| upnp_device_type.and_then(infer_from_upnp))
+        .or(mdns_hint)
         .or_else(|| vendors.iter().flatten().find_map(|v| infer_from_vendor(v)))
 }
 
@@ -262,11 +268,11 @@ mod tests {
     fn infer_from_upnp_data() {
         // The name wins, then the model, then the UPnP type, then vendors.
         assert_eq!(
-            infer_full(Some("Kitchen TV"), Some("Sonos One"), None, &[]),
+            infer_full(Some("Kitchen TV"), Some("Sonos One"), None, None, &[]),
             Some(Tv)
         );
         assert_eq!(
-            infer_full(None, Some("Sonos One"), None, &[]),
+            infer_full(None, Some("Sonos One"), None, None, &[]),
             Some(Speaker)
         );
         assert_eq!(
@@ -274,6 +280,7 @@ mod tests {
                 None,
                 Some("HL-L2350DW"),
                 Some("urn:schemas-upnp-org:device:Printer:1"),
+                None,
                 &[]
             ),
             Some(Printer)
@@ -283,6 +290,7 @@ mod tests {
                 None,
                 None,
                 Some("urn:schemas-upnp-org:device:InternetGatewayDevice:2"),
+                None,
                 &[]
             ),
             Some(Router)
@@ -292,6 +300,7 @@ mod tests {
                 None,
                 None,
                 Some("urn:schemas-upnp-org:device:MediaRenderer:1"),
+                None,
                 &[None, Some("Roku, Inc.")]
             ),
             Some(MediaPlayer)
@@ -301,9 +310,23 @@ mod tests {
                 None,
                 None,
                 Some("urn:schemas-upnp-org:device:MediaRenderer:1"),
+                None,
                 &[]
             ),
             None
+        );
+        // mDNS services come after the UPnP type, before vendors.
+        assert_eq!(
+            infer_full(None, None, None, Some(Printer), &[Some("Roku, Inc.")]),
+            Some(Printer)
+        );
+        assert_eq!(
+            infer_full(None, Some("Google Nest Hub"), None, None, &[]),
+            Some(SmartHome)
+        );
+        assert_eq!(
+            infer_full(None, Some("Google Home"), None, None, &[]),
+            Some(Speaker)
         );
     }
 

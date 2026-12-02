@@ -19,7 +19,7 @@
 
 pub mod crypto;
 
-use std::{net::Ipv4Addr, time::Duration};
+use std::{collections::HashMap, net::Ipv4Addr, time::Duration};
 
 use anyhow::{Context, anyhow, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -28,12 +28,14 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 use self::crypto::{Cipher, RsaKey, login_hash};
-use super::{RouterClient, RouterIntegration, RouterSnapshot};
+use super::{Reservation, RouterClient, RouterIntegration, RouterNode, RouterSnapshot};
 use crate::{config::RouterConfig, mac};
 
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The client list is slow on some units: it collects from every Deco.
 const CLIENT_LIST_TIMEOUT: Duration = Duration::from_secs(40);
+/// Per-unit client lists only say which unit a client is on: given less time.
+const UNIT_CLIENTS_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A Deco mesh, reached through its main unit.
 pub struct Deco {
@@ -285,8 +287,61 @@ impl Deco {
         Ok(list.iter().filter_map(parse_client).collect())
     }
 
+    /// The mesh units; `None` if the firmware does not list them.
+    async fn units(&self) -> anyhow::Result<Option<Vec<RouterNode>>> {
+        let result = match self
+            .call(
+                "admin/device?form=device_list",
+                &json!({"operation": "read"}),
+                TIMEOUT,
+            )
+            .await
+        {
+            Ok(r) => r,
+            Err(err) if is_unsupported(&err) => {
+                tracing::debug!("this Deco does not list its units: {err:#}");
+                return Ok(None);
+            }
+            Err(err) => return Err(err),
+        };
+        let list = result["device_list"]
+            .as_array()
+            .ok_or_else(|| anyhow!("the Deco's unit list is missing"))?;
+        Ok(Some(list.iter().filter_map(parse_unit).collect()))
+    }
+
+    /// Which unit each client is connected to (client MAC -> unit MAC), from
+    /// the client list of each unit. Stops at the first unit that fails.
+    async fn unit_clients(&self, units: &[RouterNode]) -> HashMap<String, String> {
+        let mut out = HashMap::new();
+        for unit in units {
+            let dashed = unit.mac.replace(':', "-").to_ascii_uppercase();
+            let result = self
+                .call(
+                    "admin/client?form=client_list",
+                    &json!({"operation": "read", "params": {"device_mac": dashed}}),
+                    UNIT_CLIENTS_TIMEOUT,
+                )
+                .await;
+            match result {
+                Ok(r) => {
+                    for c in r["client_list"].as_array().into_iter().flatten() {
+                        if let Some(mac) = c["mac"].as_str().and_then(mac::normalize) {
+                            out.insert(mac, unit.mac.clone());
+                        }
+                    }
+                }
+                Err(err) => {
+                    tracing::debug!("Deco: clients of unit {} unreadable: {err:#}", unit.mac);
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     /// `None` if the firmware has no reservations in its local API.
-    async fn reserved_macs(&self) -> anyhow::Result<Option<Vec<String>>> {
+    async fn reservations(&self) -> anyhow::Result<Option<Vec<Reservation>>> {
         let result = match self
             .call(
                 "admin/client?form=addr_reservation",
@@ -296,12 +351,7 @@ impl Deco {
             .await
         {
             Ok(r) => r,
-            Err(err)
-                if matches!(
-                    err.downcast_ref::<ApiError>(),
-                    Some(ApiError { code: 1, .. })
-                ) =>
-            {
+            Err(err) if is_unsupported(&err) => {
                 tracing::debug!("this Deco does not list address reservations: {err:#}");
                 return Ok(None);
             }
@@ -312,7 +362,12 @@ impl Deco {
             .ok_or_else(|| anyhow!("the Deco's reservation list is missing"))?;
         Ok(Some(
             list.iter()
-                .filter_map(|r| r["mac"].as_str().and_then(mac::normalize))
+                .filter_map(|r| {
+                    Some(Reservation {
+                        mac: mac::normalize(r["mac"].as_str()?)?,
+                        ip: r["ip"].as_str().and_then(|s| s.parse().ok()),
+                    })
+                })
                 .collect(),
         ))
     }
@@ -328,9 +383,9 @@ impl RouterIntegration for Deco {
             // Reservations first: they answer quickly, and some units hang on
             // the client list. Either part is used on its own.
             let mut problems = Vec::new();
-            let reserved = self.reserved_macs().await;
+            let reserved = self.reservations().await;
             let clients = self.clients().await;
-            let (reserved_macs, clients) = match (reserved, clients) {
+            let (reservations, mut clients) = match (reserved, clients) {
                 (r, Ok(c)) => (
                     r.unwrap_or_else(|e| {
                         problems.push(format!("reservations: {e:#}"));
@@ -350,9 +405,26 @@ impl RouterIntegration for Deco {
                     return Err(e);
                 }
             };
+            // The units, and which one each client is on (only worth asking
+            // when the client list answers: the per-unit lists are the same
+            // call).
+            let nodes = match self.units().await {
+                Ok(units) => units,
+                Err(e) => {
+                    problems.push(format!("units: {e:#}"));
+                    None
+                }
+            };
+            if let (Some(clients), Some(units)) = (clients.as_mut(), nodes.as_deref()) {
+                let on_unit = self.unit_clients(units).await;
+                for c in clients {
+                    c.access_point = on_unit.get(&c.mac).cloned();
+                }
+            }
             Ok(RouterSnapshot {
                 clients,
-                reserved_macs,
+                reservations,
+                nodes,
                 problems,
             })
         })
@@ -417,18 +489,101 @@ fn parse_client(v: &Value) -> Option<RouterClient> {
         .map(decode_name)
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty() && mac::normalize(n).as_deref() != Some(mac.as_str()));
-    let online = match &v["online"] {
-        Value::Bool(b) => *b,
-        Value::String(s) => s == "true" || s == "1",
-        Value::Number(n) => n.as_i64() == Some(1),
-        _ => false,
-    };
+    let online = truthy(&v["online"]);
+    let mut raw = v.clone();
+    if let Some(n) = v["name"].as_str() {
+        raw["name"] = Value::String(decode_name(n));
+    }
     Some(RouterClient {
         mac,
         ip,
         name,
         online,
+        connection: v["connection_type"].as_str().and_then(connection),
+        client_type: text(&v["client_type"]),
+        access_point: None,
+        raw,
     })
+}
+
+fn parse_unit(v: &Value) -> Option<RouterNode> {
+    let mac = mac::normalize(v["mac"].as_str()?)?;
+    // `custom_nickname` (base64) is what the app shows once a unit is
+    // renamed; `nickname` is its room preset, e.g. `master_bedroom`.
+    let name = v["custom_nickname"]
+        .as_str()
+        .map(decode_name)
+        .and_then(|n| text(&Value::String(n)))
+        .or_else(|| text(&v["nickname"]).map(|n| n.replace('_', " ")));
+    let mut raw = v.clone();
+    if let Some(n) = v["custom_nickname"].as_str() {
+        raw["custom_nickname"] = Value::String(decode_name(n));
+    }
+    Some(RouterNode {
+        mac,
+        name,
+        model: text(&v["device_model"]),
+        role: v["role"].as_str().map(|r| match r {
+            "master" => "main".to_string(),
+            "slave" => "satellite".to_string(),
+            other => other.to_string(),
+        }),
+        ip: v["device_ip"].as_str().and_then(|s| s.parse().ok()),
+        firmware: text(&v["software_ver"]),
+        hardware: text(&v["hardware_ver"]),
+        online: v["inet_status"].as_str() == Some("online"),
+        // A list on satellites, e.g. `["wired"]` or `["band5"]`.
+        backhaul: v["connection_type"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|c| c.as_str().and_then(connection))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .filter(|s| !s.is_empty()),
+        raw,
+    })
+}
+
+/// Error 1, "no such callback": the firmware lacks the form.
+fn is_unsupported(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<ApiError>(),
+        Some(ApiError { code: 1, .. })
+    )
+}
+
+/// `band5` -> `5 GHz`; `None` for `UNKNOWN`.
+fn connection(raw: &str) -> Option<String> {
+    Some(
+        match raw {
+            "wired" => "wired",
+            "wireless" => "wireless",
+            "band2_4" => "2.4 GHz",
+            r if r.starts_with("band5") => "5 GHz",
+            r if r.starts_with("band60") => "60 GHz",
+            r if r.starts_with("band6") => "6 GHz",
+            _ => return None,
+        }
+        .to_string(),
+    )
+}
+
+fn text(v: &Value) -> Option<String> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("unknown"))
+        .map(str::to_string)
+}
+
+fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => s == "true" || s == "1",
+        Value::Number(n) => n.as_i64() == Some(1),
+        _ => false,
+    }
 }
 
 /// Names come base64-encoded; fall back to the raw text if they are not.

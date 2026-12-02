@@ -30,13 +30,16 @@ pub struct Device {
     /// Manufacturer of the first MAC with a known one (IEEE OUI registry).
     /// `null` if unknown, e.g. for random/private MACs.
     pub vendor: Option<String>,
-    /// Manufacturer the device reports over UPnP.
+    /// Manufacturer the device reports over UPnP or mDNS.
     pub manufacturer: Option<String>,
-    /// Model the device reports over UPnP (model name and number).
+    /// Model the device reports over UPnP (model name and number) or mDNS.
     pub model: Option<String>,
     /// UPnP device type of its first root device; feeds the type guess.
     #[serde(skip)]
     pub upnp_device_type: Option<String>,
+    /// The kind of device its mDNS services suggest; feeds the type guess.
+    #[serde(skip)]
+    pub mdns_type_hint: Option<DeviceType>,
     /// At least one MAC is random/private (locally administered): the device
     /// may show up again under a new MAC, as a new device.
     pub random_mac: bool,
@@ -159,6 +162,7 @@ impl DeviceRow {
             manufacturer: None,
             model: None,
             upnp_device_type: None,
+            mdns_type_hint: None,
             random_mac: false,
             device_type: None,
             device_type_user: self.device_type.as_deref().and_then(DeviceType::parse),
@@ -179,11 +183,21 @@ impl DeviceRow {
 }
 
 impl Device {
-    fn with_upnp(mut self, upnp: Option<super::upnp::UpnpSummary>) -> Self {
+    /// Adds what the device reports about itself; UPnP first, then mDNS.
+    fn with_reported(
+        mut self,
+        upnp: Option<super::upnp::UpnpSummary>,
+        mdns: Option<crate::mdns::info::Summary>,
+    ) -> Self {
         if let Some(u) = upnp {
             self.manufacturer = u.manufacturer;
             self.model = u.model;
             self.upnp_device_type = u.device_type;
+        }
+        if let Some(m) = mdns {
+            self.manufacturer = self.manufacturer.or(m.manufacturer);
+            self.model = self.model.or(m.model);
+            self.mdns_type_hint = m.type_hint;
         }
         self
     }
@@ -234,13 +248,14 @@ impl Db {
         };
         let (mut macs, mut tags) = (group(mac_rows), group(tag_rows));
         let mut upnp = self.upnp_summaries(None).await?;
+        let mut mdns = self.mdns_summaries(None).await?;
         Ok(rows
             .into_iter()
             .map(|r| {
                 let m = macs.remove(&r.id).unwrap_or_default();
                 let t = tags.remove(&r.id).unwrap_or_default();
-                let u = upnp.remove(&r.id);
-                r.into_device(m, t).with_upnp(u)
+                let (u, md) = (upnp.remove(&r.id), mdns.remove(&r.id));
+                r.into_device(m, t).with_reported(u, md)
             })
             .collect())
     }
@@ -250,7 +265,10 @@ impl Db {
             return Ok(None);
         };
         let mut upnp = self.upnp_summaries(Some(id)).await?;
-        Ok(Some(device.with_upnp(upnp.remove(&id))))
+        let mut mdns = self.mdns_summaries(Some(id)).await?;
+        Ok(Some(
+            device.with_reported(upnp.remove(&id), mdns.remove(&id)),
+        ))
     }
 
     async fn get_device_row(&self, id: i64) -> sqlx::Result<Option<Device>> {

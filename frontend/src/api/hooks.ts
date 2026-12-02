@@ -54,6 +54,22 @@ export function useDeviceUpnp(id: number) {
   });
 }
 
+/** What the router reported about a device (and, for its units, the unit). */
+export function useDeviceRouter(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "router"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/router", { params: { path: { id } } })),
+  });
+}
+
+/** The host names and services a device announced over mDNS. */
+export function useDeviceMdns(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "mdns"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/mdns", { params: { path: { id } } })),
+  });
+}
+
 const PAGE_SIZE = 50;
 
 /** The events feed, newest first, a page at a time. */

@@ -159,7 +159,7 @@ The project is intended to be **public** so others can use it: nothing may be ha
   image contains only one artifact. Tailwind CSS with shadcn/ui components on Base UI primitives (copied into the repo,
   accessible dialogs/selects/menus), TanStack Query for data fetching, `openapi-fetch` + `openapi-typescript` for the
   generated API client. (TanStack Table can be added when the device list needs more than sorting and filtering.)
-- **Packet capture / ARP**: `pnet` or raw sockets for ARP; `mdns-sd` for mDNS; a raw UDP listener for SSDP and DHCP.
+- **Packet capture / ARP**: `pnet` or raw sockets for ARP; raw UDP listeners for mDNS (own DNS parser: only A/PTR/SRV/TXT are needed), SSDP and DHCP.
 - **OUI database**: IEEE OUI list bundled at build time and refreshable.
 
 ## Development Environment
@@ -258,8 +258,26 @@ We build this in small, usable steps. Each phase ends with something that runs.
      then). The poll therefore uses each part on its own (reservations first; client list with a 40 s timeout) and
      reports the failed part; a hang or 5xx does not trigger a new login. `traffic_stat` (`list`) answers with the
      MACs of online clients (no names or IPs): a possible presence fallback.
+   - [x] Router details on the device page (`GET /api/v1/devices/{id}/router`, the Deco card): each poll also reads
+     the units (`admin/device?form=device_list`: model, role, firmware, backhaul, internet status) and each unit's
+     client list (`client_list` with the unit's MAC, 10 s each) to learn which unit a client is on. Stored as of the
+     latest poll in `router_clients` (name, IP, online, band or wire, Deco client type, unit, reservation IP, raw
+     entry) and `router_nodes`; a part the router could not read leaves what is stored alone. Router poll timeout
+     raised to 120 s. Units are named `Deco <unit name>` (a router name: below user names, above mDNS and SSDP).
 7. **Passive discovery**
-   - mDNS
+   - [x] mDNS. Listens on UDP 5353 (shared: `SO_REUSEADDR`/`SO_REUSEPORT`) on the scan interface and queries at
+     startup and after every sweep, from its own port (answers come back directly, RFC 6762 §6.7):
+     `_services._dns-sd._udp.local`, then the instances of every listed type (plus well-known ones) and a reverse
+     lookup of every online device's address. Records are matched to devices by address: a service's SRV host is
+     resolved through the `A`/reverse records seen (sleep proxies answer for others), else the sender. Goodbyes are
+     ignored; unchanged records are written at most every 10 minutes; records not seen for 30 days are dropped.
+     Stored per MAC in `mdns_hosts` and `mdns_services` (TXT as JSON). The `mdns` name candidate (after router,
+     DHCP; before SSDP): Google Cast `fn` (not cast groups), AirPlay/RAOP/companion-link/device-info/HomeKit instance
+     names, printer instance names, file sharing/SSH/web instance names, then the host name unless it looks like a
+     serial or ID. Models (Cast `md`, Apple model identifiers, `usb_MDL`/`ty`, RAOP `am`) and manufacturers
+     (AirPlay `manufacturer`, `usb_MFG`, Apple) fill in after UPnP's; services hint at the type (printing, HomeKit,
+     Matter, SmartThings). `GET /api/v1/devices/{id}/mdns`; mDNS card on the device page; runtime setting
+     `mdns_enabled`; metric `lanlord_mdns_responses_total`.
    - [x] SSDP/UPnP. Listens on UDP 1900 (shared with other UPnP software: `SO_REUSEADDR`/`SO_REUSEPORT`) on the
      scan interface, and sends an `M-SEARCH` for root devices at startup and after every sweep. Announcements from
      the swept subnet are matched to devices by their current IP. The description at `LOCATION` is fetched (5 s
