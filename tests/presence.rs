@@ -236,3 +236,75 @@ async fn sweeps_record_events() {
     db.delete_device(id).await.unwrap();
     assert!(db.list_events(&all(100)).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn forgets_stale_random_mac_devices() {
+    use lanlord::db::DeviceChanges;
+    let db = db().await;
+    let t0 = Utc::now() - Duration::days(40);
+    let untouched = "fe:4b:5e:92:3d:ec"; // random (locally administered)
+    let named = "f6:56:29:d1:bb:48"; // random, named by the user
+    let global = "08:bf:b8:17:24:0a"; // a vendor's MAC
+    let fresh = "e2:84:8c:6a:18:59"; // random, seen recently
+    let ids = db
+        .apply_sweep(
+            &[
+                host(untouched, "10.0.0.5"),
+                host(named, "10.0.0.6"),
+                host(global, "10.0.0.7"),
+            ],
+            t0,
+            1,
+        )
+        .await
+        .unwrap()
+        .new_device_ids;
+    let named_id = id_of(&db, named).await.unwrap();
+    let d = db.get_device(named_id).await.unwrap().unwrap();
+    db.update_device(
+        named_id,
+        DeviceChanges {
+            name: Some("Joe's phone".into()),
+            name_source: Some("user".into()),
+            ..DeviceChanges::from(&d)
+        },
+    )
+    .await
+    .unwrap();
+    // All go offline; a new random MAC shows up and stays online.
+    let t1 = Utc::now() - Duration::hours(1);
+    db.apply_sweep(&[host(fresh, "10.0.0.8")], t1, 1)
+        .await
+        .unwrap();
+    db.apply_sweep(&[host(fresh, "10.0.0.8")], Utc::now(), 1)
+        .await
+        .unwrap();
+
+    // Nothing is older than the cutoff yet.
+    assert!(
+        db.forget_stale_random_mac_devices(t0 - Duration::days(1))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let untouched_id = id_of(&db, untouched).await.unwrap();
+    let forgotten = db
+        .forget_stale_random_mac_devices(Utc::now() - Duration::days(30))
+        .await
+        .unwrap();
+    assert_eq!(forgotten, vec![untouched_id]);
+    assert!(db.get_device(untouched_id).await.unwrap().is_none());
+    assert_eq!(ids.len(), 3);
+    for mac in [named, global, fresh] {
+        assert!(id_of(&db, mac).await.is_some(), "{mac} kept");
+    }
+}
+
+async fn id_of(db: &Db, mac: &str) -> Option<i64> {
+    db.list_devices()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|d| d.macs.iter().any(|m| m == mac))
+        .map(|d| d.id)
+}

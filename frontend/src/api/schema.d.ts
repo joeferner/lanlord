@@ -1017,6 +1017,14 @@ export interface components {
              */
             dhcp_enabled: boolean;
             /**
+             * Format: int32
+             * @description Forget devices with only random/private MACs after this many days
+             *     offline, unless the user named, marked or edited them. Phones and
+             *     laptops leave these behind when they change MAC. 0 keeps them.
+             * @example 30
+             */
+            forget_random_mac_days: number;
+            /**
              * @description Listen for mDNS (Bonjour) announcements and ask devices for their
              *     host names and services: names, models and kinds of device.
              */
@@ -1124,6 +1132,8 @@ export interface components {
             alert_ignore_random_mac?: boolean | null;
             alert_new_devices?: boolean | null;
             dhcp_enabled?: boolean | null;
+            /** Format: int32 */
+            forget_random_mac_days?: number | null;
             mdns_enabled?: boolean | null;
             /** Format: int32 */
             offline_after_sweeps?: number | null;

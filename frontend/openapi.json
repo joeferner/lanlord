@@ -2745,6 +2745,7 @@
           "scan_interval_secs",
           "offline_after_sweeps",
           "retention_days",
+          "forget_random_mac_days",
           "alert_new_devices",
           "alert_ignore_random_mac",
           "alert_down_grace_minutes",
@@ -2772,6 +2773,14 @@
           "dhcp_enabled": {
             "type": "boolean",
             "description": "Watch the DHCP messages clients broadcast: host names and operating\nsystems (fingerprints)."
+          },
+          "forget_random_mac_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Forget devices with only random/private MACs after this many days\noffline, unless the user named, marked or edited them. Phones and\nlaptops leave these behind when they change MAC. 0 keeps them.",
+            "example": 30,
+            "maximum": 3650,
+            "minimum": 0
           },
           "mdns_enabled": {
             "type": "boolean",
@@ -3022,6 +3031,15 @@
               "boolean",
               "null"
             ]
+          },
+          "forget_random_mac_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 3650,
+            "minimum": 0
           },
           "mdns_enabled": {
             "type": [

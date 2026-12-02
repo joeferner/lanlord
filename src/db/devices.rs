@@ -391,6 +391,44 @@ impl Db {
         self.get_device(id).await
     }
 
+    /// Deletes devices that only ever had random (locally administered)
+    /// MACs, are offline, were last seen before `cutoff` and that the user
+    /// never touched: no name, type, location, comments, tags or grace set
+    /// by them, and not known or watched. Phones and laptops leave these
+    /// behind when they change MAC. Returns the IDs deleted.
+    pub async fn forget_stale_random_mac_devices(
+        &self,
+        cutoff: DateTime<Utc>,
+    ) -> sqlx::Result<Vec<i64>> {
+        let rows: Vec<(i64, String)> = with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT d.id, m.mac FROM devices d JOIN device_macs m ON m.device_id = d.id \
+                 WHERE NOT d.online AND d.last_seen < $1 \
+                 AND NOT d.known AND NOT d.watched \
+                 AND (d.name_source IS NULL OR d.name_source <> 'user') \
+                 AND d.device_type IS NULL AND d.location_id IS NULL \
+                 AND (d.comments IS NULL OR d.comments = '') AND d.alert_grace_minutes IS NULL \
+                 AND NOT EXISTS (SELECT 1 FROM device_tags t WHERE t.device_id = d.id)",
+            )
+            .bind(cutoff)
+            .fetch_all(p)
+            .await?
+        });
+        let mut all_random: HashMap<i64, bool> = HashMap::new();
+        for (id, mac) in rows {
+            *all_random.entry(id).or_insert(true) &= crate::mac::is_locally_administered(&mac);
+        }
+        let mut ids: Vec<i64> = all_random
+            .into_iter()
+            .filter_map(|(id, random)| random.then_some(id))
+            .collect();
+        ids.sort_unstable();
+        for &id in &ids {
+            self.delete_device(id).await?;
+        }
+        Ok(ids)
+    }
+
     /// Deletes a device and its MACs. Returns `false` if it did not exist.
     pub async fn delete_device(&self, id: i64) -> sqlx::Result<bool> {
         with_pool!(self, p => {

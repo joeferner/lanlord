@@ -184,6 +184,14 @@ macOS, iOS, Android, Linux and microcontrollers (lwIP) are recognized; other lis
 appears in the device details and helps guess the device type. Lease renewals go to the router directly and are not
 seen. Turn it off in Settings (`dhcp_enabled`).
 
+### Random (private) MACs
+
+Phones, tablets and laptops use a private MAC per network. It usually stays the same, but changes when the network is
+forgotten and rejoined, the device is reset, or the OS rotates it, and each change shows up as a new device. Such
+devices are marked "Random MAC". Devices whose MACs are all random are forgotten (with their history) after 30 days
+offline (`forget_random_mac_days`; 0 keeps them), unless you named them, marked them known or watched, or edited them in
+any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`).
+
 ### Health and metrics
 
 - `/healthz`: the process is up (liveness).
@@ -364,7 +372,7 @@ src/
   ssdp/         SSDP listener and search, UPnP device descriptions
   mdns/         mDNS listener and queries, names and models from DNS-SD records
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
-  retention.rs  hourly pruning of old history
+  retention.rs  hourly pruning of old history and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
 data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)

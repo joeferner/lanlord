@@ -75,8 +75,17 @@ The project is intended to be **public** so others can use it: nothing may be ha
 ## Randomized / Private MACs
 
 - Detect locally administered MACs (the second-least-significant bit of the first octet) and flag them in the UI.
+- Modern phones, tablets and laptops use a private MAC per network that mostly stays fixed, but changes when the
+  network is forgotten and rejoined, the device is reset, or the OS rotates it (e.g. iOS "Rotating"). Each change leaves
+  an offline duplicate behind, so the main problem is clutter, not identity.
+- **Forget stale random-MAC devices** automatically: a device whose MACs are all random, offline and not seen for
+  `forget_random_mac_days` (default 30; 0 = never), that the user never touched (no user name, type, location, comments,
+  tags or grace period; not known, not watched), is deleted with its history.
 - A device can have multiple MACs. Users can **merge** a newly seen device into an existing one, which moves its MAC and
-  history to the existing device.
+  history to the existing device, e.g. to keep a name, watch flag and history across a MAC change.
+- **Merge suggestions**: a new random-MAC device that sends the same specific identity as an offline one (DHCP host name
+  with the same fingerprint, mDNS host name, router nickname) is suggested for merging. Generic names (`iPhone`,
+  `phone`, `android-…`) never are. Merges are never automatic: a wrong merge mixes two devices' history.
 
 ## Deep Introspection
 
@@ -132,7 +141,7 @@ The project is intended to be **public** so others can use it: nothing may be ha
   issuer/client ID/secret, group→role mapping, listen address/port, network interface/CIDR, router integration host and
   credentials.
 - **Runtime settings** are edited in the UI and stored in the DB: scan interval, offline threshold, grace periods,
-  retention, alert channels and rules, introspection toggles.
+  retention, forgetting stale random-MAC devices, alert channels and rules, introspection toggles.
 - Every setting has a documented default; the app starts with zero configuration (SQLite, auth `none`,
   auto-detected interface).
 
@@ -299,7 +308,12 @@ We build this in small, usable steps. Each phase ends with something that runs.
      `android-dhcp-N`, `dhcpcd-…:<os>-…:<arch>:<hardware>`, `udhcp`) or an exact parameter list (Windows, macOS, iOS,
      dhclient, NetworkManager, lwIP); `Device.os`; feeds the type guess after mDNS. `GET
      /api/v1/devices/{id}/dhcp`; DHCP card; runtime setting `dhcp_enabled`; metric `lanlord_dhcp_messages_total`.
-   - [ ] merge devices (random MACs).
+   - [x] Forget stale random-MAC devices: hourly with retention pruning, setting `forget_random_mac_days` (default 30,
+     0 = never); only devices whose MACs are all random, offline, last seen before the cutoff and untouched by the user
+     (see Randomized / Private MACs).
+   - [ ] Merge devices (random MACs): manual merge on the device page (moves MACs, names, events, tags; keeps the
+     target's user fields), plus merge suggestions from DHCP host name + fingerprint, mDNS host name and router
+     nickname, ignoring generic names.
 8. **Active introspection**
    - [ ] Job queue, nmap `-O -sV`, SNMP, results on the device page, Rescan button.
 9. **CSV Export**

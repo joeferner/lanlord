@@ -350,7 +350,7 @@ async fn settings_api() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         settings,
-        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90,
+        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90, "forget_random_mac_days": 30,
                "alert_new_devices": true, "alert_ignore_random_mac": false,
                "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true})
     );
@@ -368,7 +368,7 @@ async fn settings_api() {
     assert_eq!(s, StatusCode::OK, "{settings}");
     assert_eq!(
         settings,
-        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90,
+        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90, "forget_random_mac_days": 30,
                "alert_new_devices": false, "alert_ignore_random_mac": true,
                "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true})
     );

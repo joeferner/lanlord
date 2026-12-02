@@ -32,6 +32,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [minutes, setMinutes] = useState(String(settings.scan_interval_secs / 60));
   const [offlineAfter, setOfflineAfter] = useState(String(settings.offline_after_sweeps));
   const [retention, setRetention] = useState(String(settings.retention_days));
+  const [forgetRandom, setForgetRandom] = useState(String(settings.forget_random_mac_days));
   const [ssdp, setSsdp] = useState(settings.ssdp_enabled);
   const [mdns, setMdns] = useState(settings.mdns_enabled);
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
@@ -42,6 +43,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       scan_interval_secs: Math.round(Number(minutes) * 60),
       offline_after_sweeps: Number(offlineAfter),
       retention_days: Number(retention),
+      forget_random_mac_days: Number(forgetRandom),
       ssdp_enabled: ssdp,
       mdns_enabled: mdns,
       dhcp_enabled: dhcp,
@@ -70,6 +72,14 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
         <Label htmlFor="retention">Keep history for (days)</Label>
         <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />
         <p className="text-xs text-muted-foreground">Older events (presence and IP changes) are deleted. Devices are kept.</p>
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="forget-random">Forget random-MAC devices offline for (days)</Label>
+        <Input id="forget-random" type="number" min={0} max={3650} step={1} required value={forgetRandom} onChange={(e) => setForgetRandom(e.target.value)} />
+        <p className="text-xs text-muted-foreground">
+          Phones and laptops leave a device behind when they change their private MAC. Those you never named, marked or edited are
+          deleted. 0 keeps them.
+        </p>
       </div>
       <label className="flex cursor-pointer items-start gap-2.5">
         <Checkbox className="mt-0.5" checked={ssdp} onCheckedChange={(v) => setSsdp(v)} />

@@ -17,6 +17,11 @@ pub struct Settings {
     /// Days of device history (events) to keep.
     #[schema(example = 90, minimum = 1, maximum = 3650)]
     pub retention_days: u32,
+    /// Forget devices with only random/private MACs after this many days
+    /// offline, unless the user named, marked or edited them. Phones and
+    /// laptops leave these behind when they change MAC. 0 keeps them.
+    #[schema(example = 30, minimum = 0, maximum = 3650)]
+    pub forget_random_mac_days: u32,
     /// Send an alert when a device joins the network for the first time.
     pub alert_new_devices: bool,
     /// No new-device alerts for random/private (locally administered) MACs,
@@ -43,6 +48,7 @@ impl Default for Settings {
             scan_interval_secs: 300,
             offline_after_sweeps: 3,
             retention_days: 90,
+            forget_random_mac_days: 30,
             alert_new_devices: true,
             alert_ignore_random_mac: false,
             alert_down_grace_minutes: 10,
@@ -57,6 +63,7 @@ impl Settings {
     pub const SCAN_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 30..=86_400;
     pub const OFFLINE_AFTER_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
     pub const RETENTION_RANGE: std::ops::RangeInclusive<u32> = 1..=3650;
+    pub const FORGET_RANGE: std::ops::RangeInclusive<u32> = 0..=3650;
     /// Up to a week; also the range of the per-device override.
     pub const GRACE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
 
@@ -87,6 +94,11 @@ impl Settings {
             "retention_days",
             self.retention_days,
             &Self::RETENTION_RANGE,
+        )?;
+        check(
+            "forget_random_mac_days",
+            self.forget_random_mac_days,
+            &Self::FORGET_RANGE,
         )?;
         check(
             "alert_down_grace_minutes",
