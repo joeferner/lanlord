@@ -16,8 +16,20 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
+# --- Crate sources, downloaded once for every target ---
+# This stage does not depend on TARGETARCH, so a multi-platform build runs it
+# once and both target builds reuse it (they would otherwise race to unpack
+# crates into a shared cache).
+FROM --platform=$BUILDPLATFORM rust:1-${DEBIAN} AS deps
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+# cargo fetch only needs the manifest; stub targets keep it valid.
+RUN mkdir src && touch src/lib.rs && echo 'fn main() {}' > src/main.rs \
+    && cargo fetch --locked \
+    && rm -rf src
+
 # --- Server binary, cross-compiled for TARGETARCH ---
-FROM --platform=$BUILDPLATFORM rust:1-${DEBIAN} AS build
+FROM deps AS build
 ARG BUILDARCH
 ARG TARGETARCH
 RUN set -eux; \
@@ -36,16 +48,14 @@ RUN set -eux; \
     { echo "export CARGO_BUILD_TARGET=$triple"; \
       echo "export CARGO_TARGET_$(echo "$triple" | tr a-z- A-Z_)_LINKER=$gnu-gcc"; \
       echo "export CC_$(echo "$triple" | tr - _)=$gnu-gcc"; } > /cross-env
-WORKDIR /src
-COPY Cargo.toml Cargo.lock build.rs ./
+COPY build.rs ./
 COPY src src
 COPY migrations migrations
 COPY data data
 COPY --from=frontend /src/frontend/dist frontend/dist
-RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/src/target,id=lanlord-target-$TARGETARCH \
+RUN --mount=type=cache,target=/src/target,id=lanlord-target-$TARGETARCH \
     . /cross-env \
-    && cargo build --release --locked --bin lanlord \
+    && cargo build --release --locked --offline --bin lanlord \
     && cp "target/$CARGO_BUILD_TARGET/release/lanlord" /lanlord
 
 # --- Runtime ---
