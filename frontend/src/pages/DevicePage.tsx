@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Check, Eye, Pencil, Pin } from "lucide-react";
+import { ArrowLeft, Check, Eye, Pencil, Pin, Shuffle } from "lucide-react";
 import { ApiError, type Device, type DeviceEvent } from "@/api/client";
 import { useAllDeviceEvents, useDevice, useDeviceEvents, useSettings } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { duration, fullDate, timeAgo } from "@/format";
+import { duration, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
 import { useNow } from "@/hooks/useNow";
 import { presenceSegments, uptime } from "@/presence";
 import { cn } from "@/lib/utils";
@@ -108,10 +108,20 @@ function DetailsCard({ device }: { device: Device }) {
           </Item>
           <Item label={device.macs.length > 1 ? "MACs" : "MAC"}>
             {device.macs.map((m) => (
-              <div key={m} className="font-mono">
-                {m}
+              <div key={m} className="flex flex-wrap items-center gap-x-2">
+                <span className="font-mono">{m}</span>
+                {isRandomMac(m) && (
+                  <span className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400" title={randomMacHint}>
+                    <Shuffle className="size-3" /> random
+                  </span>
+                )}
               </div>
             ))}
+            {device.random_mac && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Phones and laptops change random MACs for privacy, so this device may show up again as a new one.
+              </p>
+            )}
           </Item>
           <Item label="Type">
             {device.device_type ? deviceTypes[device.device_type].label : "Unknown"}

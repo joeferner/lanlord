@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Eye, Pin } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Eye, Pin, Shuffle } from "lucide-react";
 import type { Device } from "@/api/client";
-import { displayName, fullDate, ipSortKey, timeAgo } from "@/format";
+import { displayName, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { Badge } from "@/components/ui/badge";
@@ -118,11 +118,18 @@ export function DeviceTable({
                 </span>
               </TableCell>
               <TableCell className="font-mono text-xs text-muted-foreground">
-                {d.macs[0]}
-                {d.macs.length > 1 && <span className="ml-1">+{d.macs.length - 1}</span>}
+                <span className="inline-flex items-center gap-1">
+                  {d.macs[0]}
+                  {d.macs.length > 1 && <span>+{d.macs.length - 1}</span>}
+                  {d.random_mac && (
+                    <Shuffle className="size-3 text-amber-600 dark:text-amber-400" aria-label="Random MAC">
+                      <title>{randomMacHint}</title>
+                    </Shuffle>
+                  )}
+                </span>
               </TableCell>
               <TableCell className="max-w-44 truncate text-muted-foreground" title={d.vendor ?? undefined}>
-                {d.vendor ?? "—"}
+                {d.vendor ?? (d.random_mac ? <span className="italic">Random MAC</span> : "—")}
               </TableCell>
               <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
               <TableCell>

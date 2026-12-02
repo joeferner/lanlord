@@ -579,6 +579,23 @@ async fn vendor_from_oui() {
         .map(|d| &d["vendor"])
         .collect();
     assert_eq!(vendors, [&json!("YAMAHA CORPORATION"), &Value::Null]);
+
+    // Both devices have a locally administered MAC.
+    assert_eq!(dev["random_mac"], true);
+    assert_eq!(random["random_mac"], true);
+    let (_, factory) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["00:a0:de:00:00:02"]})),
+    )
+    .await;
+    assert_eq!(factory["random_mac"], false);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?random_mac=false", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["id"], factory["id"]);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?random_mac=true", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]

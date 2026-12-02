@@ -3,7 +3,7 @@ import { Link } from "react-router";
 import { History, Trash2 } from "lucide-react";
 import type { Device, DeviceType } from "@/api/client";
 import { useCreateDevice, useDeleteDevice, useUpdateDevice, handled } from "@/api/hooks";
-import { displayName, fullDate, timeAgo } from "@/format";
+import { displayName, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
 import { TagInput } from "@/components/TagInput";
@@ -126,7 +126,16 @@ function DeviceForm({
               <span className="font-mono">{device.ip ?? "—"}</span>
             </Info>
             <Info label={device.macs.length > 1 ? "MACs" : "MAC"}>
-              <span className="font-mono">{device.macs.join(", ")}</span>
+              {device.macs.map((m) => (
+                <div key={m}>
+                  <span className="font-mono">{m}</span>
+                  {isRandomMac(m) && (
+                    <span className="ml-1.5 text-amber-600 dark:text-amber-400" title={randomMacHint}>
+                      random
+                    </span>
+                  )}
+                </div>
+              ))}
             </Info>
             <Info label="Vendor">{device.vendor ?? "—"}</Info>
             <Info label="First seen">

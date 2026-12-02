@@ -68,3 +68,15 @@ export function duration(ms: number): string {
   if (h > 0) return m ? `${h}h ${m}m` : `${h}h`;
   return `${m}m`;
 }
+
+/**
+ * Random/private MAC (locally administered: second hex digit 2, 6, A or E).
+ * Mirrors `mac::is_locally_administered` on the server.
+ */
+export function isRandomMac(mac: string): boolean {
+  const digit = parseInt(mac.replace(/[^0-9a-f]/gi, "")[1] ?? "0", 16);
+  return (digit & 0x2) !== 0;
+}
+
+export const randomMacHint =
+  "Random/private MAC: phones and laptops change it for privacy, so this device may show up again as a new one.";

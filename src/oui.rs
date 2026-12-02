@@ -89,10 +89,10 @@ impl Oui {
         if hex.len() != 12 {
             return None;
         }
-        let value = u64::from_str_radix(&hex, 16).ok()?;
-        if (value >> 40) & 0x02 != 0 {
+        if crate::mac::is_locally_administered(&hex) {
             return None;
         }
+        let value = u64::from_str_radix(&hex, 16).ok()?;
         BITS.iter().find_map(|&bits| {
             self.blocks[slot(bits)]
                 .get(&(value >> (48 - bits)))

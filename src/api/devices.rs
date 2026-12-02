@@ -28,6 +28,7 @@ fn enrich(oui: &Oui, mut device: Device) -> Device {
         .iter()
         .find_map(|m| oui.lookup(m))
         .map(str::to_string);
+    device.random_mac = device.macs.iter().any(|m| mac::is_locally_administered(m));
     device.device_type_inferred =
         device_type::infer(device.name.as_deref(), device.vendor.as_deref());
     device.device_type = device.device_type_user.or(device.device_type_inferred);
@@ -59,6 +60,8 @@ pub struct DeviceQuery {
     known: Option<bool>,
     /// Only devices with this tag (ignoring case).
     tag: Option<String>,
+    /// Only devices with (`true`) or without (`false`) a random/private MAC.
+    random_mac: Option<bool>,
 }
 
 /// List devices
@@ -88,6 +91,7 @@ async fn list_devices(
             .is_none_or(|s| d.online == (s == PresenceFilter::Online))
             && q.location_id.is_none_or(|l| d.location_id == Some(l))
             && q.known.is_none_or(|k| d.known == k)
+            && q.random_mac.is_none_or(|r| d.random_mac == r)
             && q.tag.as_deref().is_none_or(|t| {
                 let t = t.trim().to_lowercase();
                 d.tags.iter().any(|dt| dt.to_lowercase() == t)

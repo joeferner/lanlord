@@ -58,6 +58,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "random_mac",
+            "in": "query",
+            "description": "Only devices with (`true`) or without (`false`) a random/private MAC.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -966,6 +975,7 @@
           "id",
           "macs",
           "tags",
+          "random_mac",
           "static_ip",
           "watched",
           "known",
@@ -1083,6 +1093,10 @@
           },
           "online": {
             "type": "boolean"
+          },
+          "random_mac": {
+            "type": "boolean",
+            "description": "At least one MAC is random/private (locally administered): the device\nmay show up again under a new MAC, as a new device."
           },
           "static_ip": {
             "type": "boolean"

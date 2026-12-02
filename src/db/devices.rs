@@ -30,6 +30,9 @@ pub struct Device {
     /// Manufacturer of the first MAC with a known one (IEEE OUI registry).
     /// `null` if unknown, e.g. for random/private MACs.
     pub vendor: Option<String>,
+    /// At least one MAC is random/private (locally administered): the device
+    /// may show up again under a new MAC, as a new device.
+    pub random_mac: bool,
     /// Kind of device: `device_type_user` if set, otherwise `device_type_inferred`.
     pub device_type: Option<DeviceType>,
     /// Kind of device as set by the user; `null` means automatic.
@@ -131,6 +134,7 @@ impl DeviceRow {
             macs,
             tags,
             vendor: None,
+            random_mac: false,
             device_type: None,
             device_type_user: self.device_type.as_deref().and_then(DeviceType::parse),
             device_type_inferred: None,

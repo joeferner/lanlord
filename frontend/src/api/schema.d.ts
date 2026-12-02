@@ -297,6 +297,11 @@ export interface components {
             /** @description Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ... */
             name_source?: string | null;
             online: boolean;
+            /**
+             * @description At least one MAC is random/private (locally administered): the device
+             *     may show up again under a new MAC, as a new device.
+             */
+            random_mac: boolean;
             static_ip: boolean;
             /** @description Tag names, sorted ignoring case. */
             tags: string[];
@@ -519,6 +524,8 @@ export interface operations {
                 known?: boolean;
                 /** @description Only devices with this tag (ignoring case). */
                 tag?: string;
+                /** @description Only devices with (`true`) or without (`false`) a random/private MAC. */
+                random_mac?: boolean;
             };
             header?: never;
             path?: never;

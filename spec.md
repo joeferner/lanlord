@@ -203,7 +203,8 @@ We build this in small, usable steps. Each phase ends with something that runs.
    - [x] Device-type icons: 18 types (`device_type` on devices). Guessed from the name and single-purpose vendors
      (`src/device_type.rs`), or set by the user (`device_type_user`; `null` = automatic). Icon in the list and on the
      device page, type picker in the edit panel.
-   - random-MAC flag
+   - [x] Random-MAC flag: `random_mac` on devices (a locally administered MAC), `?random_mac=` filter; marked next to
+     the MAC in the list ("Random MAC" instead of a vendor), the edit panel and the device page.
    - live updates via SSE.
 3. **Packaging & first deploy**
    - Multi-arch container image, Helm chart, `/healthz`, `/readyz`, `/metrics`, CI.
