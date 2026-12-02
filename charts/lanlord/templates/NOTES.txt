@@ -1,0 +1,36 @@
+lanlord is starting.
+{{- if .Values.hostNetwork }}
+
+The web UI listens on port {{ .Values.port }} of the node the pod runs on:
+
+  kubectl --namespace {{ .Release.Namespace }} get pod -l app.kubernetes.io/instance={{ .Release.Name }} -o wide
+{{- if not (or .Values.nodeSelector .Values.affinity) }}
+
+WARNING: no nodeSelector or affinity is set, so the pod can land on any node.
+lanlord scans the subnet of the node it runs on; pin it to a node on the
+network you want to watch.
+{{- end }}
+{{- else }}
+
+WARNING: hostNetwork is off, so lanlord can only scan the pod network.
+{{- end }}
+{{- if .Values.ingress.enabled }}
+
+Ingress:
+{{- range .Values.ingress.hosts }}
+  http{{ if $.Values.ingress.tls }}s{{ end }}://{{ .host }}/
+{{- end }}
+{{- else if .Values.service.enabled }}
+
+Or forward a local port to the Service:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "lanlord.fullname" . }} 8686:{{ .Values.service.port }}
+  open http://localhost:8686/
+{{- end }}
+{{- if not (or .Values.database.url .Values.database.existingSecret) }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is disabled and no database is configured; the SQLite
+database lives in an emptyDir and is lost when the pod is replaced.
+{{- end }}
+{{- end }}

@@ -14,6 +14,7 @@ use utoipa_scalar::{Scalar, Servable};
 use crate::{
     api::{self, ApiError, AppState},
     db::Db,
+    metrics::Metrics,
 };
 
 /// The built React app (`frontend/dist`). In debug builds files are read from
@@ -24,6 +25,7 @@ struct Assets;
 
 pub fn router(state: AppState) -> Router {
     let db = state.db.clone();
+    let metrics = state.metrics.clone();
     let (api, openapi) = api::router(state);
     let spec = openapi.clone();
 
@@ -36,7 +38,8 @@ pub fn router(state: AppState) -> Router {
         .merge(Scalar::with_url("/api/docs", openapi))
         .route("/api/{*rest}", get(api_not_found).fallback(api_not_found))
         .route("/healthz", get(|| async { "ok" }))
-        .route("/readyz", get(readyz).with_state(db))
+        .route("/readyz", get(readyz).with_state(db.clone()))
+        .route("/metrics", get(metrics_text).with_state((db, metrics)))
         .fallback(static_file)
         .layer(TraceLayer::new_for_http())
 }
@@ -50,6 +53,23 @@ async fn readyz(State(db): State<Db>) -> Response {
         Ok(()) => "ok".into_response(),
         Err(err) => {
             tracing::warn!("readiness check failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response()
+        }
+    }
+}
+
+async fn metrics_text(State((db, metrics)): State<(Db, Metrics)>) -> Response {
+    match metrics.render(&db).await {
+        Ok(text) => (
+            [(
+                header::CONTENT_TYPE,
+                "application/openmetrics-text; version=1.0.0; charset=utf-8",
+            )],
+            text,
+        )
+            .into_response(),
+        Err(err) => {
+            tracing::warn!("cannot render metrics: {err:#}");
             (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response()
         }
     }

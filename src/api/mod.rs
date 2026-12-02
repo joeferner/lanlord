@@ -28,6 +28,7 @@ use std::sync::Arc;
 use crate::{
     db::Db,
     live::{Live, Topic},
+    metrics::Metrics,
     oui::Oui,
     scan::Scanner,
 };
@@ -42,6 +43,7 @@ pub struct AppState {
     pub scanner: Scanner,
     pub oui: Arc<Oui>,
     pub live: Live,
+    pub metrics: Metrics,
 }
 
 #[derive(OpenApi)]

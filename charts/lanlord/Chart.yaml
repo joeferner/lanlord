@@ -1,0 +1,15 @@
+apiVersion: v2
+name: lanlord
+description: Watches a home or small-office network and keeps a history of every device that joins it.
+type: application
+# The release workflow sets both from the git tag (vX.Y.Z).
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/joeferner/lanlord
+sources:
+  - https://github.com/joeferner/lanlord
+keywords:
+  - network
+  - arp
+  - monitoring
+  - presence

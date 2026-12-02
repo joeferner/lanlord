@@ -7,9 +7,58 @@ Rust binary with an embedded React web UI, stores data in SQLite or Postgres, an
 built to run on Kubernetes (Helm chart) but works anywhere. Integrations such as OIDC login and router APIs are
 optional.
 
-> **Status:** early development. Today lanlord sweeps the subnet with ARP, tracks which devices are online, and lets you
-> edit them in the web UI or through the REST API. History, alerts, login and router integrations come next. See the
-> [roadmap](spec.md#roadmap).
+> **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
+> name, tag and locate devices in the web UI or through the REST API. Alerts, login and router integrations come next.
+> See the [roadmap](spec.md#roadmap).
+
+## Install
+
+lanlord needs to be on the network it watches: it sends ARP requests on one interface, which takes a raw socket
+(`NET_RAW`). Images for linux/amd64 and linux/arm64 are published to `ghcr.io/joeferner/lanlord`. The image runs as a
+non-root user (uid 10001) and keeps its SQLite database in `/data`.
+
+### Docker
+
+```sh
+docker run -d --name lanlord --network host -v lanlord-data:/data ghcr.io/joeferner/lanlord
+```
+
+Then open <http://localhost:8686/>. Host networking puts the container on your LAN; Docker grants `NET_RAW` by
+default. Pick the subnet or port with environment variables (see [Configuration](#configuration)), e.g.
+`-e LANLORD_SCAN__CIDR=192.168.1.0/24 -e LANLORD_LISTEN=0.0.0.0:9000`.
+
+### Kubernetes (Helm)
+
+```sh
+helm install lanlord oci://ghcr.io/joeferner/charts/lanlord \
+  --namespace lanlord --create-namespace \
+  --set nodeSelector."kubernetes\.io/hostname"=my-node
+```
+
+The pod uses the node's network (`hostNetwork: true`) and is pinned to a node on the subnet you want to watch. The
+web UI listens on that node at `port` (default 8686), and a ClusterIP Service and optional Ingress point at it.
+There is one replica, replaced with the `Recreate` strategy. SQLite lives on a PersistentVolumeClaim; for Postgres
+set `database.url` or `database.existingSecret`. See [charts/lanlord/values.yaml](charts/lanlord/values.yaml) for
+every option.
+
+Because of host networking and the raw socket, the namespace must allow the `privileged`
+[Pod Security](https://kubernetes.io/docs/concepts/security/pod-security-standards/) level:
+
+```sh
+kubectl label namespace lanlord pod-security.kubernetes.io/enforce=privileged
+```
+
+The container drops all capabilities except `NET_RAW` and leaves `allowPrivilegeEscalation` on. The binary gets
+`NET_RAW` from a file capability, which the kernel ignores under `no_new_privs`.
+
+### Health and metrics
+
+- `/healthz`: the process is up (liveness).
+- `/readyz`: the database answers (readiness).
+- `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
+  `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
+  `lanlord_presence_changes_total` and `lanlord_devices{status,known,watched}`. The chart can create a Prometheus
+  Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
 
@@ -138,12 +187,22 @@ src/
   scan/         interface detection, ARP sweep, sweep scheduler
   retention.rs  hourly pruning of old history
   oui.rs        MAC vendor lookup
+  metrics.rs    Prometheus metrics (/metrics)
 data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
 tests/          end-to-end API and presence tests
+charts/lanlord/ Helm chart
+Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
+.github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows
 ```
+
+### Releasing
+
+Set the version in `Cargo.toml`, commit, and push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The
+release workflow publishes the image (`X.Y.Z`, `X.Y` and `latest`) and the Helm chart to GHCR and creates a GitHub
+release.
 
 ## License
 

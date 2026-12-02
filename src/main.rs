@@ -9,6 +9,7 @@ use lanlord::{
     config::Config,
     db::Db,
     live::Live,
+    metrics::Metrics,
     oui::Oui,
     scan::Scanner,
     web,
@@ -61,13 +62,20 @@ async fn serve(config: Config) -> anyhow::Result<()> {
 
     let db = Db::connect(&config.database_url).await?;
     let live = Live::new();
-    let scanner = Scanner::start(db.clone(), config.scan.clone(), live.clone());
+    let metrics = Metrics::new();
+    let scanner = Scanner::start(
+        db.clone(),
+        config.scan.clone(),
+        live.clone(),
+        metrics.clone(),
+    );
     lanlord::retention::start(db.clone(), live.clone());
     let app = web::router(AppState {
         db,
         scanner,
         oui,
         live: live.clone(),
+        metrics,
     });
 
     let listener = tokio::net::TcpListener::bind(config.listen)

@@ -1,0 +1,222 @@
+//! Prometheus metrics, served at `/metrics` (OpenMetrics text format).
+//!
+//! Sweep metrics are recorded by the scanner as sweeps finish. Device counts
+//! are read from the database at scrape time, so they are always current.
+
+use std::sync::{Arc, atomic::AtomicU64};
+
+use prometheus_client::{
+    encoding::{EncodeLabelSet, text::encode},
+    metrics::{
+        counter::Counter,
+        family::Family,
+        gauge::Gauge,
+        histogram::{Histogram, exponential_buckets},
+        info::Info,
+    },
+    registry::Registry,
+};
+use tokio::sync::Mutex;
+
+use crate::db::Db;
+
+// Label values are lowercase strings, as Prometheus convention has it.
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct ScanLabels {
+    /// `ok` or `error`.
+    result: &'static str,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct DeviceLabels {
+    /// `online` or `offline`.
+    status: &'static str,
+    known: &'static str,
+    watched: &'static str,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct ChangeLabels {
+    /// `online` or `offline`.
+    change: &'static str,
+}
+
+fn flag(v: bool) -> &'static str {
+    if v { "true" } else { "false" }
+}
+
+/// Handle to the metrics; cheap to clone.
+#[derive(Clone)]
+pub struct Metrics {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    registry: Registry,
+    scans: Family<ScanLabels, Counter>,
+    scan_duration: Histogram,
+    hosts_found: Gauge,
+    last_success: Gauge<f64, AtomicU64>,
+    new_devices: Counter,
+    presence_changes: Family<ChangeLabels, Counter>,
+    devices: Family<DeviceLabels, Gauge>,
+    /// Serializes scrapes: device counts are cleared and refilled per scrape.
+    scrape: Mutex<()>,
+}
+
+impl Default for Metrics {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Metrics {
+    pub fn new() -> Self {
+        let mut registry = Registry::with_prefix("lanlord");
+        let scans = Family::<ScanLabels, Counter>::default();
+        // 0.25 s .. ~64 s: a /24 sweep takes a few seconds, a /16 minutes.
+        let scan_duration = Histogram::new(exponential_buckets(0.25, 2.0, 9));
+        let hosts_found = Gauge::default();
+        let last_success = Gauge::<f64, AtomicU64>::default();
+        let new_devices = Counter::default();
+        let presence_changes = Family::<ChangeLabels, Counter>::default();
+        let devices = Family::<DeviceLabels, Gauge>::default();
+
+        registry.register(
+            "build",
+            "Build information",
+            Info::new(vec![("version", env!("CARGO_PKG_VERSION"))]),
+        );
+        registry.register("scans", "Network sweeps, by result", scans.clone());
+        registry.register(
+            "scan_duration_seconds",
+            "Duration of network sweeps",
+            scan_duration.clone(),
+        );
+        registry.register(
+            "scan_hosts_found",
+            "Hosts that answered the last successful sweep",
+            hosts_found.clone(),
+        );
+        registry.register(
+            "scan_last_success_timestamp_seconds",
+            "Unix time of the last successful sweep",
+            last_success.clone(),
+        );
+        registry.register(
+            "new_devices",
+            "Devices discovered by sweeps",
+            new_devices.clone(),
+        );
+        registry.register(
+            "presence_changes",
+            "Devices that came online or went offline",
+            presence_changes.clone(),
+        );
+        registry.register(
+            "devices",
+            "Devices, by status, whether they are known, and whether they are watched",
+            devices.clone(),
+        );
+
+        Self {
+            inner: Arc::new(Inner {
+                registry,
+                scans,
+                scan_duration,
+                hosts_found,
+                last_success,
+                new_devices,
+                presence_changes,
+                devices,
+                scrape: Mutex::new(()),
+            }),
+        }
+    }
+
+    /// Records a finished sweep. `outcome` is `None` if it failed.
+    pub fn record_sweep(&self, duration_secs: f64, outcome: Option<SweepCounts>) {
+        let m = &self.inner;
+        m.scan_duration.observe(duration_secs);
+        let result = match outcome {
+            Some(c) => {
+                m.hosts_found.set(c.hosts_found.into());
+                m.last_success
+                    .set(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
+                m.new_devices.inc_by(c.new_devices.into());
+                m.presence_changes
+                    .get_or_create(&ChangeLabels { change: "online" })
+                    .inc_by(c.came_online.into());
+                m.presence_changes
+                    .get_or_create(&ChangeLabels { change: "offline" })
+                    .inc_by(c.went_offline.into());
+                "ok"
+            }
+            None => "error",
+        };
+        m.scans.get_or_create(&ScanLabels { result }).inc();
+    }
+
+    /// The metrics in OpenMetrics text format, with device counts read now.
+    pub async fn render(&self, db: &Db) -> anyhow::Result<String> {
+        let m = &self.inner;
+        let _guard = m.scrape.lock().await;
+        let devices = db.list_devices().await?;
+        m.devices.clear();
+        for d in &devices {
+            m.devices
+                .get_or_create(&DeviceLabels {
+                    status: if d.online { "online" } else { "offline" },
+                    known: flag(d.known),
+                    watched: flag(d.watched),
+                })
+                .inc();
+        }
+        let mut out = String::new();
+        encode(&mut out, &m.registry)?;
+        Ok(out)
+    }
+}
+
+/// What a successful sweep found, for [`Metrics::record_sweep`].
+#[derive(Debug, Clone, Copy)]
+pub struct SweepCounts {
+    pub hosts_found: u32,
+    pub new_devices: u32,
+    pub came_online: u32,
+    pub went_offline: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn records_sweeps() {
+        let db = Db::connect_with("sqlite::memory:", 1).await.unwrap();
+        let metrics = Metrics::new();
+        metrics.record_sweep(
+            1.5,
+            Some(SweepCounts {
+                hosts_found: 44,
+                new_devices: 2,
+                came_online: 3,
+                went_offline: 1,
+            }),
+        );
+        metrics.record_sweep(0.1, None);
+        let text = metrics.render(&db).await.unwrap();
+        for line in [
+            r#"lanlord_scans_total{result="ok"} 1"#,
+            r#"lanlord_scans_total{result="error"} 1"#,
+            "lanlord_scan_hosts_found 44",
+            "lanlord_new_devices_total 2",
+            r#"lanlord_presence_changes_total{change="online"} 3"#,
+            r#"lanlord_presence_changes_total{change="offline"} 1"#,
+            "lanlord_scan_duration_seconds_count 2",
+        ] {
+            assert!(text.contains(line), "missing {line:?} in:\n{text}");
+        }
+    }
+}

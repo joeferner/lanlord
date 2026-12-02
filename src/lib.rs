@@ -4,6 +4,7 @@ pub mod db;
 pub mod device_type;
 pub mod live;
 pub mod mac;
+pub mod metrics;
 pub mod oui;
 pub mod retention;
 pub mod scan;

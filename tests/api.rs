@@ -15,7 +15,7 @@ use tower::ServiceExt;
 
 use std::sync::{Arc, LazyLock};
 
-use lanlord::{api::AppState, db::Db, live::Live, oui::Oui, scan::Scanner, web};
+use lanlord::{api::AppState, db::Db, live::Live, metrics::Metrics, oui::Oui, scan::Scanner, web};
 
 static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
 
@@ -43,6 +43,7 @@ async fn app_with_live(live: Live) -> Router {
         scanner: Scanner::disabled(),
         oui: OUI.clone(),
         live,
+        metrics: Metrics::new(),
     })
 }
 
@@ -705,4 +706,55 @@ async fn live_stream() {
     // Shutting down ends the stream.
     live.shutdown();
     assert_eq!(next_event().await, None);
+}
+
+#[tokio::test]
+async fn metrics_endpoint() {
+    let app = app().await;
+    for (mac, watched) in [("aa:aa:aa:aa:aa:10", false), ("aa:aa:aa:aa:aa:11", true)] {
+        let (s, _) = call(
+            &app,
+            "POST",
+            "/api/v1/devices",
+            Some(json!({"macs": [mac], "watched": watched})),
+        )
+        .await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+    let res = app
+        .clone()
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert!(
+        res.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("application/openmetrics-text")
+    );
+    let text =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    for line in [
+        r#"lanlord_devices{status="offline",known="true",watched="false"} 1"#,
+        r#"lanlord_devices{status="offline",known="true",watched="true"} 1"#,
+        "# TYPE lanlord_scan_duration_seconds histogram",
+        "lanlord_build_info{version=",
+    ] {
+        assert!(text.contains(line), "missing {line:?} in:\n{text}");
+    }
+    assert!(text.ends_with("# EOF\n"));
+
+    // Counts follow the database: a deleted device disappears.
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    let id = &list[0]["id"];
+    call(&app, "DELETE", &format!("/api/v1/devices/{id}"), None).await;
+    let res = app
+        .clone()
+        .oneshot(Request::get("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let text =
+        String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(!text.contains(r#"watched="false"} 1"#), "{text}");
 }

@@ -1,0 +1,141 @@
+# Default values for lanlord.
+
+image:
+  repository: ghcr.io/joeferner/lanlord
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# The ARP sweep must see the LAN directly, so the pod uses the node's network.
+# Pin the pod to a node on the subnet you want to watch (nodeSelector or
+# affinity below). Without host networking lanlord only sees the pod network.
+hostNetwork: true
+
+# Port the web UI, API and /metrics listen on. With hostNetwork it is opened on
+# the node, so pick one that is free there.
+port: 8686
+
+# lanlord settings, passed as LANLORD_* environment variables. Anything not
+# listed here can be set with extraEnv (see the README for all settings).
+config:
+  scan:
+    enabled: true
+    # Interface to sweep, e.g. eth0. Empty: the interface of the default route.
+    interface: ""
+    # Subnet to sweep, e.g. 192.168.1.0/24. Empty: the interface's IPv4 subnet.
+    cidr: ""
+  oui:
+    # Extra IEEE OUI CSV files to load at startup (a path inside the container).
+    path: ""
+
+database:
+  # Database URL. Empty: SQLite in /data (see persistence). For Postgres, e.g.
+  # postgres://lanlord:password@postgres:5432/lanlord. Prefer existingSecret
+  # when the URL holds a password.
+  url: ""
+  # Name of an existing Secret holding the database URL; overrides url.
+  existingSecret: ""
+  existingSecretKey: database-url
+
+# Volume at /data for the SQLite database. Not needed with Postgres; when
+# disabled /data is an emptyDir and its contents are lost with the pod.
+persistence:
+  enabled: true
+  # Use an existing PersistentVolumeClaim instead of creating one.
+  existingClaim: ""
+  # Empty: the cluster's default StorageClass.
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  annotations: {}
+
+extraEnv: []
+#  - name: RUST_LOG
+#    value: info,lanlord=debug
+
+extraVolumes: []
+extraVolumeMounts: []
+
+podAnnotations: {}
+podLabels: {}
+
+podSecurityContext:
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+# The binary carries the cap_net_raw file capability so the sweep can open raw
+# sockets without root. That needs NET_RAW in the container's capability set
+# and allowPrivilegeEscalation left on (false sets no_new_privs, which makes
+# the kernel ignore file capabilities). The namespace therefore needs the
+# "privileged" Pod Security level (hostNetwork needs it anyway).
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  allowPrivilegeEscalation: true
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+    add:
+      - NET_RAW
+
+service:
+  # A ClusterIP Service in front of the pod, for Ingress and Prometheus.
+  enabled: true
+  type: ClusterIP
+  port: 8686
+  annotations: {}
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: lanlord.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+  #  - secretName: lanlord-tls
+  #    hosts:
+  #      - lanlord.example.com
+
+# A Prometheus Operator ServiceMonitor scraping /metrics (needs service.enabled).
+serviceMonitor:
+  enabled: false
+  interval: 60s
+  scrapeTimeout: ""
+  labels: {}
+
+livenessProbe:
+  httpGet:
+    path: /healthz
+    port: http
+  periodSeconds: 30
+  failureThreshold: 3
+readinessProbe:
+  httpGet:
+    path: /readyz
+    port: http
+  periodSeconds: 10
+  failureThreshold: 3
+
+resources: {}
+#  requests:
+#    cpu: 20m
+#    memory: 32Mi
+#  limits:
+#    memory: 256Mi
+
+nodeSelector: {}
+#  kubernetes.io/hostname: my-node
+
+affinity: {}
+tolerations: []

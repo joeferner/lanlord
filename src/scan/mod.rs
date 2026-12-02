@@ -22,6 +22,7 @@ use crate::{
     config::ScanConfig,
     db::{Db, SeenHost},
     live::{Live, Topic},
+    metrics::{Metrics, SweepCounts},
 };
 
 /// The state of the scanner, as shown in the UI.
@@ -88,7 +89,7 @@ impl Scanner {
     }
 
     /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled` is off.
-    pub fn start(db: Db, cfg: ScanConfig, live: Live) -> Self {
+    pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
             return Self::disabled();
@@ -101,7 +102,7 @@ impl Scanner {
             })),
             commands: Some(tx),
         };
-        tokio::spawn(run(db, cfg, scanner.status.clone(), rx, live));
+        tokio::spawn(run(db, cfg, scanner.status.clone(), rx, live, metrics));
         scanner
     }
 
@@ -137,10 +138,11 @@ async fn run(
     status: Arc<RwLock<ScanStatus>>,
     mut rx: mpsc::UnboundedReceiver<Command>,
     live: Live,
+    metrics: Metrics,
 ) {
     loop {
         let started = Instant::now();
-        sweep_once(&db, &cfg, &status, &live).await;
+        sweep_once(&db, &cfg, &status, &live, &metrics).await;
 
         let mut next = started + interval(&db).await;
         loop {
@@ -167,14 +169,30 @@ async fn interval(db: &Db) -> Duration {
     Duration::from_secs(settings.scan_interval_secs.into())
 }
 
-async fn sweep_once(db: &Db, cfg: &ScanConfig, status: &RwLock<ScanStatus>, live: &Live) {
+async fn sweep_once(
+    db: &Db,
+    cfg: &ScanConfig,
+    status: &RwLock<ScanStatus>,
+    live: &Live,
+    metrics: &Metrics,
+) {
     status.write().unwrap().running = true;
     live.notify(&[Topic::Scan]);
     let started_at = Utc::now();
     let started = Instant::now();
 
     let result = sweep_and_record(db, cfg, status).await;
-    let duration_ms = started.elapsed().as_millis() as u64;
+    let elapsed = started.elapsed();
+    let duration_ms = elapsed.as_millis() as u64;
+    metrics.record_sweep(
+        elapsed.as_secs_f64(),
+        result.as_ref().ok().map(|(hosts_found, o)| SweepCounts {
+            hosts_found: *hosts_found,
+            new_devices: o.new_devices,
+            came_online: o.came_online,
+            went_offline: o.went_offline,
+        }),
+    );
     let summary = match result {
         Ok((hosts_found, outcome)) => {
             tracing::info!(

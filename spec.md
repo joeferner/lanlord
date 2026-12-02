@@ -209,7 +209,16 @@ We build this in small, usable steps. Each phase ends with something that runs.
      events, scan, settings, locations, tags), from the scanner, retention pruning and API writes. The UI refetches
      only those; polling drops to every 5 minutes while connected. Streams close on shutdown.
 3. **Packaging & first deploy**
-   - Multi-arch container image, Helm chart, `/healthz`, `/readyz`, `/metrics`, CI.
+   - [x] Multi-arch container image: `Dockerfile` cross-compiles for linux/amd64 and linux/arm64 (Debian slim, non-root
+     uid 10001, `cap_net_raw` file capability, SQLite in `/data`).
+   - [x] Helm chart (`charts/lanlord`): `hostNetwork`, `NET_RAW`, node pinning via nodeSelector/affinity, one replica
+     with `Recreate`, configurable port, PVC for SQLite or a Postgres URL/Secret, Service, optional Ingress and
+     ServiceMonitor.
+   - [x] `/healthz`, `/readyz`, `/metrics` (Prometheus/OpenMetrics: sweeps, durations, new devices, presence changes,
+     device counts by status/known/watched).
+   - [x] CI: fmt, clippy, tests on SQLite and Postgres, OpenAPI/TS types up to date, frontend lint/build, Helm lint,
+     image build + smoke test. Release on `vX.Y.Z` tags publishes the image and chart to GHCR.
+   - [ ] First deploy to a real cluster.
 4. **Authentication**
    - OIDC login, group-based roles
    - API tokens (also usable in `/api/docs`).
