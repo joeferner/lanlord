@@ -6,6 +6,10 @@
 //!   provider's groups claim decides their role. A login is a server-side
 //!   session: the cookie holds a random token, the database its hash.
 //!
+//! In mode `oidc`, scripts and integrations call the API with an API token
+//! instead (`Authorization: Bearer <token>`), created by an admin with the
+//! admin or viewer role. Tokens are stored hashed, like sessions.
+//!
 //! [`authenticate`] runs for every request and attaches the caller's
 //! [`Principal`], if any. The API then needs a viewer for reads and an admin
 //! for writes ([`require_role`]); web UI pages redirect to the login.
@@ -36,6 +40,11 @@ use crate::{
 pub use oidc::router;
 
 pub const SESSION_COOKIE: &str = "lanlord_session";
+/// API tokens start with this, so they are easy to recognize (and to find
+/// with secret scanners).
+pub const TOKEN_PREFIX: &str = "lanlord_";
+/// How often a token's `last_used_at` is updated at most.
+const TOUCH_AFTER: chrono::Duration = chrono::Duration::minutes(1);
 /// A session is extended at most this often, to save database writes.
 const EXTEND_AFTER: chrono::Duration = chrono::Duration::hours(1);
 
@@ -50,14 +59,14 @@ pub enum Role {
 }
 
 impl Role {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Role::Viewer => "viewer",
             Role::Admin => "admin",
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
             "viewer" => Some(Role::Viewer),
             "admin" => Some(Role::Admin),
@@ -73,6 +82,18 @@ pub struct Principal {
     pub name: Option<String>,
     pub email: Option<String>,
     pub role: Role,
+    pub via: Via,
+}
+
+/// How the caller authenticated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// Auth mode `none`.
+    Anonymous,
+    /// A login session (browser cookie).
+    Session,
+    /// An API token, by ID.
+    Token(i64),
 }
 
 /// Authentication state shared by the handlers.
@@ -192,8 +213,13 @@ impl Auth {
                 name: None,
                 email: None,
                 role: Role::Admin,
+                via: Via::Anonymous,
             };
             return Ok((Some(admin), None));
+        }
+        // A request with a token is judged by the token alone, never the cookie.
+        if let Some(token) = bearer_token(headers) {
+            return Ok((self.token_principal(token).await?, None));
         }
         let Some(token) = session_token(headers) else {
             return Ok((None, None));
@@ -217,8 +243,31 @@ impl Auth {
             name: session.name,
             email: session.email,
             role,
+            via: Via::Session,
         };
         Ok((Some(principal), cookie))
+    }
+
+    async fn token_principal(&self, token: &str) -> sqlx::Result<Option<Principal>> {
+        if !token.starts_with(TOKEN_PREFIX) {
+            return Ok(None);
+        }
+        let now = Utc::now();
+        let Some(row) = self.db().find_api_token(&hash_token(token), now).await? else {
+            return Ok(None);
+        };
+        let Some(role) = Role::parse(&row.role) else {
+            return Ok(None);
+        };
+        if row.last_used_at.is_none_or(|t| t < now - TOUCH_AFTER) {
+            self.db().touch_api_token(row.id, now).await?;
+        }
+        Ok(Some(Principal {
+            name: Some(format!("API token \"{}\"", row.name)),
+            email: None,
+            role,
+            via: Via::Token(row.id),
+        }))
     }
 
     /// Whether an unsafe request comes from lanlord's own pages. Browsers send
@@ -262,10 +311,26 @@ pub async fn require_role(State(auth): State<Auth>, req: Request, next: Next) ->
     if !read && principal.role < Role::Admin {
         return ApiError::Forbidden("this requires the admin role".into()).into_response();
     }
-    if !read && !auth.same_origin(req.headers()) {
+    // Only cookies are sent by browsers on their own; a token is not (no CSRF).
+    if !read && principal.via == Via::Session && !auth.same_origin(req.headers()) {
         return ApiError::Forbidden("cross-origin request refused".into()).into_response();
     }
     next.run(req).await
+}
+
+/// The token of an `Authorization: Bearer <token>` header.
+fn bearer_token(headers: &HeaderMap) -> Option<&str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let (scheme, token) = value.split_once(' ')?;
+    scheme.eq_ignore_ascii_case("bearer").then(|| token.trim())
+}
+
+/// A new API token: `(token, hash to store, prefix to show)`.
+pub(crate) fn new_api_token() -> (String, String, String) {
+    let token = format!("{TOKEN_PREFIX}{}", random_token());
+    let hash = hash_token(&token);
+    let prefix = token[..TOKEN_PREFIX.len() + 4].to_string();
+    (token, hash, prefix)
 }
 
 fn session_token(headers: &HeaderMap) -> Option<String> {
@@ -301,6 +366,23 @@ mod tests {
         assert_eq!(a.len(), 43);
         assert_eq!(hash_token(&a), hash_token(&a));
         assert_ne!(hash_token(&a), a);
+    }
+
+    #[test]
+    fn reads_bearer_tokens() {
+        let mut headers = HeaderMap::new();
+        assert_eq!(bearer_token(&headers), None);
+        headers.insert(header::AUTHORIZATION, "Bearer lanlord_x ".parse().unwrap());
+        assert_eq!(bearer_token(&headers), Some("lanlord_x"));
+        headers.insert(header::AUTHORIZATION, "bearer abc".parse().unwrap());
+        assert_eq!(bearer_token(&headers), Some("abc"));
+        headers.insert(header::AUTHORIZATION, "Basic abc".parse().unwrap());
+        assert_eq!(bearer_token(&headers), None);
+
+        let (token, hash, prefix) = new_api_token();
+        assert!(token.starts_with("lanlord_") && token.starts_with(&prefix));
+        assert_eq!(prefix.len(), 12);
+        assert_eq!(hash, hash_token(&token));
     }
 
     #[test]

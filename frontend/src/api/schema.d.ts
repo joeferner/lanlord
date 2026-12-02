@@ -275,15 +275,102 @@ export interface paths {
         patch: operations["rename_tag"];
         trace?: never;
     };
+    "/api/v1/tokens": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List API tokens
+         * @description Needs an admin login (not a token).
+         */
+        get: operations["list_tokens"];
+        put?: never;
+        /**
+         * Create an API token
+         * @description The response holds the token; it is not shown again. Needs an admin login
+         *     (not a token).
+         */
+        post: operations["create_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tokens/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Revoke an API token
+         * @description It stops working immediately. Needs an admin login (not a token).
+         */
+        delete: operations["delete_token"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description An API token (without the secret, which is shown only at creation). */
+        ApiToken: {
+            /** Format: date-time */
+            created_at: string;
+            /** @description Who created it; `null` in auth mode `none`. */
+            created_by?: string | null;
+            /**
+             * Format: date-time
+             * @description `null`: never expires.
+             */
+            expires_at?: string | null;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: date-time
+             * @description Last request made with it (updated at most once a minute).
+             */
+            last_used_at?: string | null;
+            /** @example Home Assistant */
+            name: string;
+            /**
+             * @description The token's first characters, to tell tokens apart.
+             * @example lanlord_Xy3q
+             */
+            prefix: string;
+            /** @description `viewer` tokens can only read; `admin` tokens can also change things. */
+            role: components["schemas"]["Role"];
+        };
         /** @enum {string} */
         AuthMode: "none" | "oidc";
         /** @description The `data` of a `change` event on `/api/v1/stream`. */
         Change: {
             topics: components["schemas"]["Topic"][];
+        };
+        CreateApiToken: {
+            /**
+             * Format: int32
+             * @description Days until it stops working; omit or `null` for never.
+             * @example 365
+             */
+            expires_in_days?: number | null;
+            /**
+             * @description What the token is for.
+             * @example Home Assistant
+             */
+            name: string;
+            role: components["schemas"]["Role"];
         };
         /** @description A device added by hand, e.g. one that is rarely online. */
         CreateDevice: {
@@ -313,6 +400,15 @@ export interface components {
              */
             tags?: string[];
             watched?: boolean;
+        };
+        /** @description A token that was just created, with its secret. */
+        CreatedApiToken: components["schemas"]["ApiToken"] & {
+            /**
+             * @description Send as `Authorization: Bearer <token>`. Shown only now: it cannot be
+             *     read back later.
+             * @example lanlord_Xy3q…
+             */
+            token: string;
         };
         /** @enum {string} */
         DatabaseKind: "sqlite" | "postgres";
@@ -544,7 +640,7 @@ export interface components {
          * @description A kind of data that changed. Clients refetch what they show of it.
          * @enum {string}
          */
-        Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags";
+        Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens";
         /** @description Changes to a device. Omitted fields are left as they are; `null` clears a field. */
         UpdateDevice: {
             comments?: string | null;
@@ -1236,6 +1332,85 @@ export interface operations {
             };
             /** @description Another tag has this name */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tokens: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiToken"][];
+                };
+            };
+        };
+    };
+    create_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateApiToken"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreatedApiToken"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    delete_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Token ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

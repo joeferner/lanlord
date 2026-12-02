@@ -227,7 +227,10 @@ We build this in small, usable steps. Each phase ends with something that runs.
      neither → refused. API: reads need viewer, writes admin, cross-origin writes refused; `GET /api/v1/me`.
      `/healthz`, `/readyz`, `/metrics` and the API docs stay public. UI hides edit controls from viewers and shows
      the user with a logout button. Helm `config.auth.*`.
-   - API tokens (also usable in `/api/docs`).
+   - [x] API tokens (also usable in `/api/docs`). `Authorization: Bearer lanlord_…`; role admin or viewer, optional
+     expiry (days), SHA-256 hash stored with a display prefix, `last_used_at` (updated at most once a minute).
+     `/api/v1/tokens` (list, create, revoke) needs an admin session, not a token. A request with a token is judged
+     by the token alone; token requests skip the cross-origin check. UI: Tokens dialog in the header (admins).
 5. **Alerts**
    - New-device and watched up/down alerts with grace period; ntfy and Gotify notifiers; alert settings UI.
 6. **Deco integration**

@@ -149,6 +149,7 @@ async fn userinfo(
 struct TestApp {
     app: Router,
     provider: Provider,
+    db: Db,
 }
 
 async fn app(viewer_group: &str) -> TestApp {
@@ -175,14 +176,14 @@ async fn app(viewer_group: &str) -> TestApp {
     };
     let auth = Auth::new(&config, db.clone()).unwrap();
     let app = web::router(AppState {
-        db,
+        db: db.clone(),
         scanner: Scanner::disabled(),
         oui: OUI.clone(),
         live: Live::new(),
         metrics: Metrics::new(),
         auth,
     });
-    TestApp { app, provider }
+    TestApp { app, provider, db }
 }
 
 struct Res {
@@ -218,17 +219,33 @@ async fn call(
     cookie: Option<&str>,
     origin: Option<&str>,
 ) -> Res {
-    let mut req = Request::builder().method(method).uri(uri);
+    let mut headers = vec![];
     if let Some(c) = cookie {
-        req = req.header(header::COOKIE, c);
+        headers.push(("cookie", c));
     }
     if let Some(o) = origin {
-        req = req.header(header::ORIGIN, o);
+        headers.push(("origin", o));
+    }
+    let body = (method == "POST" && uri.starts_with("/api/")).then(|| json!({"name": "Office"}));
+    send(app, method, uri, &headers, body).await
+}
+
+/// A request with these headers and, if given, a JSON body.
+async fn send(
+    app: &Router,
+    method: &str,
+    uri: &str,
+    headers: &[(&str, &str)],
+    json_body: Option<Value>,
+) -> Res {
+    let mut req = Request::builder().method(method).uri(uri);
+    for (name, value) in headers {
+        req = req.header(*name, *value);
     }
     let mut body = Body::empty();
-    if method == "POST" && uri.starts_with("/api/") {
+    if let Some(v) = json_body {
         req = req.header(header::CONTENT_TYPE, "application/json");
-        body = Body::from(json!({"name": "Office"}).to_string());
+        body = Body::from(v.to_string());
     }
     let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
     let (parts, body) = res.into_parts();
@@ -500,4 +517,192 @@ async fn mode_none_is_admin() {
     );
     let res = call(&app, "GET", "/auth/login?return_to=/events", None, None).await;
     assert_eq!(res.location(), "/events");
+}
+
+/// Logs in an admin; returns the session cookie (`name=value`).
+async fn admin_session(t: &TestApp) -> String {
+    let res = login(
+        t,
+        "/",
+        json!({"name": "Ada", "groups": ["lanlord-admins"]}),
+        None,
+    )
+    .await;
+    res.cookie("lanlord_session").expect("session")
+}
+
+async fn create_token(t: &TestApp, session: &str, body: Value) -> Res {
+    send(
+        &t.app,
+        "POST",
+        "/api/v1/tokens",
+        &[("cookie", session)],
+        Some(body),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn api_tokens() {
+    let t = app("lanlord-viewers").await;
+    let session = admin_session(&t).await;
+
+    let res = create_token(
+        &t,
+        &session,
+        json!({"name": " Home Assistant ", "role": "viewer"}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let created = res.json();
+    let viewer_token = created["token"].as_str().unwrap().to_string();
+    assert!(viewer_token.starts_with("lanlord_"));
+    assert!(viewer_token.starts_with(created["prefix"].as_str().unwrap()));
+    assert_eq!(created["name"], "Home Assistant");
+    assert_eq!(created["role"], "viewer");
+    assert_eq!(created["created_by"], "Ada");
+    assert_eq!(created["expires_at"], Value::Null);
+    assert_eq!(created["last_used_at"], Value::Null);
+    let viewer_auth = format!("Bearer {viewer_token}");
+    let viewer = [("authorization", viewer_auth.as_str())];
+
+    // A viewer token reads, but cannot write.
+    let res = send(&t.app, "GET", "/api/v1/devices", &viewer, None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    let res = send(&t.app, "GET", "/api/v1/me", &viewer, None).await;
+    assert_eq!(res.json()["name"], "API token \"Home Assistant\"");
+    assert_eq!(res.json()["role"], "viewer");
+    let res = send(
+        &t.app,
+        "POST",
+        "/api/v1/locations",
+        &viewer,
+        Some(json!({"name": "A"})),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    // An admin token writes, from anywhere (tokens are not sent by browsers on their own).
+    let res = create_token(
+        &t,
+        &session,
+        json!({"name": "script", "role": "admin", "expires_in_days": 30}),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_ne!(res.json()["expires_at"], Value::Null);
+    let admin_auth = format!("Bearer {}", res.json()["token"].as_str().unwrap());
+    let admin = [
+        ("authorization", admin_auth.as_str()),
+        ("origin", "https://elsewhere.example"),
+    ];
+    let res = send(
+        &t.app,
+        "POST",
+        "/api/v1/locations",
+        &admin,
+        Some(json!({"name": "A"})),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+
+    // Tokens cannot manage tokens, not even admin ones.
+    let res = send(&t.app, "GET", "/api/v1/tokens", &admin, None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+    let res = send(
+        &t.app,
+        "POST",
+        "/api/v1/tokens",
+        &admin,
+        Some(json!({"name": "x", "role": "admin"})),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    // The list never contains the secret; use is recorded.
+    let res = call(&t.app, "GET", "/api/v1/tokens", Some(&session), None).await;
+    let list = res.json();
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    assert_eq!(list[0]["name"], "script", "newest first");
+    assert!(list[0].get("token").is_none());
+    assert_ne!(list[1]["last_used_at"], Value::Null);
+
+    // A bad token is refused even with a valid session cookie.
+    let res = send(
+        &t.app,
+        "GET",
+        "/api/v1/me",
+        &[
+            ("authorization", "Bearer lanlord_wrong"),
+            ("cookie", &session),
+        ],
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    // Revoked tokens stop working.
+    let id = list[1]["id"].as_i64().unwrap();
+    let res = call(
+        &t.app,
+        "DELETE",
+        &format!("/api/v1/tokens/{id}"),
+        Some(&session),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NO_CONTENT);
+    let res = send(&t.app, "GET", "/api/v1/devices", &viewer, None).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    let res = call(
+        &t.app,
+        "DELETE",
+        &format!("/api/v1/tokens/{id}"),
+        Some(&session),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn api_token_validation_and_expiry() {
+    let t = app("lanlord-viewers").await;
+    let session = admin_session(&t).await;
+    for body in [
+        json!({"name": "  ", "role": "viewer"}),
+        json!({"name": "x", "role": "owner"}),
+        json!({"name": "x", "role": "viewer", "expires_in_days": 0}),
+        json!({"name": "x".repeat(101), "role": "viewer"}),
+    ] {
+        let res = create_token(&t, &session, body.clone()).await;
+        assert_eq!(res.status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    // An expired token is refused.
+    t.db.create_api_token(&lanlord::db::NewApiToken {
+        name: "old",
+        token_hash: &URL_SAFE_NO_PAD.encode(Sha256::digest(b"lanlord_expired")),
+        prefix: "lanlord_expi",
+        role: "admin",
+        created_by: None,
+        expires_at: Some(chrono::Utc::now() - chrono::Duration::days(1)),
+    })
+    .await
+    .unwrap();
+    let res = send(
+        &t.app,
+        "GET",
+        "/api/v1/me",
+        &[("authorization", "Bearer lanlord_expired")],
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+
+    // Viewers cannot see tokens.
+    let res = login(&t, "/", json!({"groups": ["lanlord-viewers"]}), None).await;
+    let viewer = res.cookie("lanlord_session").unwrap();
+    let res = call(&t.app, "GET", "/api/v1/tokens", Some(&viewer), None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
 }

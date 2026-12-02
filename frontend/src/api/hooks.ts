@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   api,
   unwrap,
+  type CreateApiToken,
   type CreateDevice,
   type DeviceEvent,
   type EventKind,
@@ -20,6 +21,7 @@ const keys = {
   events: ["events"] as const,
   tags: ["tags"] as const,
   me: ["me"] as const,
+  tokens: ["tokens"] as const,
 };
 
 export function useDevices() {
@@ -129,6 +131,32 @@ export function useMe() {
 /** Whether the user may change things (the admin role). False while loading. */
 export function useCanEdit(): boolean {
   return useMe().data?.role === "admin";
+}
+
+/** API tokens; only admins logged in with a browser may list them. */
+export function useApiTokens(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.tokens,
+    queryFn: () => unwrap(api.GET("/api/v1/tokens")),
+    enabled,
+  });
+}
+
+/** Resolves to the new token, including its secret (shown once). */
+export function useCreateApiToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateApiToken) => unwrap(api.POST("/api/v1/tokens", { body })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.tokens }),
+  });
+}
+
+export function useDeleteApiToken() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => unwrap(api.DELETE("/api/v1/tokens/{id}", { params: { path: { id } } })),
+    onSuccess: () => qc.invalidateQueries({ queryKey: keys.tokens }),
+  });
 }
 
 /** Device and location changes affect each other (names, device counts). */

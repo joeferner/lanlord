@@ -8,7 +8,7 @@ built to run on Kubernetes (Helm chart) but works anywhere. Integrations such as
 optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
-> name, tag and locate devices in the web UI or through the REST API, with optional OIDC login. Alerts, API tokens
+> name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. Alerts
 > and router integrations come next.
 > See the [roadmap](spec.md#roadmap).
 
@@ -87,7 +87,22 @@ With Helm, set `config.auth.mode=oidc` and the `config.auth.oidc.*` values (the 
 Logins are sessions stored in the database (the cookie holds a random token, the database only its hash), so they
 survive restarts. A session lasts `session_days` (default 7) after the last visit. `/healthz`, `/readyz`, `/metrics`
 and the API docs (`/api/docs`, `/api/openapi.json`) stay reachable without logging in; everything else needs a
-session, and writes need the admin role.
+session or an API token, and writes need the admin role.
+
+### API tokens
+
+Scripts and integrations such as Home Assistant use API tokens instead of a login. An admin creates them in the web UI
+(**Tokens** in the header), as read-only or admin, optionally expiring after 30, 90 or 365 days. The token is shown once;
+lanlord stores only its hash and shows its first characters (`lanlord_Ab12…`) and when it was last used. Send it as a
+bearer token:
+
+```sh
+curl -H "Authorization: Bearer lanlord_..." https://lanlord.example.com/api/v1/devices
+```
+
+In `/api/docs`, enter the token under authentication to try the endpoints with it. Revoking a token takes effect
+immediately. Tokens cannot list or create tokens (that needs an admin logged in with a browser), so a leaked token
+cannot be used to make new ones. Tokens are checked only with `auth.mode = oidc`; with `none` the API is open anyway.
 
 ### Health and metrics
 

@@ -12,6 +12,7 @@ mod scan;
 mod settings;
 mod stream;
 mod tags;
+mod tokens;
 
 use axum::{
     Router,
@@ -25,7 +26,9 @@ use utoipa::{
     Modify, OpenApi,
     openapi::{
         RefOr, Response as OaResponse, ResponseBuilder,
-        security::{ApiKey, ApiKeyValue, SecurityRequirement, SecurityScheme},
+        security::{
+            ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityRequirement, SecurityScheme,
+        },
     },
 };
 use utoipa_axum::router::OpenApiRouter;
@@ -70,6 +73,7 @@ pub struct AppState {
         (name = "settings", description = "Runtime settings"),
         (name = "system", description = "Server information"),
         (name = "tags", description = "Free-form device labels"),
+        (name = "tokens", description = "API tokens for scripts and integrations"),
     ),
     components(schemas(ErrorBody)),
     modifiers(&Security),
@@ -88,13 +92,29 @@ impl Modify for Security {
             "session",
             SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
                 auth::SESSION_COOKIE,
-                "Login session (auth mode `oidc`): log in at `/auth/login` in the same browser.",
+                "Login session (auth mode `oidc`): the browser sends it by itself once you \
+                 have logged in at `/auth/login`. Do not paste an API token here; use `token`.",
             ))),
         );
-        openapi.security = Some(vec![SecurityRequirement::new(
-            "session",
-            Vec::<String>::new(),
-        )]);
+        components.add_security_scheme(
+            "token",
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .description(Some(
+                        "API token (auth mode `oidc`), created by an admin in the web UI \
+                         or with `POST /api/v1/tokens`.",
+                    ))
+                    .build(),
+            ),
+        );
+        // Either one. The token comes first: API UIs such as Scalar (/api/docs)
+        // preselect the first scheme, and a token is what users paste there. A
+        // browser that is logged in sends its session cookie by itself.
+        openapi.security = Some(vec![
+            SecurityRequirement::new("token", Vec::<String>::new()),
+            SecurityRequirement::new("session", Vec::<String>::new()),
+        ]);
         let error = |desc: &str| -> RefOr<OaResponse> {
             ResponseBuilder::new()
                 .description(desc)
@@ -141,6 +161,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             .merge(settings::router())
             .merge(stream::router())
             .merge(tags::router())
+            .merge(tokens::router())
             .merge(info::router())
             .merge(me::router()),
     )
@@ -184,6 +205,7 @@ fn topics_for_path(path: &str) -> &'static [Topic] {
         "tags" => &[Tags, Devices],
         // The scan interval moves the next sweep.
         "settings" => &[Settings, Scan],
+        "tokens" => &[Tokens],
         "scan" => &[Scan],
         _ => &[],
     }

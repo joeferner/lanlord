@@ -922,10 +922,165 @@
           }
         }
       }
+    },
+    "/api/v1/tokens": {
+      "get": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "List API tokens",
+        "description": "Needs an admin login (not a token).",
+        "operationId": "list_tokens",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ApiToken"
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Create an API token",
+        "description": "The response holds the token; it is not shown again. Needs an admin login\n(not a token).",
+        "operationId": "create_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateApiToken"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatedApiToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tokens/{id}": {
+      "delete": {
+        "tags": [
+          "tokens"
+        ],
+        "summary": "Revoke an API token",
+        "description": "It stops working immediately. Needs an admin login (not a token).",
+        "operationId": "delete_token",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Token ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Revoked"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
     "schemas": {
+      "ApiToken": {
+        "type": "object",
+        "description": "An API token (without the secret, which is shown only at creation).",
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "role",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Who created it; `null` in auth mode `none`."
+          },
+          "expires_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "`null`: never expires."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Last request made with it (updated at most once a minute)."
+          },
+          "name": {
+            "type": "string",
+            "example": "Home Assistant"
+          },
+          "prefix": {
+            "type": "string",
+            "description": "The token's first characters, to tell tokens apart.",
+            "example": "lanlord_Xy3q"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role",
+            "description": "`viewer` tokens can only read; `admin` tokens can also change things."
+          }
+        }
+      },
       "AuthMode": {
         "type": "string",
         "enum": [
@@ -947,6 +1102,35 @@
             }
           }
         }
+      },
+      "CreateApiToken": {
+        "type": "object",
+        "required": [
+          "name",
+          "role"
+        ],
+        "properties": {
+          "expires_in_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Days until it stops working; omit or `null` for never.",
+            "example": 365,
+            "maximum": 3650,
+            "minimum": 1
+          },
+          "name": {
+            "type": "string",
+            "description": "What the token is for.",
+            "example": "Home Assistant"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        },
+        "additionalProperties": false
       },
       "CreateDevice": {
         "type": "object",
@@ -1025,6 +1209,27 @@
           }
         },
         "additionalProperties": false
+      },
+      "CreatedApiToken": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiToken"
+          },
+          {
+            "type": "object",
+            "required": [
+              "token"
+            ],
+            "properties": {
+              "token": {
+                "type": "string",
+                "description": "Send as `Authorization: Bearer <token>`. Shown only now: it cannot be\nread back later.",
+                "example": "lanlord_Xy3q…"
+              }
+            }
+          }
+        ],
+        "description": "A token that was just created, with its secret."
       },
       "DatabaseKind": {
         "type": "string",
@@ -1599,7 +1804,8 @@
           "scan",
           "settings",
           "locations",
-          "tags"
+          "tags",
+          "tokens"
         ]
       },
       "UpdateDevice": {
@@ -1714,11 +1920,19 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "lanlord_session",
-        "description": "Login session (auth mode `oidc`): log in at `/auth/login` in the same browser."
+        "description": "Login session (auth mode `oidc`): the browser sends it by itself once you have logged in at `/auth/login`. Do not paste an API token here; use `token`."
+      },
+      "token": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API token (auth mode `oidc`), created by an admin in the web UI or with `POST /api/v1/tokens`."
       }
     }
   },
   "security": [
+    {
+      "token": []
+    },
     {
       "session": []
     }
@@ -1751,6 +1965,10 @@
     {
       "name": "tags",
       "description": "Free-form device labels"
+    },
+    {
+      "name": "tokens",
+      "description": "API tokens for scripts and integrations"
     }
   ]
 }

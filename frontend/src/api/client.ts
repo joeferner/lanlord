@@ -19,6 +19,8 @@ export type Tag = components["schemas"]["Tag"];
 export type DeviceType = components["schemas"]["DeviceType"];
 export type Me = components["schemas"]["Me"];
 export type Role = components["schemas"]["Role"];
+export type ApiToken = components["schemas"]["ApiToken"];
+export type CreateApiToken = components["schemas"]["CreateApiToken"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
 export const api = createClient<paths>({ baseUrl: "/" });
