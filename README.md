@@ -8,9 +8,10 @@ built to run on Kubernetes (Helm chart) but works anywhere. Integrations such as
 optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
-> name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. Alerts
-> and router integrations come next.
-> See the [roadmap](spec.md#roadmap).
+> name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. It sends
+> new-device and up/down alerts (ntfy, Gotify), reads names and reservations from TP-Link Deco routers, and learns
+> names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
+> [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
 ## Install
 
