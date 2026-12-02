@@ -27,8 +27,8 @@
     // Claude Code chat history, memory and login survive rebuilds.
     "source=lanlord-claude,target=/home/vscode/.claude,type=volume"
   ],
-  // A new volume is owned by root; hand it to the dev user.
-  "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.config/gh /home/vscode/.claude",
+  // Fixes volume ownership and installs Chromium for the Playwright MCP server.
+  "postCreateCommand": ".devcontainer/post-create.sh",
   "remoteEnv": {
     "SSH_AUTH_SOCK": "${localEnv:SSH_AUTH_SOCK}"
   },

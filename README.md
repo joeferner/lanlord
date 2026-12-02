@@ -120,6 +120,8 @@ cannot be used to make new ones. Tokens are checked only with `auth.mode = oidc`
 The easiest setup is the VS Code devcontainer in [`.devcontainer/`](.devcontainer/) (**Dev Containers: Reopen in
 Container**). It includes Rust, Node, sqlx-cli, the Docker CLI with Compose, and network tools (nmap, arp-scan,
 tcpdump). It uses host networking, so the scanner can reach your LAN and the ports it opens are reachable on the host.
+It also installs headless Chromium for the Playwright MCP server in [`.mcp.json`](.mcp.json), so Claude Code can drive
+the web UI (approve the `playwright` server the first time Claude Code asks).
 
 Without the devcontainer you need a recent stable Rust toolchain and Node.js 22 or newer.
 
