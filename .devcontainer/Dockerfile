@@ -8,7 +8,7 @@ RUN \
   && cargo install flamegraph \
   && rm -rf /usr/local/cargo/registry
 
-# network tooling used by netscan (nmap, snmp) and handy for debugging scans
+# network tooling used by lanlord (nmap, snmp) and handy for debugging scans
 RUN \
   apt-get install -y --no-install-recommends \
     nmap \

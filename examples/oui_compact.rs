@@ -1,12 +1,12 @@
 //! Converts IEEE OUI CSV files into the compact `data/oui.tsv` that is
-//! compiled into netscan. Used by `scripts/update-oui.sh`.
+//! compiled into lanlord. Used by `scripts/update-oui.sh`.
 //!
 //! Usage: cargo run --example oui_compact -- oui.csv mam.csv oui36.csv > data/oui.tsv
 
 use std::{fs::File, io::Write};
 
 use anyhow::Context;
-use netscan::oui::Oui;
+use lanlord::oui::Oui;
 
 fn main() -> anyhow::Result<()> {
     let files: Vec<String> = std::env::args().skip(1).collect();

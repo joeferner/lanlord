@@ -27,7 +27,7 @@ export function Layout() {
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
           <Link to="/" className="flex items-center gap-3 rounded-md">
             <img src="/favicon.svg" alt="" className="size-7" />
-            <span className="text-lg font-semibold tracking-tight">netscan</span>
+            <span className="text-lg font-semibold tracking-tight">lanlord</span>
           </Link>
           <nav className="ml-4 flex items-center gap-1" aria-label="Main">
             <Link to="/" className={navLink} aria-current={section === "devices" ? "page" : undefined}>

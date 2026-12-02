@@ -4,7 +4,7 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
-use netscan::{
+use lanlord::{
     api::{self, AppState},
     config::Config,
     db::Db,
@@ -18,7 +18,7 @@ use netscan::{
 #[command(version, about)]
 struct Cli {
     /// Optional TOML config file.
-    #[arg(long, short, env = "NETSCAN_CONFIG", global = true)]
+    #[arg(long, short, env = "LANLORD_CONFIG", global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
     command: Option<Command>,
@@ -48,11 +48,11 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "netscan=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "lanlord=info,tower_http=info".into()),
         )
         .init();
 
-    if config.auth.mode == netscan::config::AuthMode::None {
+    if config.auth.mode == lanlord::config::AuthMode::None {
         tracing::warn!("auth mode is `none`: anyone who can reach the server can change it");
     }
 
@@ -62,7 +62,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let db = Db::connect(&config.database_url).await?;
     let live = Live::new();
     let scanner = Scanner::start(db.clone(), config.scan.clone(), live.clone());
-    netscan::retention::start(db.clone(), live.clone());
+    lanlord::retention::start(db.clone(), live.clone());
     let app = web::router(AppState {
         db,
         scanner,

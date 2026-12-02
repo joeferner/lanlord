@@ -59,7 +59,7 @@ The project is intended to be **public** so others can use it: nothing may be ha
 
 - A device is **online** if it was seen (by ARP reply, passive traffic or the router client list) within the last N sweeps
   (**default N = 3**, a runtime setting). Each device counts consecutive missed sweeps; any sighting resets it.
-- New MACs found by a sweep become new devices. The machine running netscan is recorded as a device too.
+- New MACs found by a sweep become new devices. The machine running lanlord is recorded as a device too.
 - History records state transitions (online → offline, offline → online) with timestamps, plus IP address changes.
 - Retention: raw events are pruned after a configurable number of days (**default 90**).
 - Views: device list (filter by online/offline, location, tag, watched, new/unknown), device detail with timeline
@@ -98,7 +98,7 @@ The project is intended to be **public** so others can use it: nothing may be ha
 - Use: device names (see Device Names), the Static IP flag (from reservations) and online presence as an extra signal.
 - The unofficial API uses an encrypted login with the Deco admin password. It will probably have to be ported to Rust from an
   existing implementation (e.g. the Python `tplinkrouterc6u` library).
-- Read-only in v1 (no creating reservations from netscan).
+- Read-only in v1 (no creating reservations from lanlord).
 
 ## Alerts
 
@@ -167,7 +167,7 @@ The project is intended to be **public** so others can use it: nothing may be ha
   frontend), Docker CLI + Compose (host daemon; `compose.yaml` starts Postgres for development and tests), nmap,
   arp-scan, snmp tools, sqlite3, psql and sqlx-cli.
 - The container user is non-root: give the dev binary raw-socket rights with
-  `sudo setcap cap_net_raw,cap_net_admin+eip target/debug/netscan` (or run it with `sudo`).
+  `sudo setcap cap_net_raw,cap_net_admin+eip target/debug/lanlord` (or run it with `sudo`).
 
 ## Open Source Project Hygiene
 
@@ -235,7 +235,8 @@ We build this in small, usable steps. Each phase ends with something that runs.
 
 # Open Questions
 
-- Final public project name: "netscan" is a generic name already used by other projects.
+- ~~Final public project name~~: decided on **lanlord** (the working name "netscan" was generic and already used by
+  other projects).
 
 # NetAlertX
 

@@ -2,9 +2,9 @@
 //!
 //! Sources, later ones override earlier ones:
 //! 1. built-in defaults (the app runs with zero configuration)
-//! 2. an optional TOML file (`--config` / `NETSCAN_CONFIG`)
-//! 3. environment variables prefixed with `NETSCAN_`; nested keys use `__`
-//!    (e.g. `NETSCAN_AUTH__MODE=none`).
+//! 2. an optional TOML file (`--config` / `LANLORD_CONFIG`)
+//! 3. environment variables prefixed with `LANLORD_`; nested keys use `__`
+//!    (e.g. `LANLORD_AUTH__MODE=none`).
 //!
 //! Runtime settings (scan interval, alert rules, ...) live in the database and
 //! are edited in the UI; they do not belong here.
@@ -77,7 +77,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8686)),
-            database_url: "sqlite://netscan.db?mode=rwc".into(),
+            database_url: "sqlite://lanlord.db?mode=rwc".into(),
             auth: AuthConfig {
                 mode: AuthMode::None,
             },
@@ -99,9 +99,9 @@ impl Config {
             figment = figment.merge(Toml::file(file));
         }
         figment
-            // NETSCAN_CONFIG names the file; NETSCAN_TEST_DATABASE_URL is for the test suite.
+            // LANLORD_CONFIG names the file; LANLORD_TEST_DATABASE_URL is for the test suite.
             .merge(
-                Env::prefixed("NETSCAN_")
+                Env::prefixed("LANLORD_")
                     .split("__")
                     .ignore(&["config", "test_database_url"]),
             )
@@ -128,15 +128,15 @@ mod tests {
             assert_eq!(cfg.oui.path, None);
 
             jail.create_file(
-                "netscan.toml",
+                "lanlord.toml",
                 "listen = \"127.0.0.1:9000\"\n[auth]\nmode = \"none\"\n[scan]\ninterface = \"eth0\"\n",
             )?;
-            jail.set_env("NETSCAN_DATABASE_URL", "postgres://localhost/netscan");
-            jail.set_env("NETSCAN_SCAN__CIDR", "10.1.0.0/22");
-            jail.set_env("NETSCAN_OUI__PATH", "/data/oui");
-            let cfg = Config::load(Some(Path::new("netscan.toml"))).unwrap();
+            jail.set_env("LANLORD_DATABASE_URL", "postgres://localhost/lanlord");
+            jail.set_env("LANLORD_SCAN__CIDR", "10.1.0.0/22");
+            jail.set_env("LANLORD_OUI__PATH", "/data/oui");
+            let cfg = Config::load(Some(Path::new("lanlord.toml"))).unwrap();
             assert_eq!(cfg.listen, "127.0.0.1:9000".parse().unwrap());
-            assert_eq!(cfg.database_url, "postgres://localhost/netscan");
+            assert_eq!(cfg.database_url, "postgres://localhost/lanlord");
             assert_eq!(cfg.scan.interface.as_deref(), Some("eth0"));
             assert_eq!(cfg.scan.cidr, Some("10.1.0.0/22".parse().unwrap()));
             assert_eq!(cfg.oui.path, Some(PathBuf::from("/data/oui")));
@@ -147,8 +147,8 @@ mod tests {
     #[test]
     fn rejects_unknown_keys() {
         figment::Jail::expect_with(|jail| {
-            jail.create_file("netscan.toml", "lisen = \"127.0.0.1:9000\"\n")?;
-            assert!(Config::load(Some(Path::new("netscan.toml"))).is_err());
+            jail.create_file("lanlord.toml", "lisen = \"127.0.0.1:9000\"\n")?;
+            assert!(Config::load(Some(Path::new("lanlord.toml"))).is_err());
             Ok(())
         });
     }

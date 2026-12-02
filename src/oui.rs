@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn override_files_add_to_bundled() {
-        let dir = std::env::temp_dir().join(format!("netscan-oui-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("lanlord-oui-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let csv = dir.join("mam.csv");
         std::fs::write(

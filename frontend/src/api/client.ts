@@ -1,4 +1,4 @@
-// Typed client for the netscan REST API. Types come from `schema.d.ts`, which
+// Typed client for the lanlord REST API. Types come from `schema.d.ts`, which
 // is generated from the backend's OpenAPI spec: run `npm run gen:api` after
 // changing the API.
 import createClient from "openapi-fetch";

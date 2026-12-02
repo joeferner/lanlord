@@ -2,29 +2,29 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Debug executable 'netscan'",
+            "name": "Debug executable 'lanlord'",
             "type": "lldb",
             "request": "launch",
             "cargo": {
                 "args": [
                     "build",
-                    "--bin=netscan",
-                    "--package=netscan"
+                    "--bin=lanlord",
+                    "--package=lanlord"
                 ]
             },
             "args": [],
             "cwd": "${workspaceFolder}"
         },
         {
-            "name": "Debug unit tests in executable 'netscan'",
+            "name": "Debug unit tests in executable 'lanlord'",
             "type": "lldb",
             "request": "launch",
             "cargo": {
                 "args": [
                     "test",
                     "--no-run",
-                    "--bin=netscan",
-                    "--package=netscan"
+                    "--bin=lanlord",
+                    "--package=lanlord"
                 ]
             },
             "args": [],

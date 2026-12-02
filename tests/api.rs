@@ -1,6 +1,6 @@
 //! End-to-end tests of the HTTP API against a real database.
 //!
-//! Uses in-memory SQLite by default. Set `NETSCAN_TEST_DATABASE_URL` to an
+//! Uses in-memory SQLite by default. Set `LANLORD_TEST_DATABASE_URL` to an
 //! (empty, disposable) Postgres database to run the same tests there; tests
 //! then run serially against it via `--test-threads=1`.
 
@@ -15,7 +15,7 @@ use tower::ServiceExt;
 
 use std::sync::{Arc, LazyLock};
 
-use netscan::{api::AppState, db::Db, live::Live, oui::Oui, scan::Scanner, web};
+use lanlord::{api::AppState, db::Db, live::Live, oui::Oui, scan::Scanner, web};
 
 static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
 
@@ -26,9 +26,9 @@ async fn app() -> Router {
 async fn app_with_live(live: Live) -> Router {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
-        .with_env_filter("netscan=debug")
+        .with_env_filter("lanlord=debug")
         .try_init();
-    let url = std::env::var("NETSCAN_TEST_DATABASE_URL").ok();
+    let url = std::env::var("LANLORD_TEST_DATABASE_URL").ok();
     let db = match url {
         Some(url) => {
             let db = Db::connect_with(&url, 2).await.unwrap();
@@ -331,7 +331,7 @@ fn openapi_refs_resolve() {
             _ => {}
         }
     }
-    let spec = serde_json::to_value(netscan::api::openapi()).unwrap();
+    let spec = serde_json::to_value(lanlord::api::openapi()).unwrap();
     let mut missing = Vec::new();
     walk(&spec, &spec, &mut missing);
     assert!(missing.is_empty(), "unresolved $refs: {missing:?}");

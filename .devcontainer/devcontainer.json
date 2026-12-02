@@ -1,5 +1,5 @@
 {
-  "name": "netscan",
+  "name": "lanlord",
   "build": {
     "dockerfile": "Dockerfile"
   },

@@ -10,7 +10,7 @@ use crate::db::{Backend, Db};
 
 #[derive(Serialize, ToSchema)]
 pub struct ServerInfo {
-    /// netscan version.
+    /// lanlord version.
     #[schema(example = "0.1.0")]
     pub version: &'static str,
     /// Database backend in use.

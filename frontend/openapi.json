@@ -1,7 +1,7 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "netscan API",
+    "title": "lanlord API",
     "description": "Monitor the devices on your network and their connection history.",
     "license": {
       "name": "MIT",
@@ -1455,7 +1455,7 @@
           },
           "version": {
             "type": "string",
-            "description": "netscan version.",
+            "description": "lanlord version.",
             "example": "0.1.0"
           }
         }

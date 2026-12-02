@@ -4,15 +4,15 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 // In development the backend runs separately (`cargo run`); Vite proxies the
-// API to it. Override the target with NETSCAN_BACKEND=http://host:port.
-const backend = process.env.NETSCAN_BACKEND ?? "http://localhost:8686";
+// API to it. Override the target with LANLORD_BACKEND=http://host:port.
+const backend = process.env.LANLORD_BACKEND ?? "http://localhost:8686";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "src") },
   },
-  // One bundle (~190 kB gzipped) served from the netscan binary on the LAN;
+  // One bundle (~190 kB gzipped) served from the lanlord binary on the LAN;
   // splitting it is not worth the extra round trips.
   build: { chunkSizeWarningLimit: 1000 },
   server: {

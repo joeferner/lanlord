@@ -47,7 +47,7 @@ pub struct AppState {
 #[derive(OpenApi)]
 #[openapi(
     info(
-        title = "netscan API",
+        title = "lanlord API",
         description = "Monitor the devices on your network and their connection history.",
         license(name = "MIT", identifier = "MIT"),
     ),

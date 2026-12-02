@@ -452,7 +452,7 @@ export interface components {
             /** @description Database backend in use. */
             database: components["schemas"]["DatabaseKind"];
             /**
-             * @description netscan version.
+             * @description lanlord version.
              * @example 0.1.0
              */
             version: string;

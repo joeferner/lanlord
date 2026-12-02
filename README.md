@@ -1,13 +1,13 @@
-# netscan
+# lanlord
 
-netscan watches your home or small-office network and keeps a history of every device that joins it. It scans one
+lanlord watches your home or small-office network and keeps a history of every device that joins it. It scans one
 subnet on a schedule and shows which devices are online or offline. You can name devices and assign them to
 locations, and get alerts when an unknown device appears or a device you care about goes down. It runs as a single
 Rust binary with an embedded React web UI, stores data in SQLite or Postgres, and has a documented REST API. It is
 built to run on Kubernetes (Helm chart) but works anywhere. Integrations such as OIDC login and router APIs are
 optional.
 
-> **Status:** early development. Today netscan sweeps the subnet with ARP, tracks which devices are online, and lets you
+> **Status:** early development. Today lanlord sweeps the subnet with ARP, tracks which devices are online, and lets you
 > edit them in the web UI or through the REST API. History, alerts, login and router integrations come next. See the
 > [roadmap](spec.md#roadmap).
 
@@ -31,9 +31,9 @@ scripts/run-dev.sh             # cargo build + sudo setcap + run; arguments are 
 ```
 
 Plain `cargo run` works too, but every sweep fails with a permission error, shown in the UI. That's fine when you only
-work on the API or UI. To turn scanning off instead, set `NETSCAN_SCAN__ENABLED=false`.
+work on the API or UI. To turn scanning off instead, set `LANLORD_SCAN__ENABLED=false`.
 
-By default netscan sweeps the subnet of the interface with the default route (lowest metric) once at startup and then
+By default lanlord sweeps the subnet of the interface with the default route (lowest metric) once at startup and then
 every 5 minutes. Each sweep records history events (new device, online, offline, IP change), shown on the **Events**
 page and on each device's page. The interval, the number of missed sweeps before a device counts as offline
 (default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI.
@@ -78,7 +78,7 @@ schema change needs a migration for **both**. To develop against Postgres, start
 
 ```sh
 docker compose up -d
-NETSCAN_DATABASE_URL=postgres://netscan:netscan@localhost:5432/netscan cargo run
+LANLORD_DATABASE_URL=postgres://lanlord:lanlord@localhost:5432/lanlord cargo run
 ```
 
 ### Tests and checks
@@ -93,28 +93,28 @@ To run the API tests against Postgres (they delete all rows in the database you 
 
 ```sh
 docker compose up -d
-NETSCAN_TEST_DATABASE_URL=postgres://netscan:netscan@localhost:5432/netscan_test cargo test -- --test-threads=1
+LANLORD_TEST_DATABASE_URL=postgres://lanlord:lanlord@localhost:5432/lanlord_test cargo test -- --test-threads=1
 ```
 
 ### Configuration
 
-Settings come from defaults, then an optional TOML file (`--config netscan.toml` or `NETSCAN_CONFIG`), then
+Settings come from defaults, then an optional TOML file (`--config lanlord.toml` or `LANLORD_CONFIG`), then
 environment variables. Nested keys use `__` in variable names.
 
 | Setting          | Environment variable      | Default                                   |
 | ---------------- | ------------------------- | ----------------------------------------- |
-| `listen`         | `NETSCAN_LISTEN`          | `0.0.0.0:8686`                            |
-| `database_url`   | `NETSCAN_DATABASE_URL`    | `sqlite://netscan.db?mode=rwc`            |
-| `auth.mode`      | `NETSCAN_AUTH__MODE`      | `none` (only mode for now)                |
-| `scan.enabled`   | `NETSCAN_SCAN__ENABLED`   | `true`                                    |
-| `scan.interface` | `NETSCAN_SCAN__INTERFACE` | interface of the default route            |
-| `scan.cidr`      | `NETSCAN_SCAN__CIDR`      | the interface's IPv4 subnet (/16 at most) |
-| `oui.path`       | `NETSCAN_OUI__PATH`       | none (built-in vendor list only)          |
+| `listen`         | `LANLORD_LISTEN`          | `0.0.0.0:8686`                            |
+| `database_url`   | `LANLORD_DATABASE_URL`    | `sqlite://lanlord.db?mode=rwc`            |
+| `auth.mode`      | `LANLORD_AUTH__MODE`      | `none` (only mode for now)                |
+| `scan.enabled`   | `LANLORD_SCAN__ENABLED`   | `true`                                    |
+| `scan.interface` | `LANLORD_SCAN__INTERFACE` | interface of the default route            |
+| `scan.cidr`      | `LANLORD_SCAN__CIDR`      | the interface's IPv4 subnet (/16 at most) |
+| `oui.path`       | `LANLORD_OUI__PATH`       | none (built-in vendor list only)          |
 
-Logging uses `RUST_LOG` (default `netscan=info,tower_http=info`).
+Logging uses `RUST_LOG` (default `lanlord=info,tower_http=info`).
 
 The UI gets live updates from a Server-Sent Events stream at `/api/v1/stream`. Behind a reverse proxy, make sure it
-does not buffer that path (netscan sends `X-Accel-Buffering: no`, which nginx and ingress-nginx honor) and allows
+does not buffer that path (lanlord sends `X-Accel-Buffering: no`, which nginx and ingress-nginx honor) and allows
 long-lived responses; without the stream the UI falls back to polling.
 
 Vendor names come from a snapshot of the IEEE MAC registry built into the binary. For newer data without a new

@@ -62,7 +62,7 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-/* shadcn "neutral" base with netscan's teal as primary and focus ring. */
+/* shadcn "neutral" base with lanlord's teal as primary and focus ring. */
 :root {
   --background: oklch(0.985 0 0);
   --foreground: oklch(0.145 0 0);

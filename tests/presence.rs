@@ -1,10 +1,10 @@
 //! Presence logic: applying sweep results to devices.
 
 use chrono::{Duration, Utc};
-use netscan::db::{Db, NewDevice, SeenHost, SweepOutcome};
+use lanlord::db::{Db, NewDevice, SeenHost, SweepOutcome};
 
 async fn db() -> Db {
-    match std::env::var("NETSCAN_TEST_DATABASE_URL") {
+    match std::env::var("LANLORD_TEST_DATABASE_URL") {
         Ok(url) => {
             let db = Db::connect_with(&url, 2).await.unwrap();
             db.reset_for_tests().await.unwrap();
@@ -148,7 +148,7 @@ async fn settings_round_trip() {
 
 #[tokio::test]
 async fn sweeps_record_events() {
-    use netscan::db::{EventFilter, EventKind};
+    use lanlord::db::{EventFilter, EventKind};
     let db = db().await;
     let t0 = Utc::now() - Duration::hours(1);
     let mac = "cc:cc:cc:cc:cc:01";

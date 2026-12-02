@@ -61,7 +61,7 @@ pub fn sweep(target: &Target, opts: &SweepOptions) -> anyhow::Result<SweepHosts>
         Ok(_) => bail!("unsupported channel type on {}", target.interface.name),
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => bail!(
             "no permission to open a raw socket on {}: run as root or grant CAP_NET_RAW \
-             (e.g. `sudo setcap cap_net_raw,cap_net_admin+eip <netscan binary>`)",
+             (e.g. `sudo setcap cap_net_raw,cap_net_admin+eip <lanlord binary>`)",
             target.interface.name
         ),
         Err(err) => {

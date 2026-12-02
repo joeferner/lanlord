@@ -83,7 +83,7 @@ async fn static_file(uri: Uri) -> Response {
         )
             .into_response(),
         None => Html(
-            "<h1>netscan</h1><p>The web UI has not been built. Run <code>npm run build</code> \
+            "<h1>lanlord</h1><p>The web UI has not been built. Run <code>npm run build</code> \
              in <code>frontend/</code>. The API is available at <a href=\"/api/docs\">/api/docs</a>.</p>",
         )
         .into_response(),
