@@ -29,6 +29,10 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+      # Kubernetes would otherwise add LANLORD_PORT, LANLORD_SERVICE_HOST, ...
+      # for the Service named lanlord, which lanlord reads as unknown settings
+      # and refuses to start.
+      enableServiceLinks: false
       hostNetwork: {{ .Values.hostNetwork }}
       {{- if .Values.hostNetwork }}
       # Keep cluster DNS (e.g. a Postgres Service name) with host networking.
