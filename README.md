@@ -152,9 +152,7 @@ The UI is embedded from `frontend/dist`. Until you build it, `/` shows a hint pa
 server next to the backend. It reloads on save and proxies `/api` to the backend:
 
 ```sh
-cd frontend
-npm install
-npm run dev                    # http://localhost:5173
+scripts/run-dev-front.sh       # npm install + npm run dev; http://localhost:5173
 ```
 
 `npm run build` writes `frontend/dist`. Debug builds of the backend read it from disk, so a restart is not needed.
