@@ -27,6 +27,9 @@ impl Db {
     /// - unknown MACs: new device
     /// - devices that were not seen: missed count +1; offline once it reaches
     ///   `offline_after` consecutive sweeps.
+    ///
+    /// Each change is also recorded in `device_events` (new, online, offline,
+    /// ip_change).
     pub async fn apply_sweep(
         &self,
         hosts: &[SeenHost],
@@ -51,12 +54,33 @@ impl Db {
                         .await?;
                 match device_id {
                     Some(id) => {
-                        let was_online: bool = sqlx::query_scalar("SELECT online FROM devices WHERE id = $1")
-                            .bind(id)
-                            .fetch_one(&mut *tx)
-                            .await?;
+                        let (was_online, old_ip): (bool, Option<String>) =
+                            sqlx::query_as("SELECT online, ip FROM devices WHERE id = $1")
+                                .bind(id)
+                                .fetch_one(&mut *tx)
+                                .await?;
                         if !was_online {
                             out.came_online += 1;
+                            sqlx::query(
+                                "INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'online', $2, $3)",
+                            )
+                            .bind(id)
+                            .bind(at)
+                            .bind(&host.ip)
+                            .execute(&mut *tx)
+                            .await?;
+                        }
+                        if let Some(old_ip) = old_ip.filter(|old| *old != host.ip) {
+                            sqlx::query(
+                                "INSERT INTO device_events (device_id, kind, at, ip, previous_ip) \
+                                 VALUES ($1, 'ip_change', $2, $3, $4)",
+                            )
+                            .bind(id)
+                            .bind(at)
+                            .bind(&host.ip)
+                            .bind(old_ip)
+                            .execute(&mut *tx)
+                            .await?;
                         }
                         sqlx::query(
                             "UPDATE devices SET ip = $1, online = TRUE, missed_sweeps = 0, \
@@ -93,19 +117,38 @@ impl Db {
                         .bind(at)
                         .execute(&mut *tx)
                         .await?;
+                        sqlx::query(
+                            "INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'new', $2, $3)",
+                        )
+                        .bind(id)
+                        .bind(at)
+                        .bind(&host.ip)
+                        .execute(&mut *tx)
+                        .await?;
                         out.new_devices += 1;
                     }
                 }
                 out.seen += 1;
             }
 
-            out.went_offline = sqlx::query(
-                "UPDATE devices SET online = FALSE WHERE online AND missed_sweeps >= $1",
+            // The offline event is stamped with the last sighting, which is
+            // when the device actually left (not when we noticed).
+            let gone: Vec<(i64, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
+                "UPDATE devices SET online = FALSE WHERE online AND missed_sweeps >= $1 \
+                 RETURNING id, ip, last_seen",
             )
             .bind(i64::from(offline_after))
-            .execute(&mut *tx)
-            .await?
-            .rows_affected() as u32;
+            .fetch_all(&mut *tx)
+            .await?;
+            for (id, ip, last_seen) in &gone {
+                sqlx::query("INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'offline', $2, $3)")
+                    .bind(id)
+                    .bind(last_seen.unwrap_or(at))
+                    .bind(ip)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            out.went_offline = gone.len() as u32;
 
             tx.commit().await?;
             Ok::<_, sqlx::Error>(())

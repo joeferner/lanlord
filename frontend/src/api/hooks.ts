@@ -1,6 +1,14 @@
 import { useEffect, useRef } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, unwrap, type CreateDevice, type UpdateDevice, type UpdateSettings } from "./client";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  api,
+  unwrap,
+  type CreateDevice,
+  type DeviceEvent,
+  type EventKind,
+  type UpdateDevice,
+  type UpdateSettings,
+} from "./client";
 
 const keys = {
   devices: ["devices"] as const,
@@ -8,6 +16,8 @@ const keys = {
   info: ["info"] as const,
   scan: ["scan"] as const,
   settings: ["settings"] as const,
+  events: ["events"] as const,
+  tags: ["tags"] as const,
 };
 
 export function useDevices() {
@@ -16,6 +26,73 @@ export function useDevices() {
     queryFn: () => unwrap(api.GET("/api/v1/devices")),
     // Until live updates (SSE) arrive in phase 2, poll so presence stays fresh.
     refetchInterval: 30_000,
+  });
+}
+
+/** One device; its key is under `devices`, so list invalidations refresh it too. */
+export function useDevice(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}", { params: { path: { id } } })),
+    refetchInterval: 30_000,
+  });
+}
+
+const PAGE_SIZE = 50;
+
+/** The events feed, newest first, a page at a time. */
+export function useEventFeed(kind?: EventKind) {
+  return useInfiniteQuery({
+    queryKey: [...keys.events, "feed", kind ?? "all"],
+    queryFn: ({ pageParam }) =>
+      unwrap(api.GET("/api/v1/events", { params: { query: { kind, before: pageParam, limit: PAGE_SIZE } } })),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next_before ?? undefined,
+    refetchInterval: 30_000,
+  });
+}
+
+/** A device's history, newest first, a page at a time. */
+export function useDeviceEvents(id: number) {
+  return useInfiniteQuery({
+    queryKey: [...keys.events, "device", id],
+    queryFn: ({ pageParam }) =>
+      unwrap(
+        api.GET("/api/v1/devices/{id}/events", {
+          params: { path: { id }, query: { before: pageParam, limit: PAGE_SIZE } },
+        }),
+      ),
+    initialPageParam: undefined as number | undefined,
+    getNextPageParam: (last) => last.next_before ?? undefined,
+    refetchInterval: 30_000,
+  });
+}
+
+/**
+ * All of a device's events of the last `days` days (or of one kind), fetched
+ * page by page up to a safety cap.
+ */
+export function useAllDeviceEvents(id: number, opts: { days?: number; kind?: EventKind }) {
+  const { days, kind } = opts;
+  return useQuery({
+    queryKey: [...keys.events, "device", id, "all", days ?? "any", kind ?? "all"],
+    queryFn: async () => {
+      const since = days ? new Date(Date.now() - days * 86_400_000).toISOString() : undefined;
+      const events: DeviceEvent[] = [];
+      let before: number | undefined;
+      for (let i = 0; i < 20; i++) {
+        const page = await unwrap(
+          api.GET("/api/v1/devices/{id}/events", {
+            params: { path: { id }, query: { since, kind, before, limit: 1000 } },
+          }),
+        );
+        events.push(...page.events);
+        if (page.next_before == null) break;
+        before = page.next_before;
+      }
+      return events;
+    },
+    refetchInterval: 60_000,
   });
 }
 
@@ -41,6 +118,8 @@ function useInvalidateAll() {
     Promise.all([
       qc.invalidateQueries({ queryKey: keys.devices }),
       qc.invalidateQueries({ queryKey: keys.locations }),
+      qc.invalidateQueries({ queryKey: keys.events }),
+      qc.invalidateQueries({ queryKey: keys.tags }),
     ]);
 }
 
@@ -66,6 +145,30 @@ export function useDeleteDevice() {
   return useMutation({
     mutationFn: (id: number) =>
       unwrap(api.DELETE("/api/v1/devices/{id}", { params: { path: { id } } })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useTags() {
+  return useQuery({
+    queryKey: keys.tags,
+    queryFn: () => unwrap(api.GET("/api/v1/tags")),
+  });
+}
+
+export function useRenameTag() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ id, name }: { id: number; name: string }) =>
+      unwrap(api.PATCH("/api/v1/tags/{id}", { params: { path: { id } }, body: { name } })),
+    onSuccess: invalidate,
+  });
+}
+
+export function useDeleteTag() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (id: number) => unwrap(api.DELETE("/api/v1/tags/{id}", { params: { path: { id } } })),
     onSuccess: invalidate,
   });
 }
@@ -112,6 +215,7 @@ export function useScanStatus() {
     if (!loaded) return;
     if (lastStarted.current !== null && started !== lastStarted.current) {
       void qc.invalidateQueries({ queryKey: keys.devices });
+      void qc.invalidateQueries({ queryKey: keys.events });
     }
     lastStarted.current = started;
   }, [loaded, started, qc]);
@@ -142,4 +246,15 @@ export function useUpdateSettings() {
       void qc.invalidateQueries({ queryKey: keys.scan }); // next sweep time changes
     },
   });
+}
+
+/**
+ * Wraps an async event handler whose failures the UI already shows through the
+ * mutation's `error`, so a failed request stops the handler without becoming
+ * an unhandled promise rejection.
+ */
+export function handled<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...args: A) => void {
+  return (...args) => {
+    fn(...args).catch(() => {});
+  };
 }

@@ -83,7 +83,12 @@ impl Config {
             figment = figment.merge(Toml::file(file));
         }
         figment
-            .merge(Env::prefixed("NETSCAN_").split("__").ignore(&["config"]))
+            // NETSCAN_CONFIG names the file; NETSCAN_TEST_DATABASE_URL is for the test suite.
+            .merge(
+                Env::prefixed("NETSCAN_")
+                    .split("__")
+                    .ignore(&["config", "test_database_url"]),
+            )
             .extract()
             .context("invalid configuration")
     }

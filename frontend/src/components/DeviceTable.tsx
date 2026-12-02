@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, Eye, Pin } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, fullDate, ipSortKey, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type SortKey = "status" | "name" | "ip" | "location" | "known" | "first_seen" | "last_seen";
@@ -61,6 +62,7 @@ export function DeviceTable({
             {header("ip", "IP address")}
             <TableHead>MAC</TableHead>
             {header("location", "Location")}
+            <TableHead>Tags</TableHead>
             {header("known", "Known")}
             {header("first_seen", "First seen")}
             {header("last_seen", "Last seen", "pr-4")}
@@ -112,6 +114,15 @@ export function DeviceTable({
                 {d.macs.length > 1 && <span className="ml-1">+{d.macs.length - 1}</span>}
               </TableCell>
               <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
+              <TableCell>
+                <div className="flex max-w-56 flex-wrap gap-1">
+                  {d.tags.map((t) => (
+                    <Badge key={t} variant="secondary">
+                      {t}
+                    </Badge>
+                  ))}
+                </div>
+              </TableCell>
               <TableCell>
                 {d.known && <Check className="size-4 text-muted-foreground" aria-label="Known" />}
               </TableCell>

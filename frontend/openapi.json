@@ -49,6 +49,15 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only devices with this tag (ignoring case).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -245,6 +254,181 @@
             }
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Device history",
+        "description": "Presence and IP changes of one device, newest first.",
+        "operationId": "list_device_events",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only events of this kind.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "new",
+                "online",
+                "offline",
+                "ip_change"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only events at or after this time (RFC 3339).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor from `next_before` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 100, at most 1000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/events": {
+      "get": {
+        "tags": [
+          "events"
+        ],
+        "summary": "Events feed",
+        "description": "What happened on the network, newest first: new devices, devices going\nonline/offline, IP changes.",
+        "operationId": "list_events",
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only events of this kind.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "new",
+                "online",
+                "offline",
+                "ip_change"
+              ]
+            }
+          },
+          {
+            "name": "since",
+            "in": "query",
+            "description": "Only events at or after this time (RFC 3339).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "description": "Cursor from `next_before` of the previous page.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size (default 100, at most 1000).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventPage"
+                }
+              }
+            }
+          },
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
@@ -557,6 +741,135 @@
           }
         }
       }
+    },
+    "/api/v1/tags": {
+      "get": {
+        "tags": [
+          "tags"
+        ],
+        "summary": "List tags",
+        "description": "Tags in use, with their device counts. Tags are created by assigning them\nto a device (`tags` on the device endpoints).",
+        "operationId": "list_tags",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Tag"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tags/{id}": {
+      "delete": {
+        "tags": [
+          "tags"
+        ],
+        "summary": "Delete a tag",
+        "description": "Removes it from every device.",
+        "operationId": "delete_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tag ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "tags"
+        ],
+        "summary": "Rename a tag",
+        "description": "Renames it on every device that has it. Changing only the case is allowed.",
+        "operationId": "rename_tag",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Tag ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameTag"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tag"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another tag has this name",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -612,6 +925,16 @@
           "static_ip": {
             "type": "boolean"
           },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tag names; unknown tags are created.",
+            "example": [
+              "IoT"
+            ]
+          },
           "watched": {
             "type": "boolean"
           }
@@ -631,6 +954,7 @@
         "required": [
           "id",
           "macs",
+          "tags",
           "static_ip",
           "watched",
           "known",
@@ -719,6 +1043,13 @@
           "static_ip": {
             "type": "boolean"
           },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tag names, sorted ignoring case."
+          },
           "updated_at": {
             "type": "string",
             "format": "date-time"
@@ -726,6 +1057,54 @@
           "watched": {
             "type": "boolean",
             "description": "Watched devices get up/down alerts."
+          }
+        }
+      },
+      "DeviceEvent": {
+        "type": "object",
+        "description": "Something that happened to a device.",
+        "required": [
+          "id",
+          "device_id",
+          "kind",
+          "at"
+        ],
+        "properties": {
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's current name, for display."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's IP at the time (the new IP for `ip_change`)."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/EventKind"
+          },
+          "previous_ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `ip_change`."
           }
         }
       },
@@ -746,6 +1125,38 @@
             "type": "string",
             "description": "Human-readable description.",
             "example": "device 42 not found"
+          }
+        }
+      },
+      "EventKind": {
+        "type": "string",
+        "enum": [
+          "new",
+          "online",
+          "offline",
+          "ip_change"
+        ]
+      },
+      "EventPage": {
+        "type": "object",
+        "description": "A page of events, newest first.",
+        "required": [
+          "events"
+        ],
+        "properties": {
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DeviceEvent"
+            }
+          },
+          "next_before": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Pass as `before` to get the next (older) page; `null` on the last page."
           }
         }
       },
@@ -786,6 +1197,19 @@
           "name": {
             "type": "string",
             "example": "Living room"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RenameTag": {
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "IoT"
           }
         },
         "additionalProperties": false
@@ -915,7 +1339,8 @@
         "description": "Settings that can be changed while the app runs.",
         "required": [
           "scan_interval_secs",
-          "offline_after_sweeps"
+          "offline_after_sweeps",
+          "retention_days"
         ],
         "properties": {
           "offline_after_sweeps": {
@@ -926,6 +1351,14 @@
             "maximum": 100,
             "minimum": 1
           },
+          "retention_days": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Days of device history (events) to keep.",
+            "example": 90,
+            "maximum": 3650,
+            "minimum": 1
+          },
           "scan_interval_secs": {
             "type": "integer",
             "format": "int32",
@@ -933,6 +1366,34 @@
             "example": 300,
             "maximum": 86400,
             "minimum": 30
+          }
+        }
+      },
+      "Tag": {
+        "type": "object",
+        "description": "A free-form label for devices (e.g. \"IoT\", \"family\", \"work\").\n\nTags are created by assigning them to a device and disappear when no\ndevice uses them any more. Names are unique ignoring case.",
+        "required": [
+          "id",
+          "name",
+          "device_count",
+          "created_at"
+        ],
+        "properties": {
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "device_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Number of devices with this tag."
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": "string"
           }
         }
       },
@@ -974,6 +1435,20 @@
               "null"
             ]
           },
+          "tags": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the device's tags; unknown tags are created, tags no device\nuses any more are deleted.",
+            "example": [
+              "IoT",
+              "family"
+            ]
+          },
           "watched": {
             "type": [
               "boolean",
@@ -996,6 +1471,15 @@
             "maximum": 100,
             "minimum": 1
           },
+          "retention_days": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 3650,
+            "minimum": 1
+          },
           "scan_interval_secs": {
             "type": [
               "integer",
@@ -1016,6 +1500,10 @@
       "description": "Devices seen on the network"
     },
     {
+      "name": "events",
+      "description": "Device history: presence and IP changes"
+    },
+    {
       "name": "locations",
       "description": "Places devices can be assigned to"
     },
@@ -1030,6 +1518,10 @@
     {
       "name": "system",
       "description": "Server information"
+    },
+    {
+      "name": "tags",
+      "description": "Free-form device labels"
     }
   ]
 }

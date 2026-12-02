@@ -7,9 +7,11 @@
 //! `TIMESTAMPTZ` on Postgres).
 
 mod devices;
+mod events;
 mod locations;
 mod presence;
 mod settings;
+mod tags;
 
 use std::str::FromStr;
 
@@ -21,9 +23,11 @@ use sqlx::{
 };
 
 pub use devices::{Device, DeviceChanges, NewDevice};
+pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use presence::{SeenHost, SweepOutcome};
 pub use settings::Settings;
+pub use tags::Tag;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -106,6 +110,9 @@ impl Db {
     pub async fn reset_for_tests(&self) -> sqlx::Result<()> {
         with_pool!(self, p => {
             for sql in [
+                "DELETE FROM device_events",
+                "DELETE FROM device_tags",
+                "DELETE FROM tags",
                 "DELETE FROM device_macs",
                 "DELETE FROM devices",
                 "DELETE FROM locations",

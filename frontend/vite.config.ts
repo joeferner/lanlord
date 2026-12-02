@@ -12,6 +12,9 @@ export default defineConfig({
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "src") },
   },
+  // One bundle (~190 kB gzipped) served from the netscan binary on the LAN;
+  // splitting it is not worth the extra round trips.
+  build: { chunkSizeWarningLimit: 1000 },
   server: {
     proxy: {
       "/api": backend,

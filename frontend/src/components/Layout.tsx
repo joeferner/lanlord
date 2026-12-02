@@ -1,0 +1,57 @@
+import { useState } from "react";
+import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
+import { BookOpen, Settings as SettingsIcon } from "lucide-react";
+import { useServerInfo } from "@/api/hooks";
+import { SettingsDialog } from "@/components/SettingsDialog";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+const navLink = cn(
+  buttonVariants({ variant: "ghost" }),
+  "text-muted-foreground aria-[current=page]:bg-muted aria-[current=page]:text-foreground",
+);
+
+export function Layout() {
+  const { data: info } = useServerInfo();
+  const [showSettings, setShowSettings] = useState(false);
+  const { pathname } = useLocation();
+  // A device's page belongs to "Devices".
+  const section = pathname.startsWith("/events") ? "events" : "devices";
+
+  return (
+    <div className="min-h-screen">
+      <header className="border-b bg-card">
+        <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
+          <Link to="/" className="flex items-center gap-3 rounded-md">
+            <img src="/favicon.svg" alt="" className="size-7" />
+            <span className="text-lg font-semibold tracking-tight">netscan</span>
+          </Link>
+          <nav className="ml-4 flex items-center gap-1" aria-label="Main">
+            <Link to="/" className={navLink} aria-current={section === "devices" ? "page" : undefined}>
+              Devices
+            </Link>
+            <Link to="/events" className={navLink} aria-current={section === "events" ? "page" : undefined}>
+              Events
+            </Link>
+          </nav>
+          <div className="ml-auto flex items-center gap-1">
+            <a href="/api/docs" className={buttonVariants({ variant: "ghost" })}>
+              <BookOpen /> API
+            </a>
+            <Button variant="ghost" onClick={() => setShowSettings(true)}>
+              <SettingsIcon /> Settings
+            </Button>
+            {info && <span className="ml-2 text-xs text-muted-foreground">v{info.version}</span>}
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-7xl space-y-4 px-4 py-6">
+        <Outlet />
+      </main>
+
+      <SettingsDialog open={showSettings} onOpenChange={setShowSettings} />
+      <ScrollRestoration />
+    </div>
+  );
+}

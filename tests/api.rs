@@ -334,7 +334,7 @@ async fn settings_api() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(
         settings,
-        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3})
+        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90})
     );
 
     let (s, settings) = call(
@@ -347,12 +347,13 @@ async fn settings_api() {
     assert_eq!(s, StatusCode::OK, "{settings}");
     assert_eq!(
         settings,
-        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3})
+        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90})
     );
 
     for body in [
         json!({"scan_interval_secs": 5}),
         json!({"offline_after_sweeps": 0}),
+        json!({"retention_days": 0}),
         json!({"nope": 1}),
     ] {
         let (s, err) = call(&app, "PATCH", "/api/v1/settings", Some(body.clone())).await;
@@ -372,4 +373,172 @@ async fn scan_api_when_disabled() {
     let (s, err) = call(&app, "POST", "/api/v1/scan", None).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(err["error"], "conflict");
+}
+
+#[tokio::test]
+async fn events_api() {
+    let app = app().await;
+    let (s, page) = call(&app, "GET", "/api/v1/events", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(page, json!({"events": [], "next_before": null}));
+
+    let (s, _) = call(&app, "GET", "/api/v1/events?limit=0", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&app, "GET", "/api/v1/events?kind=exploded", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&app, "GET", "/api/v1/devices/999/events", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (_, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:42"]})),
+    )
+    .await;
+    let uri = format!(
+        "/api/v1/devices/{}/events?since=2020-01-01T00:00:00Z&kind=online",
+        dev["id"]
+    );
+    let (s, page) = call(&app, "GET", &uri, None).await;
+    assert_eq!(s, StatusCode::OK, "{page}");
+    assert_eq!(page["events"], json!([]), "adding by hand records no event");
+}
+
+#[tokio::test]
+async fn tags() {
+    let app = app().await;
+
+    // Tags are created on assignment: trimmed, blanks and case-duplicates dropped.
+    let (s, a) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:aa:aa:aa:aa:01"], "tags": [" IoT ", "iot", "", "family"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{a}");
+    assert_eq!(a["tags"], json!(["family", "IoT"]));
+
+    // Another device reuses the existing spelling.
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:aa:aa:aa:aa:02"]})),
+    )
+    .await;
+    assert_eq!(b["tags"], json!([]));
+    let b_uri = format!("/api/v1/devices/{}", b["id"]);
+    let (s, b) = call(
+        &app,
+        "PATCH",
+        &b_uri,
+        Some(json!({"tags": ["IOT", "work"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["tags"], json!(["IoT", "work"]));
+
+    // Other PATCH fields leave tags alone.
+    let (_, b) = call(&app, "PATCH", &b_uri, Some(json!({"known": false}))).await;
+    assert_eq!(b["tags"], json!(["IoT", "work"]));
+
+    let (_, tags) = call(&app, "GET", "/api/v1/tags", None).await;
+    let summary: Vec<(String, i64)> = tags
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| {
+            (
+                t["name"].as_str().unwrap().to_string(),
+                t["device_count"].as_i64().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        [("family".into(), 1), ("IoT".into(), 2), ("work".into(), 1)]
+    );
+
+    // Filter the device list by tag, ignoring case.
+    let (_, list) = call(&app, "GET", "/api/v1/devices?tag=iot", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?tag=work", None).await;
+    assert_eq!(list[0]["id"], b["id"]);
+
+    // Removing the last use deletes the tag.
+    call(&app, "PATCH", &b_uri, Some(json!({"tags": ["IoT"]}))).await;
+    let (_, tags) = call(&app, "GET", "/api/v1/tags", None).await;
+    assert!(tags.as_array().unwrap().iter().all(|t| t["name"] != "work"));
+
+    let id_of = |tags: &Value, name: &str| {
+        tags.as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()["id"]
+            .clone()
+    };
+    let iot = id_of(&tags, "IoT");
+    let family = id_of(&tags, "family");
+
+    // Rename: case-only is fine, onto another tag's name is a conflict.
+    let (s, t) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/tags/{iot}"),
+        Some(json!({"name": "iot"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{t}");
+    assert_eq!(t["device_count"], 2);
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/tags/{iot}"),
+        Some(json!({"name": "Family"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/tags/{iot}"),
+        Some(json!({"name": "  "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (_, b) = call(&app, "GET", &b_uri, None).await;
+    assert_eq!(b["tags"], json!(["iot"]));
+
+    // Delete removes it from devices.
+    let (s, _) = call(&app, "DELETE", &format!("/api/v1/tags/{iot}"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = call(&app, "DELETE", &format!("/api/v1/tags/{iot}"), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, b) = call(&app, "GET", &b_uri, None).await;
+    assert_eq!(b["tags"], json!([]));
+
+    // Deleting the last device with a tag deletes the tag.
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/devices/{}", a["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/tags/{family}"),
+        Some(json!({"name": "x"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let long = "x".repeat(51);
+    let (s, _) = call(&app, "PATCH", &b_uri, Some(json!({"tags": [long]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

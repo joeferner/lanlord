@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Settings } from "@/api/client";
-import { useSettings, useUpdateSettings } from "@/api/hooks";
+import { useSettings, useUpdateSettings, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -13,7 +13,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>How often the network is scanned and when devices count as offline.</DialogDescription>
+          <DialogDescription>How often the network is scanned, when devices count as offline and how long history is kept.</DialogDescription>
         </DialogHeader>
         {/* Remount when opened/closed so the form starts from the saved values. */}
         {data ? (
@@ -30,15 +30,17 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const update = useUpdateSettings();
   const [minutes, setMinutes] = useState(String(settings.scan_interval_secs / 60));
   const [offlineAfter, setOfflineAfter] = useState(String(settings.offline_after_sweeps));
+  const [retention, setRetention] = useState(String(settings.retention_days));
 
-  const submit = async (e: FormEvent) => {
+  const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
     await update.mutateAsync({
       scan_interval_secs: Math.round(Number(minutes) * 60),
       offline_after_sweeps: Number(offlineAfter),
+      retention_days: Number(retention),
     });
     onDone();
-  };
+  });
 
   const offlineMinutes = Number(minutes) * Number(offlineAfter);
 
@@ -56,6 +58,11 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
             A device goes offline about {offlineMinutes} minutes after it was last seen. Phones that sleep often miss single scans.
           </p>
         )}
+      </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="retention">Keep history for (days)</Label>
+        <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />
+        <p className="text-xs text-muted-foreground">Older events (presence and IP changes) are deleted. Devices are kept.</p>
       </div>
       {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
       <DialogFooter>

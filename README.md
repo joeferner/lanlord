@@ -34,8 +34,9 @@ Plain `cargo run` works too, but every sweep fails with a permission error, show
 work on the API or UI. To turn scanning off instead, set `NETSCAN_SCAN__ENABLED=false`.
 
 By default netscan sweeps the subnet of the interface with the default route (lowest metric) once at startup and then
-every 5 minutes. The interval and the number of missed sweeps before a device counts as offline (default 3) are edited
-under **Settings** in the UI.
+every 5 minutes. Each sweep records history events (new device, online, offline, IP change), shown on the **Events**
+page and on each device's page. The interval, the number of missed sweeps before a device counts as offline
+(default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI.
 
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>
@@ -121,9 +122,10 @@ src/
   api/          REST handlers (/api/v1) and OpenAPI definitions
   db/           queries, written once for SQLite and Postgres
   scan/         interface detection, ARP sweep, sweep scheduler
+  retention.rs  hourly pruning of old history
 migrations/     SQL migrations per database
-frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI
-tests/          end-to-end API tests
+frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
+tests/          end-to-end API and presence tests
 ```
 
 ## License

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Location } from "@/api/client";
-import { useCreateLocation, useDeleteLocation, useLocations, useRenameLocation } from "@/api/hooks";
+import { useCreateLocation, useDeleteLocation, useLocations, useRenameLocation, handled } from "@/api/hooks";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -12,11 +12,11 @@ export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenC
   const create = useCreateLocation();
   const [name, setName] = useState("");
 
-  const add = async () => {
+  const add = handled(async () => {
     if (!name.trim()) return;
     await create.mutateAsync(name.trim());
     setName("");
-  };
+  });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -35,7 +35,7 @@ export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenC
           className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            void add();
+            add();
           }}
         >
           <Input placeholder="New location" value={name} onChange={(e) => setName(e.target.value)} />
@@ -56,10 +56,10 @@ function LocationRow({ location }: { location: Location }) {
   const [name, setName] = useState(location.name);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const save = async () => {
+  const save = handled(async () => {
     await rename.mutateAsync({ id: location.id, name });
     setEditing(false);
-  };
+  });
 
   const devices = location.device_count === 1 ? "1 device" : `${location.device_count} devices`;
 
@@ -73,7 +73,7 @@ function LocationRow({ location }: { location: Location }) {
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter") void save();
+                if (e.key === "Enter") save();
                 if (e.key === "Escape") {
                   e.stopPropagation(); // cancel the edit, keep the dialog open
                   setEditing(false);
@@ -81,7 +81,7 @@ function LocationRow({ location }: { location: Location }) {
                 }
               }}
             />
-            <Button variant="outline" size="icon" onClick={() => void save()} aria-label="Save">
+            <Button variant="outline" size="icon" onClick={() => save()} aria-label="Save">
               <Check />
             </Button>
           </>

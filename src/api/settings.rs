@@ -35,6 +35,8 @@ pub struct UpdateSettings {
     scan_interval_secs: Option<u32>,
     #[schema(minimum = 1, maximum = 100)]
     offline_after_sweeps: Option<u32>,
+    #[schema(minimum = 1, maximum = 3650)]
+    retention_days: Option<u32>,
 }
 
 /// Update settings
@@ -62,6 +64,9 @@ async fn update_settings(
     }
     if let Some(v) = req.offline_after_sweeps {
         settings.offline_after_sweeps = v;
+    }
+    if let Some(v) = req.retention_days {
+        settings.retention_days = v;
     }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;

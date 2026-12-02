@@ -12,6 +12,10 @@ export type ServerInfo = components["schemas"]["ServerInfo"];
 export type ScanStatus = components["schemas"]["ScanStatus"];
 export type Settings = components["schemas"]["Settings"];
 export type UpdateSettings = components["schemas"]["UpdateSettings"];
+export type DeviceEvent = components["schemas"]["DeviceEvent"];
+export type EventKind = components["schemas"]["EventKind"];
+export type EventPage = components["schemas"]["EventPage"];
+export type Tag = components["schemas"]["Tag"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
 export const api = createClient<paths>({ baseUrl: "/" });

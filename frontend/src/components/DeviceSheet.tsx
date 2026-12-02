@@ -1,11 +1,13 @@
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Trash2 } from "lucide-react";
+import { Link } from "react-router";
+import { History, Trash2 } from "lucide-react";
 import type { Device } from "@/api/client";
-import { useCreateDevice, useDeleteDevice, useUpdateDevice } from "@/api/hooks";
+import { useCreateDevice, useDeleteDevice, useUpdateDevice, handled } from "@/api/hooks";
 import { displayName, fullDate, timeAgo } from "@/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
-import { Button } from "@/components/ui/button";
+import { TagInput } from "@/components/TagInput";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -20,10 +22,15 @@ export function DeviceSheet({
   open,
   onOpenChange,
   device,
+  onDeleted,
+  historyLink = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   device: Device | null;
+  onDeleted?: () => void;
+  /** Off on the history page itself. */
+  historyLink?: boolean;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -35,13 +42,23 @@ export function DeviceSheet({
           </SheetDescription>
         </SheetHeader>
         {/* Remount per device so the form starts from its current values. */}
-        <DeviceForm key={device?.id ?? "new"} device={device} onDone={() => onOpenChange(false)} />
+        <DeviceForm key={device?.id ?? "new"} device={device} onDone={() => onOpenChange(false)} onDeleted={onDeleted} historyLink={historyLink} />
       </SheetContent>
     </Sheet>
   );
 }
 
-function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => void }) {
+function DeviceForm({
+  device,
+  onDone,
+  onDeleted,
+  historyLink,
+}: {
+  device: Device | null;
+  onDone: () => void;
+  onDeleted?: () => void;
+  historyLink: boolean;
+}) {
   const isNew = device === null;
   const [name, setName] = useState(device?.name ?? "");
   const [locationId, setLocationId] = useState<number | null>(device?.location_id ?? null);
@@ -50,6 +67,7 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
   const [watched, setWatched] = useState(device?.watched ?? false);
   // Devices added by hand are known; the API defaults to that too.
   const [known, setKnown] = useState(device?.known ?? true);
+  const [tags, setTags] = useState<string[]>(device?.tags ?? []);
   const [macs, setMacs] = useState("");
   const [ip, setIp] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -60,7 +78,7 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
   const error = create.error ?? update.error;
   const busy = create.isPending || update.isPending;
 
-  const submit = async (e: FormEvent) => {
+  const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
     const fields = {
       name: name.trim() || null,
@@ -69,6 +87,7 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
       static_ip: staticIp,
       watched,
       known,
+      tags,
     };
     if (isNew) {
       await create.mutateAsync({
@@ -80,14 +99,15 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
       await update.mutateAsync({ id: device.id, body: fields });
     }
     onDone();
-  };
+  });
 
-  const del = async () => {
+  const del = handled(async () => {
     if (!device) return;
     await remove.mutateAsync(device.id);
     setConfirmDelete(false);
     onDone();
-  };
+    onDeleted?.();
+  });
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
@@ -112,6 +132,12 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
               <span title={fullDate(device.last_seen)}>{timeAgo(device.last_seen)}</span>
             </Info>
           </dl>
+        )}
+
+        {device && historyLink && (
+          <Link to={`/devices/${device.id}`} className={buttonVariants({ variant: "outline", className: "w-full" })}>
+            <History /> History
+          </Link>
         )}
 
         {isNew && (
@@ -139,6 +165,10 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
 
         <Field label="Location" htmlFor="location">
           <LocationSelect id="location" value={locationId} onChange={setLocationId} />
+        </Field>
+
+        <Field label="Tags" htmlFor="tags" hint="Type to pick a tag or add a new one.">
+          <TagInput id="tags" value={tags} onChange={setTags} />
         </Field>
 
         <Field label="Comments" htmlFor="comments">
@@ -179,7 +209,7 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
           }}
           title={`Delete ${displayName(device)}?`}
           description="Its MAC addresses and history are deleted too. If it is still on the network, the next scan adds it again as a new device."
-          onConfirm={() => void del()}
+          onConfirm={() => del()}
           pending={remove.isPending}
           error={remove.error?.message}
         />

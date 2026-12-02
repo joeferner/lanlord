@@ -145,3 +145,92 @@ async fn settings_round_trip() {
     db.save_settings(&s).await.unwrap();
     assert_eq!(db.settings().await.unwrap(), s);
 }
+
+#[tokio::test]
+async fn sweeps_record_events() {
+    use netscan::db::{EventFilter, EventKind};
+    let db = db().await;
+    let t0 = Utc::now() - Duration::hours(1);
+    let mac = "cc:cc:cc:cc:cc:01";
+
+    // new -> ip_change -> offline (after 2 misses) -> online
+    db.apply_sweep(&[host(mac, "10.0.0.5")], t0, 2)
+        .await
+        .unwrap();
+    let t1 = t0 + Duration::minutes(5);
+    db.apply_sweep(&[host(mac, "10.0.0.7")], t1, 2)
+        .await
+        .unwrap();
+    db.apply_sweep(&[], t1 + Duration::minutes(5), 2)
+        .await
+        .unwrap();
+    db.apply_sweep(&[], t1 + Duration::minutes(10), 2)
+        .await
+        .unwrap();
+    let t4 = t1 + Duration::minutes(15);
+    db.apply_sweep(&[host(mac, "10.0.0.7")], t4, 2)
+        .await
+        .unwrap();
+
+    let all = |limit| EventFilter {
+        limit,
+        ..Default::default()
+    };
+    let events = db.list_events(&all(100)).await.unwrap();
+    let kinds: Vec<_> = events.iter().map(|e| e.kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            EventKind::Online,
+            EventKind::Offline,
+            EventKind::IpChange,
+            EventKind::New
+        ],
+        "newest first"
+    );
+    let ip_change = &events[2];
+    assert_eq!(ip_change.ip.as_deref(), Some("10.0.0.7"));
+    assert_eq!(ip_change.previous_ip.as_deref(), Some("10.0.0.5"));
+    // Offline is stamped with the last sighting, not the sweep that noticed.
+    assert_eq!(events[1].at.timestamp(), t1.timestamp());
+
+    // Paging with the cursor returns the rest, in order, without overlap.
+    let page1 = db.list_events(&all(2)).await.unwrap();
+    let page2 = db
+        .list_events(&EventFilter {
+            before: Some(page1[1].id),
+            ..all(2)
+        })
+        .await
+        .unwrap();
+    let ids: Vec<_> = page1.iter().chain(&page2).map(|e| e.id).collect();
+    assert_eq!(ids, events.iter().map(|e| e.id).collect::<Vec<_>>());
+
+    // Filters.
+    let only_new = db
+        .list_events(&EventFilter {
+            kind: Some(EventKind::New),
+            ..all(100)
+        })
+        .await
+        .unwrap();
+    assert_eq!(only_new.len(), 1);
+    let recent = db
+        .list_events(&EventFilter {
+            since: Some(t4),
+            ..all(100)
+        })
+        .await
+        .unwrap();
+    assert_eq!(recent.len(), 1);
+
+    // Pruning removes old events only.
+    let deleted = db.prune_events(t1 + Duration::minutes(1)).await.unwrap();
+    assert_eq!(deleted, 3, "new, ip_change and the back-dated offline");
+    assert_eq!(db.list_events(&all(100)).await.unwrap().len(), 1);
+
+    // Deleting the device deletes its history.
+    let id = events[0].device_id;
+    db.delete_device(id).await.unwrap();
+    assert!(db.list_events(&all(100)).await.unwrap().is_empty());
+}

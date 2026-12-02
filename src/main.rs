@@ -56,6 +56,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
 
     let db = Db::connect(&config.database_url).await?;
     let scanner = Scanner::start(db.clone(), config.scan.clone());
+    netscan::retention::start(db.clone());
     let app = web::router(AppState { db, scanner });
 
     let listener = tokio::net::TcpListener::bind(config.listen)

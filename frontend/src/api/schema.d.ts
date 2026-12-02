@@ -45,6 +45,47 @@ export interface paths {
         patch: operations["update_device"];
         trace?: never;
     };
+    "/api/v1/devices/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Device history
+         * @description Presence and IP changes of one device, newest first.
+         */
+        get: operations["list_device_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Events feed
+         * @description What happened on the network, newest first: new devices, devices going
+         *     online/offline, IP changes.
+         */
+        get: operations["list_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/info": {
         parameters: {
             query?: never;
@@ -145,6 +186,51 @@ export interface paths {
         patch: operations["update_settings"];
         trace?: never;
     };
+    "/api/v1/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List tags
+         * @description Tags in use, with their device counts. Tags are created by assigning them
+         *     to a device (`tags` on the device endpoints).
+         */
+        get: operations["list_tags"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tags/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete a tag
+         * @description Removes it from every device.
+         */
+        delete: operations["delete_tag"];
+        options?: never;
+        head?: never;
+        /**
+         * Rename a tag
+         * @description Renames it on every device that has it. Changing only the case is allowed.
+         */
+        patch: operations["rename_tag"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -168,6 +254,13 @@ export interface components {
             /** @example Living room speaker */
             name?: string | null;
             static_ip?: boolean;
+            /**
+             * @description Tag names; unknown tags are created.
+             * @example [
+             *       "IoT"
+             *     ]
+             */
+            tags?: string[];
             watched?: boolean;
         };
         /** @enum {string} */
@@ -201,10 +294,28 @@ export interface components {
             name_source?: string | null;
             online: boolean;
             static_ip: boolean;
+            /** @description Tag names, sorted ignoring case. */
+            tags: string[];
             /** Format: date-time */
             updated_at: string;
             /** @description Watched devices get up/down alerts. */
             watched: boolean;
+        };
+        /** @description Something that happened to a device. */
+        DeviceEvent: {
+            /** Format: date-time */
+            at: string;
+            /** Format: int64 */
+            device_id: number;
+            /** @description The device's current name, for display. */
+            device_name?: string | null;
+            /** Format: int64 */
+            id: number;
+            /** @description The device's IP at the time (the new IP for `ip_change`). */
+            ip?: string | null;
+            kind: components["schemas"]["EventKind"];
+            /** @description Only for `ip_change`. */
+            previous_ip?: string | null;
         };
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
@@ -218,6 +329,17 @@ export interface components {
              * @example device 42 not found
              */
             message: string;
+        };
+        /** @enum {string} */
+        EventKind: "new" | "online" | "offline" | "ip_change";
+        /** @description A page of events, newest first. */
+        EventPage: {
+            events: components["schemas"]["DeviceEvent"][];
+            /**
+             * Format: int64
+             * @description Pass as `before` to get the next (older) page; `null` on the last page.
+             */
+            next_before?: number | null;
         };
         /** @description A place a device lives in (e.g. "Living room", "Office"). */
         Location: {
@@ -234,6 +356,10 @@ export interface components {
         };
         LocationInput: {
             /** @example Living room */
+            name: string;
+        };
+        RenameTag: {
+            /** @example IoT */
             name: string;
         };
         /** @description The state of the scanner, as shown in the UI. */
@@ -295,10 +421,34 @@ export interface components {
             offline_after_sweeps: number;
             /**
              * Format: int32
+             * @description Days of device history (events) to keep.
+             * @example 90
+             */
+            retention_days: number;
+            /**
+             * Format: int32
              * @description Seconds between ARP sweeps.
              * @example 300
              */
             scan_interval_secs: number;
+        };
+        /**
+         * @description A free-form label for devices (e.g. "IoT", "family", "work").
+         *
+         *     Tags are created by assigning them to a device and disappear when no
+         *     device uses them any more. Names are unique ignoring case.
+         */
+        Tag: {
+            /** Format: date-time */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description Number of devices with this tag.
+             */
+            device_count: number;
+            /** Format: int64 */
+            id: number;
+            name: string;
         };
         /** @description Changes to a device. Omitted fields are left as they are; `null` clears a field. */
         UpdateDevice: {
@@ -314,12 +464,23 @@ export interface components {
              */
             name?: string | null;
             static_ip?: boolean | null;
+            /**
+             * @description Replaces the device's tags; unknown tags are created, tags no device
+             *     uses any more are deleted.
+             * @example [
+             *       "IoT",
+             *       "family"
+             *     ]
+             */
+            tags?: string[] | null;
             watched?: boolean | null;
         };
         /** @description Changes to the settings; omitted fields are left as they are. */
         UpdateSettings: {
             /** Format: int32 */
             offline_after_sweeps?: number | null;
+            /** Format: int32 */
+            retention_days?: number | null;
             /** Format: int32 */
             scan_interval_secs?: number | null;
         };
@@ -341,6 +502,8 @@ export interface operations {
                 location_id?: number;
                 /** @description Only known (`true`) or only unknown (`false`) devices. */
                 known?: boolean;
+                /** @description Only devices with this tag (ignoring case). */
+                tag?: string;
             };
             header?: never;
             path?: never;
@@ -498,6 +661,89 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_device_events: {
+        parameters: {
+            query?: {
+                /** @description Only events of this kind. */
+                kind?: "new" | "online" | "offline" | "ip_change";
+                /** @description Only events at or after this time (RFC 3339). */
+                since?: string;
+                /** @description Cursor from `next_before` of the previous page. */
+                before?: number;
+                /** @description Page size (default 100, at most 1000). */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventPage"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_events: {
+        parameters: {
+            query?: {
+                /** @description Only events of this kind. */
+                kind?: "new" | "online" | "offline" | "ip_change";
+                /** @description Only events at or after this time (RFC 3339). */
+                since?: string;
+                /** @description Cursor from `next_before` of the previous page. */
+                before?: number;
+                /** @description Page size (default 100, at most 1000). */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EventPage"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -754,6 +1000,105 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    list_tags: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"][];
+                };
+            };
+        };
+    };
+    delete_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tag ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rename_tag: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Tag ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameTag"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tag"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description Another tag has this name */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

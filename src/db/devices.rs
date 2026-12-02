@@ -4,7 +4,11 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{Db, with_pool};
+use super::{
+    Db,
+    tags::{prune_unused_tags, set_device_tags},
+    with_pool,
+};
 
 /// A device on the network, identified by one or more MAC addresses.
 #[derive(Debug, Clone, Serialize, ToSchema)]
@@ -19,6 +23,8 @@ pub struct Device {
     pub comments: Option<String>,
     /// MAC addresses, lowercase and colon-separated.
     pub macs: Vec<String>,
+    /// Tag names, sorted ignoring case.
+    pub tags: Vec<String>,
     /// Last known IPv4 address.
     pub ip: Option<String>,
     pub static_ip: bool,
@@ -42,6 +48,8 @@ pub struct NewDevice {
     pub location_id: Option<i64>,
     pub comments: Option<String>,
     pub macs: Vec<String>,
+    /// Tag names, trimmed and without duplicates (ignoring case).
+    pub tags: Vec<String>,
     pub ip: Option<String>,
     pub static_ip: bool,
     pub watched: bool,
@@ -58,6 +66,8 @@ pub struct DeviceChanges {
     pub static_ip: bool,
     pub watched: bool,
     pub known: bool,
+    /// Tag names, trimmed and without duplicates (ignoring case).
+    pub tags: Vec<String>,
 }
 
 impl From<&Device> for DeviceChanges {
@@ -70,6 +80,7 @@ impl From<&Device> for DeviceChanges {
             static_ip: d.static_ip,
             watched: d.watched,
             known: d.known,
+            tags: d.tags.clone(),
         }
     }
 }
@@ -94,7 +105,7 @@ struct DeviceRow {
 }
 
 impl DeviceRow {
-    fn into_device(self, macs: Vec<String>) -> Device {
+    fn into_device(self, macs: Vec<String>, tags: Vec<String>) -> Device {
         Device {
             id: self.id,
             name: self.name,
@@ -103,6 +114,7 @@ impl DeviceRow {
             location_name: self.location_name,
             comments: self.comments,
             macs,
+            tags,
             ip: self.ip,
             static_ip: self.static_ip,
             watched: self.watched,
@@ -132,22 +144,34 @@ macro_rules! select_devices {
 
 impl Db {
     pub async fn list_devices(&self) -> sqlx::Result<Vec<Device>> {
-        let (rows, mac_rows): (Vec<DeviceRow>, Vec<(i64, String)>) = with_pool!(self, p => {
+        type Pairs = Vec<(i64, String)>;
+        let (rows, mac_rows, tag_rows): (Vec<DeviceRow>, Pairs, Pairs) = with_pool!(self, p => {
             let rows = sqlx::query_as(select_devices!("ORDER BY d.id")).fetch_all(p).await?;
             let macs = sqlx::query_as("SELECT device_id, mac FROM device_macs ORDER BY mac")
                 .fetch_all(p)
                 .await?;
-            (rows, macs)
+            let tags = sqlx::query_as(
+                "SELECT dt.device_id, t.name FROM device_tags dt JOIN tags t ON t.id = dt.tag_id \
+                 ORDER BY LOWER(t.name)",
+            )
+            .fetch_all(p)
+            .await?;
+            (rows, macs, tags)
         });
-        let mut macs: HashMap<i64, Vec<String>> = HashMap::new();
-        for (device_id, mac) in mac_rows {
-            macs.entry(device_id).or_default().push(mac);
-        }
+        let group = |pairs: Pairs| {
+            let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+            for (device_id, value) in pairs {
+                map.entry(device_id).or_default().push(value);
+            }
+            map
+        };
+        let (mut macs, mut tags) = (group(mac_rows), group(tag_rows));
         Ok(rows
             .into_iter()
             .map(|r| {
                 let m = macs.remove(&r.id).unwrap_or_default();
-                r.into_device(m)
+                let t = tags.remove(&r.id).unwrap_or_default();
+                r.into_device(m, t)
             })
             .collect())
     }
@@ -162,7 +186,14 @@ impl Db {
                     .bind(id)
                     .fetch_all(p)
                     .await?;
-            Ok(Some(row.into_device(macs)))
+            let tags: Vec<String> = sqlx::query_scalar(
+                "SELECT t.name FROM device_tags dt JOIN tags t ON t.id = dt.tag_id \
+                 WHERE dt.device_id = $1 ORDER BY LOWER(t.name)",
+            )
+            .bind(id)
+            .fetch_all(p)
+            .await?;
+            Ok(Some(row.into_device(macs, tags)))
         })
     }
 
@@ -195,6 +226,7 @@ impl Db {
                     .execute(&mut *tx)
                     .await?;
             }
+            set_device_tags!(tx, id, &new.tags, now);
             tx.commit().await?;
             id
         });
@@ -203,8 +235,10 @@ impl Db {
 
     /// Writes the editable fields. Returns `None` if the device does not exist.
     pub async fn update_device(&self, id: i64, c: DeviceChanges) -> sqlx::Result<Option<Device>> {
+        let now = Utc::now();
         let affected = with_pool!(self, p => {
-            sqlx::query(
+            let mut tx = p.begin().await?;
+            let affected = sqlx::query(
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
                  static_ip = $5, watched = $6, known = $7, updated_at = $8 WHERE id = $9",
             )
@@ -215,11 +249,16 @@ impl Db {
             .bind(c.static_ip)
             .bind(c.watched)
             .bind(c.known)
-            .bind(Utc::now())
+            .bind(now)
             .bind(id)
-            .execute(p)
+            .execute(&mut *tx)
             .await?
-            .rows_affected()
+            .rows_affected();
+            if affected > 0 {
+                set_device_tags!(tx, id, &c.tags, now);
+            }
+            tx.commit().await?;
+            affected
         });
         if affected == 0 {
             return Ok(None);
@@ -233,6 +272,7 @@ impl Db {
             let mut tx = p.begin().await?;
             sqlx::query("DELETE FROM device_macs WHERE device_id = $1").bind(id).execute(&mut *tx).await?;
             let res = sqlx::query("DELETE FROM devices WHERE id = $1").bind(id).execute(&mut *tx).await?;
+            prune_unused_tags!(tx);
             tx.commit().await?;
             Ok(res.rows_affected() > 0)
         })

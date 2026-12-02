@@ -4,10 +4,12 @@
 
 mod devices;
 mod error;
+mod events;
 mod info;
 mod locations;
 mod scan;
 mod settings;
+mod tags;
 
 use axum::{Router, extract::FromRef};
 use serde::{Deserialize, Deserializer};
@@ -35,10 +37,12 @@ pub struct AppState {
     ),
     tags(
         (name = "devices", description = "Devices seen on the network"),
+        (name = "events", description = "Device history: presence and IP changes"),
         (name = "locations", description = "Places devices can be assigned to"),
         (name = "scan", description = "Network sweeps"),
         (name = "settings", description = "Runtime settings"),
         (name = "system", description = "Server information"),
+        (name = "tags", description = "Free-form device labels"),
     ),
     components(schemas(ErrorBody)),
 )]
@@ -49,9 +53,11 @@ fn api_router() -> OpenApiRouter<AppState> {
         "/api/v1",
         OpenApiRouter::new()
             .merge(devices::router())
+            .merge(events::router())
             .merge(locations::router())
             .merge(scan::router())
             .merge(settings::router())
+            .merge(tags::router())
             .merge(info::router()),
     )
 }

@@ -14,6 +14,9 @@ pub struct Settings {
     /// A device goes offline after missing this many sweeps in a row.
     #[schema(example = 3, minimum = 1, maximum = 100)]
     pub offline_after_sweeps: u32,
+    /// Days of device history (events) to keep.
+    #[schema(example = 90, minimum = 1, maximum = 3650)]
+    pub retention_days: u32,
 }
 
 impl Default for Settings {
@@ -21,6 +24,7 @@ impl Default for Settings {
         Self {
             scan_interval_secs: 300,
             offline_after_sweeps: 3,
+            retention_days: 90,
         }
     }
 }
@@ -28,6 +32,7 @@ impl Default for Settings {
 impl Settings {
     pub const SCAN_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 30..=86_400;
     pub const OFFLINE_AFTER_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
+    pub const RETENTION_RANGE: std::ops::RangeInclusive<u32> = 1..=3650;
 
     /// Checks that every value is in range; returns a message for the user.
     pub fn validate(&self) -> Result<(), String> {
@@ -51,6 +56,11 @@ impl Settings {
             "offline_after_sweeps",
             self.offline_after_sweeps,
             &Self::OFFLINE_AFTER_RANGE,
+        )?;
+        check(
+            "retention_days",
+            self.retention_days,
+            &Self::RETENTION_RANGE,
         )
     }
 }

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { useCreateLocation, useLocations } from "@/api/hooks";
+import { useCreateLocation, useLocations, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -23,13 +23,13 @@ export function LocationSelect({
   const [adding, setAdding] = useState(false);
   const [name, setName] = useState("");
 
-  const add = async () => {
+  const add = handled(async () => {
     if (!name.trim()) return;
     const loc = await create.mutateAsync(name.trim());
     onChange(loc.id);
     setAdding(false);
     setName("");
-  };
+  });
 
   if (adding) {
     return (
@@ -44,7 +44,7 @@ export function LocationSelect({
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                void add();
+                add();
               }
               if (e.key === "Escape") {
                 e.stopPropagation(); // don't close the surrounding sheet
@@ -52,7 +52,7 @@ export function LocationSelect({
               }
             }}
           />
-          <Button type="button" onClick={() => void add()} disabled={create.isPending}>
+          <Button type="button" onClick={() => add()} disabled={create.isPending}>
             <Plus /> Add
           </Button>
           <Button type="button" variant="outline" onClick={() => setAdding(false)}>

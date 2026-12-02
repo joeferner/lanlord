@@ -40,6 +40,8 @@ pub struct DeviceQuery {
     location_id: Option<i64>,
     /// Only known (`true`) or only unknown (`false`) devices.
     known: Option<bool>,
+    /// Only devices with this tag (ignoring case).
+    tag: Option<String>,
 }
 
 /// List devices
@@ -63,6 +65,10 @@ async fn list_devices(
             .is_none_or(|s| d.online == (s == PresenceFilter::Online))
             && q.location_id.is_none_or(|l| d.location_id == Some(l))
             && q.known.is_none_or(|k| d.known == k)
+            && q.tag.as_deref().is_none_or(|t| {
+                let t = t.trim().to_lowercase();
+                d.tags.iter().any(|dt| dt.to_lowercase() == t)
+            })
     });
     Ok(Json(devices))
 }
@@ -105,6 +111,10 @@ pub struct CreateDevice {
     /// Whether you recognize the device. Defaults to `true` for devices added by hand.
     #[serde(default = "default_true")]
     known: bool,
+    /// Tag names; unknown tags are created.
+    #[serde(default)]
+    #[schema(example = json!(["IoT"]))]
+    tags: Vec<String>,
 }
 
 fn default_true() -> bool {
@@ -152,6 +162,7 @@ async fn create_device(
         check_location(&db, id).await?;
     }
     let name = clean(req.name);
+    let tags = validate_tags(req.tags)?;
     let device = db
         .create_device(NewDevice {
             name_source: name.as_ref().map(|_| "user".into()),
@@ -163,6 +174,7 @@ async fn create_device(
             static_ip: req.static_ip,
             watched: req.watched,
             known: req.known,
+            tags,
         })
         .await
         .map_err(|e| match ApiError::from(e) {
@@ -193,6 +205,10 @@ pub struct UpdateDevice {
     watched: Option<bool>,
     /// Mark the device as recognized (or not).
     known: Option<bool>,
+    /// Replaces the device's tags; unknown tags are created, tags no device
+    /// uses any more are deleted.
+    #[schema(example = json!(["IoT", "family"]))]
+    tags: Option<Vec<String>>,
 }
 
 /// Update a device
@@ -238,6 +254,9 @@ async fn update_device(
     if let Some(v) = req.known {
         changes.known = v;
     }
+    if let Some(tags) = req.tags {
+        changes.tags = validate_tags(tags)?;
+    }
 
     db.update_device(id, changes)
         .await?
@@ -265,6 +284,33 @@ async fn delete_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<S
     } else {
         Err(not_found(id))
     }
+}
+
+const MAX_TAGS: usize = 50;
+const MAX_TAG_LEN: usize = 50;
+
+/// Trims tag names and drops blanks and duplicates (ignoring case, first
+/// spelling wins).
+pub(super) fn validate_tags(tags: Vec<String>) -> ApiResult<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = tag.trim();
+        if tag.is_empty() || out.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
+            continue;
+        }
+        if tag.chars().count() > MAX_TAG_LEN {
+            return Err(ApiError::BadRequest(format!(
+                "tag \"{tag}\" is longer than {MAX_TAG_LEN} characters"
+            )));
+        }
+        out.push(tag.to_string());
+    }
+    if out.len() > MAX_TAGS {
+        return Err(ApiError::BadRequest(format!(
+            "a device can have at most {MAX_TAGS} tags"
+        )));
+    }
+    Ok(out)
 }
 
 async fn check_location(db: &Db, id: i64) -> ApiResult<()> {

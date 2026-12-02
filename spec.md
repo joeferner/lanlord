@@ -190,8 +190,17 @@ We build this in small, usable steps. Each phase ends with something that runs.
    - [x] React app: device list (online/offline), edit name/location/comments/static IP.
    - [x] Auth mode `none` only.
 2. **History & richer devices**
-   - Presence and IP history, device detail timeline, events feed, retention pruning.
-   - Tags, OUI vendor lookup, device-type icons, random-MAC flag, live updates via SSE.
+   - [x] Presence and IP history, device detail timeline, events feed, retention pruning. Events are `new`,
+     `online`, `offline` (stamped with the last sighting) and `ip_change`, served by `/api/v1/events` and
+     `/api/v1/devices/{id}/events` (newest first, cursor paging). History older than the `retention_days` setting
+     (default 90) is pruned hourly.
+   - [x] Tags: free-form, several per device, unique ignoring case. Assigned with `tags` on the device endpoints
+     (unknown tags are created, unused ones deleted); `/api/v1/tags` lists, renames and deletes them;
+     `/api/v1/devices?tag=` filters. UI: tag picker in the edit panel, Tags column and filter, Tags dialog.
+   - OUI vendor lookup
+   - device-type icons
+   - random-MAC flag
+   - live updates via SSE.
 3. **Packaging & first deploy**
    - Multi-arch container image, Helm chart, `/healthz`, `/readyz`, `/metrics`, CI.
 4. **Authentication**
@@ -201,7 +210,10 @@ We build this in small, usable steps. Each phase ends with something that runs.
 6. **Deco integration**
    - `RouterIntegration` trait, Deco client (port of the unofficial API), name auto-fill, static IP from reservations.
 7. **Passive discovery**
-   - mDNS, SSDP/UPnP and DHCP fingerprinting listeners; merge devices (random MACs).
+   - mDNS
+   - SSDP/UPnP
+   - DHCP fingerprinting listeners
+   - merge devices (random MACs).
 8. **Active introspection**
    - Job queue, nmap `-O -sV`, SNMP, results on the device page, Rescan button.
 
