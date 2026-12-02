@@ -4,7 +4,13 @@ use anyhow::Context;
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
-use netscan::{api, config::Config, db::Db, web};
+use netscan::{
+    api::{self, AppState},
+    config::Config,
+    db::Db,
+    scan::Scanner,
+    web,
+};
 
 #[derive(Parser)]
 #[command(version, about)]
@@ -49,7 +55,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     }
 
     let db = Db::connect(&config.database_url).await?;
-    let app = web::router(db);
+    let scanner = Scanner::start(db.clone(), config.scan.clone());
+    let app = web::router(AppState { db, scanner });
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await

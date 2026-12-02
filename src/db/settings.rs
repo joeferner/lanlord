@@ -1,0 +1,110 @@
+//! Runtime settings: edited in the UI, stored as one JSON value per key.
+
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use super::{Db, with_pool};
+
+/// Settings that can be changed while the app runs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct Settings {
+    /// Seconds between ARP sweeps.
+    #[schema(example = 300, minimum = 30, maximum = 86400)]
+    pub scan_interval_secs: u32,
+    /// A device goes offline after missing this many sweeps in a row.
+    #[schema(example = 3, minimum = 1, maximum = 100)]
+    pub offline_after_sweeps: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            scan_interval_secs: 300,
+            offline_after_sweeps: 3,
+        }
+    }
+}
+
+impl Settings {
+    pub const SCAN_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 30..=86_400;
+    pub const OFFLINE_AFTER_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
+
+    /// Checks that every value is in range; returns a message for the user.
+    pub fn validate(&self) -> Result<(), String> {
+        let check = |name: &str, v: u32, r: &std::ops::RangeInclusive<u32>| {
+            if r.contains(&v) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "{name} must be between {} and {}",
+                    r.start(),
+                    r.end()
+                ))
+            }
+        };
+        check(
+            "scan_interval_secs",
+            self.scan_interval_secs,
+            &Self::SCAN_INTERVAL_RANGE,
+        )?;
+        check(
+            "offline_after_sweeps",
+            self.offline_after_sweeps,
+            &Self::OFFLINE_AFTER_RANGE,
+        )
+    }
+}
+
+impl Db {
+    /// Loads the settings; keys that are missing or unreadable use defaults.
+    pub async fn settings(&self) -> sqlx::Result<Settings> {
+        let rows: Vec<(String, String)> = with_pool!(self, p => {
+            sqlx::query_as("SELECT key, value FROM settings").fetch_all(p).await?
+        });
+        let mut map = serde_json::to_value(Settings::default())
+            .expect("settings serialize")
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        for (key, value) in rows {
+            if !map.contains_key(&key) {
+                continue; // a setting that no longer exists
+            }
+            match serde_json::from_str(&value) {
+                Ok(v) => {
+                    map.insert(key, v);
+                }
+                Err(err) => tracing::warn!(%key, "ignoring unreadable setting: {err}"),
+            }
+        }
+        Ok(serde_json::from_value(map.into()).unwrap_or_else(|err| {
+            tracing::warn!("invalid stored settings, using defaults: {err}");
+            Settings::default()
+        }))
+    }
+
+    /// Stores all settings (callers validate first).
+    pub async fn save_settings(&self, settings: &Settings) -> sqlx::Result<()> {
+        let value = serde_json::to_value(settings).expect("settings serialize");
+        let entries: Vec<(String, String)> = value
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(k, v)| (k.clone(), v.to_string()))
+            .collect();
+        with_pool!(self, p => {
+            let mut tx = p.begin().await?;
+            for (key, value) in &entries {
+                sqlx::query(
+                    "INSERT INTO settings (key, value) VALUES ($1, $2) \
+                     ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                )
+                .bind(key)
+                .bind(value)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await
+        })
+    }
+}

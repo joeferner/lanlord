@@ -3,6 +3,8 @@ use serde::Deserialize;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::AppState;
+
 use super::{
     ErrorBody,
     error::{ApiError, ApiResult, Json, Path},
@@ -11,7 +13,7 @@ use crate::db::{Db, Location};
 
 const MAX_NAME_LEN: usize = 100;
 
-pub fn router() -> OpenApiRouter<Db> {
+pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_locations, create_location))
         .routes(routes!(update_location, delete_location))

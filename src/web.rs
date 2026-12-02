@@ -12,7 +12,7 @@ use tower_http::trace::TraceLayer;
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::{
-    api::{self, ApiError},
+    api::{self, ApiError, AppState},
     db::Db,
 };
 
@@ -22,8 +22,9 @@ use crate::{
 #[folder = "frontend/dist"]
 struct Assets;
 
-pub fn router(db: Db) -> Router {
-    let (api, openapi) = api::router(db.clone());
+pub fn router(state: AppState) -> Router {
+    let db = state.db.clone();
+    let (api, openapi) = api::router(state);
     let spec = openapi.clone();
 
     Router::new()

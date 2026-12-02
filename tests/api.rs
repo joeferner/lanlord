@@ -13,7 +13,7 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
-use netscan::{db::Db, web};
+use netscan::{api::AppState, db::Db, scan::Scanner, web};
 
 async fn app() -> Router {
     let _ = tracing_subscriber::fmt()
@@ -30,7 +30,10 @@ async fn app() -> Router {
         // One connection: every connection to `sqlite::memory:` is a separate database.
         None => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
     };
-    web::router(db)
+    web::router(AppState {
+        db,
+        scanner: Scanner::disabled(),
+    })
 }
 
 async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -307,4 +310,51 @@ fn openapi_refs_resolve() {
     let mut missing = Vec::new();
     walk(&spec, &spec, &mut missing);
     assert!(missing.is_empty(), "unresolved $refs: {missing:?}");
+}
+
+#[tokio::test]
+async fn settings_api() {
+    let app = app().await;
+    let (s, settings) = call(&app, "GET", "/api/v1/settings", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        settings,
+        json!({"scan_interval_secs": 300, "offline_after_sweeps": 3})
+    );
+
+    let (s, settings) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"scan_interval_secs": 120})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{settings}");
+    assert_eq!(
+        settings,
+        json!({"scan_interval_secs": 120, "offline_after_sweeps": 3})
+    );
+
+    for body in [
+        json!({"scan_interval_secs": 5}),
+        json!({"offline_after_sweeps": 0}),
+        json!({"nope": 1}),
+    ] {
+        let (s, err) = call(&app, "PATCH", "/api/v1/settings", Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
+    }
+    let (_, settings) = call(&app, "GET", "/api/v1/settings", None).await;
+    assert_eq!(settings["scan_interval_secs"], 120);
+}
+
+#[tokio::test]
+async fn scan_api_when_disabled() {
+    let app = app().await;
+    let (s, status) = call(&app, "GET", "/api/v1/scan", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(status["enabled"], false);
+    assert_eq!(status["last_scan"], Value::Null);
+    let (s, err) = call(&app, "POST", "/api/v1/scan", None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(err["error"], "conflict");
 }

@@ -1,9 +1,11 @@
 import { useMemo, useState } from "react";
-import { BookOpen, MapPin, Plus, Search } from "lucide-react";
+import { BookOpen, MapPin, Plus, Search, Settings as SettingsIcon } from "lucide-react";
 import { useDevices, useLocations, useServerInfo } from "./api/hooks";
 import { DeviceDrawer } from "./components/DeviceDrawer";
 import { DeviceTable } from "./components/DeviceTable";
 import { LocationsDialog } from "./components/LocationsDialog";
+import { ScanStatusBar } from "./components/ScanStatusBar";
+import { SettingsDialog } from "./components/SettingsDialog";
 
 type Presence = "all" | "online" | "offline";
 /** `null`: drawer closed; `"new"`: add a device; number: edit that device. */
@@ -19,6 +21,7 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [drawer, setDrawer] = useState<Drawer>(null);
   const [showLocations, setShowLocations] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
 
   const all = useMemo(() => devices.data ?? [], [devices.data]);
   const counts = {
@@ -50,12 +53,16 @@ export default function App() {
             <a href="/api/docs" className="inline-flex items-center gap-1.5 hover:text-zinc-900 dark:hover:text-zinc-100">
               <BookOpen className="size-4" /> API
             </a>
+            <button type="button" onClick={() => setShowSettings(true)} className="inline-flex items-center gap-1.5 hover:text-zinc-900 dark:hover:text-zinc-100">
+              <SettingsIcon className="size-4" /> Settings
+            </button>
             {info && <span className="text-xs text-zinc-400">v{info.version}</span>}
           </nav>
         </div>
       </header>
 
       <main className="mx-auto max-w-7xl space-y-4 px-4 py-6">
+        <ScanStatusBar />
         <div className="flex flex-wrap items-center gap-3">
           <div className="inline-flex rounded-md border border-zinc-300 bg-white p-0.5 text-sm dark:border-zinc-700 dark:bg-zinc-900">
             {(["all", "online", "offline"] as const).map((p) => (
@@ -128,6 +135,7 @@ export default function App() {
         <DeviceDrawer key={drawer} device={selected} onClose={() => setDrawer(null)} />
       )}
       {showLocations && <LocationsDialog onClose={() => setShowLocations(false)} />}
+      {showSettings && <SettingsDialog onClose={() => setShowSettings(false)} />}
     </div>
   );
 }

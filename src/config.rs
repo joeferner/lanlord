@@ -27,6 +27,22 @@ pub struct Config {
     /// sqlx database URL: `sqlite://path?mode=rwc` or `postgres://user:pass@host/db`.
     pub database_url: String,
     pub auth: AuthConfig,
+    pub scan: ScanConfig,
+}
+
+/// Which network to scan. The interval and offline threshold are runtime
+/// settings (database), not configuration.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScanConfig {
+    /// Run the periodic ARP sweep. Needs raw-socket rights (`CAP_NET_RAW`).
+    pub enabled: bool,
+    /// Interface to scan on. Default: the interface of the default route.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interface: Option<String>,
+    /// Subnet to sweep, e.g. `192.168.1.0/24`. Default: the interface's IPv4 subnet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cidr: Option<ipnetwork::Ipv4Network>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,6 +65,11 @@ impl Default for Config {
             database_url: "sqlite://netscan.db?mode=rwc".into(),
             auth: AuthConfig {
                 mode: AuthMode::None,
+            },
+            scan: ScanConfig {
+                enabled: true,
+                interface: None,
+                cidr: None,
             },
         }
     }
@@ -80,15 +101,21 @@ mod tests {
             let cfg = Config::load(None).unwrap();
             assert_eq!(cfg.listen.port(), 8686);
             assert_eq!(cfg.auth.mode, AuthMode::None);
+            assert!(cfg.scan.enabled);
+            assert_eq!(cfg.scan.interface, None);
+            assert_eq!(cfg.scan.cidr, None);
 
             jail.create_file(
                 "netscan.toml",
-                "listen = \"127.0.0.1:9000\"\n[auth]\nmode = \"none\"\n",
+                "listen = \"127.0.0.1:9000\"\n[auth]\nmode = \"none\"\n[scan]\ninterface = \"eth0\"\n",
             )?;
             jail.set_env("NETSCAN_DATABASE_URL", "postgres://localhost/netscan");
+            jail.set_env("NETSCAN_SCAN__CIDR", "10.1.0.0/22");
             let cfg = Config::load(Some(Path::new("netscan.toml"))).unwrap();
             assert_eq!(cfg.listen, "127.0.0.1:9000".parse().unwrap());
             assert_eq!(cfg.database_url, "postgres://localhost/netscan");
+            assert_eq!(cfg.scan.interface.as_deref(), Some("eth0"));
+            assert_eq!(cfg.scan.cidr, Some("10.1.0.0/22".parse().unwrap()));
             Ok(())
         });
     }

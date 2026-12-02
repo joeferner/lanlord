@@ -1,0 +1,146 @@
+//! Presence logic: applying sweep results to devices.
+
+use chrono::{Duration, Utc};
+use netscan::db::{Db, NewDevice, SeenHost, SweepOutcome};
+
+async fn db() -> Db {
+    match std::env::var("NETSCAN_TEST_DATABASE_URL") {
+        Ok(url) => {
+            let db = Db::connect_with(&url, 2).await.unwrap();
+            db.reset_for_tests().await.unwrap();
+            db
+        }
+        Err(_) => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
+    }
+}
+
+fn host(mac: &str, ip: &str) -> SeenHost {
+    SeenHost {
+        mac: mac.into(),
+        ip: ip.into(),
+    }
+}
+
+#[tokio::test]
+async fn new_known_and_offline() {
+    let db = db().await;
+    let t0 = Utc::now();
+
+    // A device added by hand, not seen yet.
+    let manual = db
+        .create_device(NewDevice {
+            name: Some("Printer".into()),
+            name_source: Some("user".into()),
+            macs: vec!["aa:aa:aa:aa:aa:01".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let out = db
+        .apply_sweep(
+            &[
+                host("aa:aa:aa:aa:aa:01", "10.0.0.5"),
+                host("bb:bb:bb:bb:bb:02", "10.0.0.6"),
+            ],
+            t0,
+            2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        out,
+        SweepOutcome {
+            seen: 2,
+            new_devices: 1,
+            came_online: 1,
+            went_offline: 0
+        }
+    );
+
+    let devices = db.list_devices().await.unwrap();
+    assert_eq!(devices.len(), 2);
+    let printer = devices.iter().find(|d| d.id == manual.id).unwrap();
+    assert!(printer.online);
+    assert_eq!(printer.ip.as_deref(), Some("10.0.0.5"));
+    assert_eq!(
+        printer.name.as_deref(),
+        Some("Printer"),
+        "user name is kept"
+    );
+    assert!(printer.first_seen.is_some());
+    let new = devices.iter().find(|d| d.id != manual.id).unwrap();
+    assert_eq!(new.macs, ["bb:bb:bb:bb:bb:02"]);
+    assert_eq!(new.name, None);
+    assert!(new.online);
+
+    // Printer misses one sweep: still online (threshold 2), IP of the other changes.
+    let t1 = t0 + Duration::minutes(5);
+    let out = db
+        .apply_sweep(&[host("bb:bb:bb:bb:bb:02", "10.0.0.9")], t1, 2)
+        .await
+        .unwrap();
+    assert_eq!(out.went_offline, 0);
+    assert!(db.get_device(manual.id).await.unwrap().unwrap().online);
+    let other = db.get_device(new.id).await.unwrap().unwrap();
+    assert_eq!(other.ip.as_deref(), Some("10.0.0.9"));
+    assert_eq!(other.first_seen.unwrap().timestamp(), t0.timestamp());
+    assert_eq!(other.last_seen.unwrap().timestamp(), t1.timestamp());
+
+    // Second miss: offline.
+    let out = db
+        .apply_sweep(
+            &[host("bb:bb:bb:bb:bb:02", "10.0.0.9")],
+            t1 + Duration::minutes(5),
+            2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.went_offline, 1);
+    let printer = db.get_device(manual.id).await.unwrap().unwrap();
+    assert!(!printer.online);
+    assert_eq!(printer.last_seen.unwrap().timestamp(), t0.timestamp());
+
+    // Back again.
+    let out = db
+        .apply_sweep(
+            &[host("aa:aa:aa:aa:aa:01", "10.0.0.5")],
+            t1 + Duration::minutes(10),
+            2,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.came_online, 1);
+    assert_eq!(out.new_devices, 0);
+}
+
+#[tokio::test]
+async fn manual_devices_never_seen_stay_offline() {
+    let db = db().await;
+    let d = db
+        .create_device(NewDevice {
+            macs: vec!["aa:aa:aa:aa:aa:03".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        db.apply_sweep(&[], Utc::now(), 1).await.unwrap();
+    }
+    let d = db.get_device(d.id).await.unwrap().unwrap();
+    assert!(!d.online);
+    assert_eq!(d.first_seen, None);
+}
+
+#[tokio::test]
+async fn settings_round_trip() {
+    let db = db().await;
+    let mut s = db.settings().await.unwrap();
+    assert_eq!(s.scan_interval_secs, 300);
+    assert_eq!(s.offline_after_sweeps, 3);
+    s.scan_interval_secs = 60;
+    db.save_settings(&s).await.unwrap();
+    s.offline_after_sweeps = 5;
+    db.save_settings(&s).await.unwrap();
+    assert_eq!(db.settings().await.unwrap(), s);
+}

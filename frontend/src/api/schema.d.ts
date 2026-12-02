@@ -101,6 +101,50 @@ export interface paths {
         patch: operations["update_location"];
         trace?: never;
     };
+    "/api/v1/scan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scanner status
+         * @description The interface and subnet being scanned, the result of the last sweep and
+         *     when the next one runs.
+         */
+        get: operations["get_scan_status"];
+        put?: never;
+        /**
+         * Scan now
+         * @description Starts a sweep right away instead of waiting for the next one. Returns
+         *     immediately; poll `GET /scan` for the result.
+         */
+        post: operations["start_scan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get settings */
+        get: operations["get_settings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Update settings */
+        patch: operations["update_settings"];
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -188,6 +232,46 @@ export interface components {
             /** @example Living room */
             name: string;
         };
+        /** @description The state of the scanner, as shown in the UI. */
+        ScanStatus: {
+            /**
+             * @description Subnet swept by the last sweep.
+             * @example 192.168.1.0/24
+             */
+            cidr?: string | null;
+            /** @description `false` if scanning is turned off in the configuration. */
+            enabled: boolean;
+            /**
+             * @description Interface used by the last sweep.
+             * @example eth0
+             */
+            interface?: string | null;
+            last_scan?: components["schemas"]["ScanSummary"] | null;
+            /** Format: date-time */
+            next_scan_at?: string | null;
+            /** @description A sweep is in progress. */
+            running: boolean;
+        };
+        /** @description The result of one sweep. */
+        ScanSummary: {
+            /** Format: int32 */
+            came_online: number;
+            /** Format: int64 */
+            duration_ms: number;
+            /** @description Why the sweep failed; `null` if it succeeded. */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Hosts that answered, including this machine.
+             */
+            hosts_found: number;
+            /** Format: int32 */
+            new_devices: number;
+            /** Format: date-time */
+            started_at: string;
+            /** Format: int32 */
+            went_offline: number;
+        };
         ServerInfo: {
             /** @description Database backend in use. */
             database: components["schemas"]["DatabaseKind"];
@@ -196,6 +280,21 @@ export interface components {
              * @example 0.1.0
              */
             version: string;
+        };
+        /** @description Settings that can be changed while the app runs. */
+        Settings: {
+            /**
+             * Format: int32
+             * @description A device goes offline after missing this many sweeps in a row.
+             * @example 3
+             */
+            offline_after_sweeps: number;
+            /**
+             * Format: int32
+             * @description Seconds between ARP sweeps.
+             * @example 300
+             */
+            scan_interval_secs: number;
         };
         /** @description Changes to a device. Omitted fields are left as they are; `null` clears a field. */
         UpdateDevice: {
@@ -210,6 +309,13 @@ export interface components {
             name?: string | null;
             static_ip?: boolean | null;
             watched?: boolean | null;
+        };
+        /** @description Changes to the settings; omitted fields are left as they are. */
+        UpdateSettings: {
+            /** Format: int32 */
+            offline_after_sweeps?: number | null;
+            /** Format: int32 */
+            scan_interval_secs?: number | null;
         };
     };
     responses: never;
@@ -542,6 +648,104 @@ export interface operations {
             };
             /** @description A location with this name exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_scan_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanStatus"];
+                };
+            };
+        };
+    };
+    start_scan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sweep started */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanStatus"];
+                };
+            };
+            /** @description A sweep is already running, or scanning is disabled */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+        };
+    };
+    update_settings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSettings"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Settings"];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

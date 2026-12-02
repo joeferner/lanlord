@@ -9,6 +9,9 @@ export type Location = components["schemas"]["Location"];
 export type CreateDevice = components["schemas"]["CreateDevice"];
 export type UpdateDevice = components["schemas"]["UpdateDevice"];
 export type ServerInfo = components["schemas"]["ServerInfo"];
+export type ScanStatus = components["schemas"]["ScanStatus"];
+export type Settings = components["schemas"]["Settings"];
+export type UpdateSettings = components["schemas"]["UpdateSettings"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
 export const api = createClient<paths>({ baseUrl: "/" });

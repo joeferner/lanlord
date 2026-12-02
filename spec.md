@@ -47,14 +47,19 @@ The project is intended to be **public** so others can use it: nothing may be ha
 - Scope is a **single subnet**. The interface and CIDR are configurable, with the defaults auto-detected from the host's
   default route.
 - Discovery:
-  - Active: periodic ARP sweep of the subnet (**default every 5 minutes**, configurable in the UI).
+  - Active: periodic ARP sweep of the subnet (**default every 5 minutes**, configurable in the UI), plus one at startup
+    and on demand ("Scan now"). Two paced request rounds, then a 2 s wait for replies; any ARP packet seen during the
+    sweep counts as presence. Subnets larger than /16 are refused. If raw sockets are not permitted the server still
+    runs and the error is shown in the UI.
   - Passive (continuous): listen for ARP, DHCP, mDNS and SSDP traffic so that devices are noticed between sweeps.
   - Router integration (e.g. Deco) polled on the same interval as the sweep.
 - Ship as a multi-arch container image (amd64/arm64) published to GHCR, and a **Helm chart**.
 
 ## Device Presence and History
 
-- A device is **online** if it was seen (by ARP reply, passive traffic or the router client list) within the last N sweeps.
+- A device is **online** if it was seen (by ARP reply, passive traffic or the router client list) within the last N sweeps
+  (**default N = 3**, a runtime setting). Each device counts consecutive missed sweeps; any sighting resets it.
+- New MACs found by a sweep become new devices. The machine running netscan is recorded as a device too.
 - History records state transitions (online → offline, offline → online) with timestamps, plus IP address changes.
 - Retention: raw events are pruned after a configurable number of days (**default 90**).
 - Views: device list (filter by online/offline, location, tag, watched, new/unknown), device detail with timeline
@@ -178,7 +183,8 @@ We build this in small, usable steps. Each phase ends with something that runs.
 
 1. **Skeleton + MVP scan**
    - [x] Cargo project, axum server, config loading, SQLite + Postgres via sqlx with migrations.
-   - [ ] ARP sweep of one subnet on an interval; [x] devices table (MAC, IP, first/last seen, online state).
+   - [x] ARP sweep of one subnet on an interval; devices table (MAC, IP, first/last seen, online state). Also: scan
+     status + "Scan now" (`/api/v1/scan`), runtime settings (`/api/v1/settings`, Settings dialog).
    - [x] REST API (list/get/update devices, locations) with OpenAPI spec and `/api/docs`. Also: add/delete devices by
      hand, location rename/delete, `/healthz`, `/readyz`.
    - [x] React app: device list (online/offline), edit name/location/comments/static IP.

@@ -6,15 +6,25 @@ mod devices;
 mod error;
 mod info;
 mod locations;
+mod scan;
+mod settings;
 
-use axum::Router;
+use axum::{Router, extract::FromRef};
 use serde::{Deserialize, Deserializer};
 use utoipa::OpenApi;
 use utoipa_axum::router::OpenApiRouter;
 
-use crate::db::Db;
+use crate::{db::Db, scan::Scanner};
 
 pub use error::{ApiError, ErrorBody};
+
+/// Shared state of the HTTP handlers. Handlers extract the parts they need,
+/// e.g. `State<Db>`.
+#[derive(Clone, FromRef)]
+pub struct AppState {
+    pub db: Db,
+    pub scanner: Scanner,
+}
 
 #[derive(OpenApi)]
 #[openapi(
@@ -26,26 +36,30 @@ pub use error::{ApiError, ErrorBody};
     tags(
         (name = "devices", description = "Devices seen on the network"),
         (name = "locations", description = "Places devices can be assigned to"),
+        (name = "scan", description = "Network sweeps"),
+        (name = "settings", description = "Runtime settings"),
         (name = "system", description = "Server information"),
     ),
     components(schemas(ErrorBody)),
 )]
 struct ApiDoc;
 
-fn api_router() -> OpenApiRouter<Db> {
+fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(
         "/api/v1",
         OpenApiRouter::new()
             .merge(devices::router())
             .merge(locations::router())
+            .merge(scan::router())
+            .merge(settings::router())
             .merge(info::router()),
     )
 }
 
 /// The API routes (under `/api/v1`) and the OpenAPI document describing them.
-pub fn router(db: Db) -> (Router, utoipa::openapi::OpenApi) {
+pub fn router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     let (router, openapi) = api_router().split_for_parts();
-    (router.with_state(db), openapi)
+    (router.with_state(state), openapi)
 }
 
 /// The OpenAPI document, without needing a database.

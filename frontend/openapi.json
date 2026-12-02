@@ -440,6 +440,114 @@
           }
         }
       }
+    },
+    "/api/v1/scan": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Scanner status",
+        "description": "The interface and subnet being scanned, the result of the last sweep and\nwhen the next one runs.",
+        "operationId": "get_scan_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Scan now",
+        "description": "Starts a sweep right away instead of waiting for the next one. Returns\nimmediately; poll `GET /scan` for the result.",
+        "operationId": "start_scan",
+        "responses": {
+          "202": {
+            "description": "Sweep started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScanStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A sweep is already running, or scanning is disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Get settings",
+        "operationId": "get_settings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Update settings",
+        "operationId": "update_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -664,6 +772,108 @@
         },
         "additionalProperties": false
       },
+      "ScanStatus": {
+        "type": "object",
+        "description": "The state of the scanner, as shown in the UI.",
+        "required": [
+          "enabled",
+          "running"
+        ],
+        "properties": {
+          "cidr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Subnet swept by the last sweep.",
+            "example": "192.168.1.0/24"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "`false` if scanning is turned off in the configuration."
+          },
+          "interface": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Interface used by the last sweep.",
+            "example": "eth0"
+          },
+          "last_scan": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScanSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_scan_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "running": {
+            "type": "boolean",
+            "description": "A sweep is in progress."
+          }
+        }
+      },
+      "ScanSummary": {
+        "type": "object",
+        "description": "The result of one sweep.",
+        "required": [
+          "started_at",
+          "duration_ms",
+          "hosts_found",
+          "new_devices",
+          "came_online",
+          "went_offline"
+        ],
+        "properties": {
+          "came_online": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the sweep failed; `null` if it succeeded."
+          },
+          "hosts_found": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hosts that answered, including this machine.",
+            "minimum": 0
+          },
+          "new_devices": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "went_offline": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 0
+          }
+        }
+      },
       "ServerInfo": {
         "type": "object",
         "required": [
@@ -679,6 +889,32 @@
             "type": "string",
             "description": "netscan version.",
             "example": "0.1.0"
+          }
+        }
+      },
+      "Settings": {
+        "type": "object",
+        "description": "Settings that can be changed while the app runs.",
+        "required": [
+          "scan_interval_secs",
+          "offline_after_sweeps"
+        ],
+        "properties": {
+          "offline_after_sweeps": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A device goes offline after missing this many sweeps in a row.",
+            "example": 3,
+            "maximum": 100,
+            "minimum": 1
+          },
+          "scan_interval_secs": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Seconds between ARP sweeps.",
+            "example": 300,
+            "maximum": 86400,
+            "minimum": 30
           }
         }
       },
@@ -721,6 +957,31 @@
           }
         },
         "additionalProperties": false
+      },
+      "UpdateSettings": {
+        "type": "object",
+        "description": "Changes to the settings; omitted fields are left as they are.",
+        "properties": {
+          "offline_after_sweeps": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 1
+          },
+          "scan_interval_secs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 86400,
+            "minimum": 30
+          }
+        },
+        "additionalProperties": false
       }
     }
   },
@@ -732,6 +993,14 @@
     {
       "name": "locations",
       "description": "Places devices can be assigned to"
+    },
+    {
+      "name": "scan",
+      "description": "Network sweeps"
+    },
+    {
+      "name": "settings",
+      "description": "Runtime settings"
     },
     {
       "name": "system",

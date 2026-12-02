@@ -8,6 +8,8 @@
 
 mod devices;
 mod locations;
+mod presence;
+mod settings;
 
 use std::str::FromStr;
 
@@ -20,6 +22,8 @@ use sqlx::{
 
 pub use devices::{Device, DeviceChanges, NewDevice};
 pub use locations::Location;
+pub use presence::{SeenHost, SweepOutcome};
+pub use settings::Settings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -101,7 +105,12 @@ impl Db {
     #[doc(hidden)]
     pub async fn reset_for_tests(&self) -> sqlx::Result<()> {
         with_pool!(self, p => {
-            for sql in ["DELETE FROM device_macs", "DELETE FROM devices", "DELETE FROM locations"] {
+            for sql in [
+                "DELETE FROM device_macs",
+                "DELETE FROM devices",
+                "DELETE FROM locations",
+                "DELETE FROM settings",
+            ] {
                 sqlx::query(sql).execute(p).await?;
             }
             Ok(())

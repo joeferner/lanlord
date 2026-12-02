@@ -3,6 +3,8 @@ use serde::Serialize;
 use utoipa::ToSchema;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::AppState;
+
 use super::error::Json;
 use crate::db::{Backend, Db};
 
@@ -22,7 +24,7 @@ pub enum DatabaseKind {
     Postgres,
 }
 
-pub fn router() -> OpenApiRouter<Db> {
+pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new().routes(routes!(get_info))
 }
 

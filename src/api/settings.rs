@@ -1,0 +1,72 @@
+use axum::extract::State;
+use serde::Deserialize;
+use utoipa::ToSchema;
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use super::{
+    AppState, ErrorBody,
+    error::{ApiError, ApiResult, Json},
+};
+use crate::{
+    db::{Db, Settings},
+    scan::Scanner,
+};
+
+pub fn router() -> OpenApiRouter<AppState> {
+    OpenApiRouter::new().routes(routes!(get_settings, update_settings))
+}
+
+/// Get settings
+#[utoipa::path(
+    get,
+    path = "/settings",
+    tag = "settings",
+    responses((status = 200, body = Settings)),
+)]
+async fn get_settings(State(db): State<Db>) -> ApiResult<Json<Settings>> {
+    Ok(Json(db.settings().await?))
+}
+
+/// Changes to the settings; omitted fields are left as they are.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSettings {
+    #[schema(minimum = 30, maximum = 86400)]
+    scan_interval_secs: Option<u32>,
+    #[schema(minimum = 1, maximum = 100)]
+    offline_after_sweeps: Option<u32>,
+}
+
+/// Update settings
+#[utoipa::path(
+    patch,
+    path = "/settings",
+    tag = "settings",
+    request_body = UpdateSettings,
+    responses(
+        (status = 200, body = Settings),
+        (status = 400, body = ErrorBody),
+    ),
+)]
+async fn update_settings(
+    State(db): State<Db>,
+    State(scanner): State<Scanner>,
+    Json(req): Json<UpdateSettings>,
+) -> ApiResult<Json<Settings>> {
+    let mut settings = db.settings().await?;
+    let interval_changed = req
+        .scan_interval_secs
+        .is_some_and(|v| v != settings.scan_interval_secs);
+    if let Some(v) = req.scan_interval_secs {
+        settings.scan_interval_secs = v;
+    }
+    if let Some(v) = req.offline_after_sweeps {
+        settings.offline_after_sweeps = v;
+    }
+    settings.validate().map_err(ApiError::BadRequest)?;
+    db.save_settings(&settings).await?;
+    if interval_changed {
+        scanner.reschedule();
+    }
+    Ok(Json(settings))
+}

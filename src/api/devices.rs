@@ -5,6 +5,8 @@ use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
+use super::AppState;
+
 use super::{
     ErrorBody, clean,
     error::{ApiError, ApiResult, Json, Path, Query},
@@ -15,7 +17,7 @@ use crate::{
     mac,
 };
 
-pub fn router() -> OpenApiRouter<Db> {
+pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_devices, create_device))
         .routes(routes!(get_device, update_device, delete_device))
