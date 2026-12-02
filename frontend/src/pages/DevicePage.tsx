@@ -96,7 +96,7 @@ function DeviceDetail({ device }: { device: Device }) {
 function DetailsCard({ device }: { device: Device }) {
   const flags = [
     device.known && { icon: Check, label: "Known" },
-    device.static_ip && { icon: Pin, label: "Static IP" },
+    device.static_ip && { icon: Pin, label: device.static_ip_source === "router" ? "Static IP (router reservation)" : "Static IP" },
     device.watched && { icon: Eye, label: "Watched" },
   ].filter((f) => !!f);
   return (

@@ -1523,7 +1523,8 @@
             "example": "Living room speaker"
           },
           "static_ip": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "The address is reserved for this device. `true` marks it as set by\nyou; `false` (the default) leaves it to the router integration."
           },
           "tags": {
             "type": "array",
@@ -1709,7 +1710,15 @@
             "description": "At least one MAC is random/private (locally administered): the device\nmay show up again under a new MAC, as a new device."
           },
           "static_ip": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "The address is reserved for this device (e.g. a DHCP reservation)."
+          },
+          "static_ip_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where `static_ip` came from: `user` (kept as is) or `router` (a DHCP\nreservation); `null`: automatic, nothing has set it."
           },
           "tags": {
             "type": "array",
@@ -1952,6 +1961,62 @@
           "admin"
         ]
       },
+      "RouterStatus": {
+        "type": "object",
+        "description": "The result of the last router poll.",
+        "required": [
+          "kind"
+        ],
+        "properties": {
+          "clients": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Clients in the router's list at the last poll, online or not; `null`\nif the router could not list them.",
+            "minimum": 0
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What failed in the last poll; `null` if everything worked. With\n`clients` or `reservations` set, the poll worked in part."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Integration, e.g. `deco`.",
+            "example": "deco"
+          },
+          "last_poll_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last poll finished; `null` before the first one."
+          },
+          "online": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "Clients the router reported online at the last poll; `null` if the\nrouter could not list them.",
+            "minimum": 0
+          },
+          "reservations": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "DHCP address reservations; `null` if the router could not list them.",
+            "minimum": 0
+          }
+        }
+      },
       "ScanStatus": {
         "type": "object",
         "description": "The state of the scanner, as shown in the UI.",
@@ -1996,6 +2061,17 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "router": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RouterStatus",
+                "description": "The router integration; `null` if none is configured."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "running": {
             "type": "boolean",
@@ -2285,7 +2361,8 @@
             "type": [
               "boolean",
               "null"
-            ]
+            ],
+            "description": "Setting it marks it as user-set, so the router integration never\nchanges it. `null` hands it back to the router (DHCP reservations),\nwhich sets it at its next poll."
           },
           "tags": {
             "type": [

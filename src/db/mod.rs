@@ -12,6 +12,7 @@ mod devices;
 mod events;
 mod locations;
 mod presence;
+mod router;
 mod sessions;
 mod settings;
 mod tags;
@@ -31,6 +32,7 @@ pub use devices::{Device, DeviceChanges, NewDevice};
 pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use presence::{SeenHost, SweepOutcome};
+pub use router::{NAME_SOURCES, RouterOutcome};
 pub use sessions::Session;
 pub use settings::Settings;
 pub use tags::Tag;
@@ -138,6 +140,7 @@ impl Db {
             for sql in [
                 "DELETE FROM device_events",
                 "DELETE FROM device_tags",
+                "DELETE FROM mac_names",
                 "DELETE FROM tags",
                 "DELETE FROM device_macs",
                 "DELETE FROM devices",

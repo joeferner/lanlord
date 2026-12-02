@@ -9,5 +9,6 @@ pub mod mac;
 pub mod metrics;
 pub mod oui;
 pub mod retention;
+pub mod router;
 pub mod scan;
 pub mod web;

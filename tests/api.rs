@@ -771,3 +771,49 @@ async fn metrics_endpoint() {
         String::from_utf8(res.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
     assert!(!text.contains(r#"watched="false"} 1"#), "{text}");
 }
+
+#[tokio::test]
+async fn static_ip_source() {
+    let app = app().await;
+    let (s, d) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:51"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    assert_eq!(d["static_ip"], false);
+    assert_eq!(d["static_ip_source"], Value::Null, "left to the router");
+    let uri = format!("/api/v1/devices/{}", d["id"]);
+
+    // Unchecking it is a choice too: the router no longer changes it.
+    let (_, d) = call(&app, "PATCH", &uri, Some(json!({"static_ip": false}))).await;
+    assert_eq!(
+        (d["static_ip"].clone(), d["static_ip_source"].clone()),
+        (json!(false), json!("user"))
+    );
+    let (_, d) = call(&app, "PATCH", &uri, Some(json!({"static_ip": true}))).await;
+    assert_eq!(
+        (d["static_ip"].clone(), d["static_ip_source"].clone()),
+        (json!(true), json!("user"))
+    );
+    // Other changes keep it.
+    let (_, d) = call(&app, "PATCH", &uri, Some(json!({"comments": "x"}))).await;
+    assert_eq!(d["static_ip_source"], "user");
+    // null: back to automatic.
+    let (_, d) = call(&app, "PATCH", &uri, Some(json!({"static_ip": null}))).await;
+    assert_eq!(
+        (d["static_ip"].clone(), d["static_ip_source"].clone()),
+        (json!(false), Value::Null)
+    );
+
+    let (_, d) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:52"], "static_ip": true})),
+    )
+    .await;
+    assert_eq!(d["static_ip_source"], "user");
+}

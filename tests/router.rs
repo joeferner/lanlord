@@ -1,0 +1,544 @@
+//! Router integration: the Deco client against a fake Deco, and applying
+//! router data (names, static IPs) to devices.
+
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+use axum::{
+    Router,
+    extract::{Query, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use chrono::Utc;
+use lanlord::{
+    config::{RouterConfig, RouterKind, Secret},
+    db::{Db, DeviceChanges, NewDevice, SeenHost},
+    router::{self, deco::crypto::Cipher},
+};
+use num_bigint::BigUint;
+use serde_json::{Value, json};
+
+async fn db() -> Db {
+    match std::env::var("LANLORD_TEST_DATABASE_URL") {
+        Ok(url) => {
+            let db = Db::connect_with(&url, 2).await.unwrap();
+            db.reset_for_tests().await.unwrap();
+            db
+        }
+        Err(_) => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Fake Deco
+
+/// 512-bit sign key and 1024-bit password key, like a real Deco's.
+const SIGN_N: &str = "bf59ae885adba7c2a245acaad568846d8b5afa99aa93dd5deb361087dfceffcfe85901037de3e130b289095c7d8fa202ce22a69fa0e668b6e2c302c8facc4d51";
+const SIGN_D: &str = "afe9297baf538a097396ec22ed2835be634393689b996e03be8da86ad14502842fbb78fb111f0b48fd96976246a296c5c69a0f739226ef6ed969e3dd377714c5";
+const PWD_N: &str = "c136a28555a8f1a7fc299a4e2671d5dcc7be64f89b42f47ffdeec295b866a23e9be603fd1a9aab45686dd2a562e9c698d294e688f8bd1de13f8bf0fce0d880d2bfef8d1fddb35fd9fcb10f1fb3d6fd439b4cfee0d0da8cd742ee8508e3798bcf99c52d7b130ef86509430b719c27db864cc430ac11d7d3f489363c388d8d3723";
+const PWD_D: &str = "91d4a3dc11685f65141d6e7ad7e789ac87127c716bf6a0464eaa3c31f7297801db7743c170a816e75f47acfae96a5b5c136d1187867e6f2408eb9debafe5996ca80ad4a1de3ea4f65f4989331b961c73f509b7b53b5efc413cd66e544557f2af1e77f0776a698c041db9885fe0810da019045836442c4be6d962d82d20a5c6e1";
+const PASSWORD: &str = "deco-pass";
+const SEQ: i64 = 766218342;
+
+/// RSA-decrypts hex blocks (PKCS#1 v1.5) with a test private key.
+fn rsa_decrypt(hex: &str, n: &str, d: &str) -> Vec<u8> {
+    let n = BigUint::parse_bytes(n.as_bytes(), 16).unwrap();
+    let d = BigUint::parse_bytes(d.as_bytes(), 16).unwrap();
+    let block_hex = (n.bits().div_ceil(8) * 2) as usize;
+    assert_eq!(hex.len() % block_hex, 0, "whole blocks");
+    let mut out = Vec::new();
+    for block in hex.as_bytes().chunks(block_hex) {
+        let m = BigUint::parse_bytes(block, 16)
+            .unwrap()
+            .modpow(&d, &n)
+            .to_bytes_be();
+        assert_eq!(m[0], 2, "PKCS#1 v1.5 type 2");
+        let sep = m.iter().skip(1).position(|b| *b == 0).unwrap() + 1;
+        out.extend_from_slice(&m[sep + 1..]);
+    }
+    out
+}
+
+fn md5_hex(s: &str) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[derive(Default)]
+struct FakeState {
+    logins: u32,
+    /// Valid session token; changing it expires lanlord's session.
+    stok: String,
+    /// AES key and IV of the current session, from the login signature.
+    cipher: Option<([u8; 16], [u8; 16])>,
+    reservations_supported: bool,
+    reservation_calls: u32,
+    /// The client list fails with HTTP 502, as a hung Deco answers.
+    client_list_broken: bool,
+}
+
+type Fake = Arc<Mutex<FakeState>>;
+
+fn form_fields(body: &str) -> HashMap<String, String> {
+    url::form_urlencoded::parse(body.as_bytes())
+        .into_owned()
+        .collect()
+}
+
+/// Checks the signature of an encrypted request and returns its payload.
+fn open_request(st: &mut FakeState, body: &str, is_login: bool) -> Result<Value, String> {
+    let fields = form_fields(body);
+    let data = fields.get("data").ok_or("no data")?;
+    let sign = fields.get("sign").ok_or("no sign")?;
+    let sig = String::from_utf8(rsa_decrypt(sign, SIGN_N, SIGN_D)).unwrap();
+    let parts: HashMap<&str, &str> = sig.split('&').filter_map(|p| p.split_once('=')).collect();
+    // With a wrong password the hash differs too; the login answers that.
+    if !is_login {
+        assert_eq!(parts["h"], md5_hex(&format!("admin{PASSWORD}")), "hash");
+    }
+    assert_eq!(
+        parts["s"].parse::<i64>().unwrap(),
+        SEQ + data.len() as i64,
+        "seq + length of the data field"
+    );
+    let key: [u8; 16] = parts["k"].as_bytes().try_into().unwrap();
+    let iv: [u8; 16] = parts["i"].as_bytes().try_into().unwrap();
+    assert!(key.iter().chain(&iv).all(u8::is_ascii_digit));
+    if is_login {
+        st.cipher = Some((key, iv));
+    } else if st.cipher != Some((key, iv)) {
+        return Err("unknown session key".into());
+    }
+    let plain = Cipher::new(key, iv)
+        .decrypt(data)
+        .map_err(|e| e.to_string())?;
+    serde_json::from_slice(&plain).map_err(|e| e.to_string())
+}
+
+fn sealed(st: &FakeState, value: Value) -> Response {
+    let (key, iv) = st.cipher.unwrap();
+    let data = Cipher::new(key, iv).encrypt(value.to_string().as_bytes());
+    axum::Json(json!({ "data": data })).into_response()
+}
+
+async fn login_endpoint(
+    State(fake): State<Fake>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    assert_eq!(headers[header::CONTENT_TYPE], "application/json");
+    let mut st = fake.lock().unwrap();
+    match q.get("form").map(String::as_str) {
+        Some("keys") => axum::Json(json!({
+            "error_code": 0,
+            "result": {"username": "", "password": [PWD_N, "010001"]},
+        }))
+        .into_response(),
+        Some("auth") => axum::Json(json!({
+            "error_code": 0,
+            "result": {"key": [SIGN_N, "010001"], "seq": SEQ},
+        }))
+        .into_response(),
+        Some("login") => {
+            let payload = open_request(&mut st, &body, true).unwrap();
+            assert_eq!(payload["operation"], "login");
+            let pwd = rsa_decrypt(
+                payload["params"]["password"].as_str().unwrap(),
+                PWD_N,
+                PWD_D,
+            );
+            if pwd != PASSWORD.as_bytes() {
+                return sealed(&st, json!({"error_code": -5002, "msg": "wrong password"}));
+            }
+            st.logins += 1;
+            st.stok = format!("stok{}", st.logins);
+            let mut res = sealed(&st, json!({"error_code": 0, "result": {"stok": st.stok}}));
+            res.headers_mut().insert(
+                header::SET_COOKIE,
+                format!("sysauth=cookie{}; path=/cgi-bin/luci", st.logins)
+                    .parse()
+                    .unwrap(),
+            );
+            res
+        }
+        other => panic!("unexpected login form {other:?}"),
+    }
+}
+
+async fn admin_endpoint(
+    State(fake): State<Fake>,
+    axum::extract::Path((stok, module)): axum::extract::Path<(String, String)>,
+    Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    let mut st = fake.lock().unwrap();
+    let stok = stok.trim_start_matches(";stok=");
+    let cookie = headers.get(header::COOKIE).and_then(|c| c.to_str().ok());
+    if stok != st.stok || cookie != Some(&format!("sysauth=cookie{}", st.logins)) {
+        // An expired session gets a plain error, as the Deco does.
+        return axum::Json(json!({"error_code": -40401, "msg": "session expired"})).into_response();
+    }
+    let payload = match open_request(&mut st, &body, false) {
+        Ok(p) => p,
+        Err(_) => return StatusCode::FORBIDDEN.into_response(),
+    };
+    match (module.as_str(), q.get("form").map(String::as_str)) {
+        ("client", Some("client_list")) => {
+            if st.client_list_broken {
+                return StatusCode::BAD_GATEWAY.into_response();
+            }
+            assert_eq!(
+                payload,
+                json!({"operation": "read", "params": {"device_mac": "default"}})
+            );
+            sealed(
+                &st,
+                json!({"error_code": 0, "result": {"client_list": [
+                    {"mac": "AA-BB-CC-00-00-01", "ip": "192.168.68.10", "online": true,
+                     "name": STANDARD.encode("Office printer"), "connection_type": "wired"},
+                    {"mac": "AA-BB-CC-00-00-02", "ip": "192.168.68.11", "online": false,
+                     "name": STANDARD.encode("Old phone")},
+                    {"mac": "AA-BB-CC-00-00-03", "ip": "UNKNOWN", "online": true, "name": ""},
+                ]}}),
+            )
+        }
+        ("client", Some("addr_reservation")) => {
+            assert_eq!(payload, json!({"operation": "getlist"}));
+            st.reservation_calls += 1;
+            if !st.reservations_supported {
+                return axum::Json(json!({"error_code": 1, "msg": "no such callback"}))
+                    .into_response();
+            }
+            sealed(
+                &st,
+                json!({"error_code": 0, "result": {
+                    "reservation_list": [{"mac": "AA-BB-CC-00-00-01", "ip": "192.168.68.10"}],
+                    "reservation_list_max_count": 200,
+                }}),
+            )
+        }
+        other => panic!("unexpected call {other:?}"),
+    }
+}
+
+async fn start_fake(reservations_supported: bool) -> (Fake, String) {
+    let fake: Fake = Arc::new(Mutex::new(FakeState {
+        reservations_supported,
+        ..Default::default()
+    }));
+    let app = Router::new()
+        .route("/cgi-bin/luci/{stok}/login", post(login_endpoint))
+        .route("/cgi-bin/luci/{stok}/admin/{module}", post(admin_endpoint))
+        .with_state(fake.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (fake, format!("http://{addr}"))
+}
+
+fn deco_config(url: &str, password: &str) -> RouterConfig {
+    RouterConfig {
+        kind: RouterKind::Deco,
+        url: url.into(),
+        password: Secret::new(password),
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn deco_polls_clients_and_reservations() {
+    let (fake, url) = start_fake(true).await;
+    let deco = router::from_config(&deco_config(&url, PASSWORD))
+        .unwrap()
+        .unwrap();
+    assert_eq!(deco.kind(), "deco");
+
+    let snap = deco.poll().await.unwrap();
+    assert!(snap.problems.is_empty(), "{:?}", snap.problems);
+    let clients = snap.clients.unwrap();
+    assert_eq!(clients.len(), 3);
+    let printer = &clients[0];
+    assert_eq!(printer.mac, "aa:bb:cc:00:00:01");
+    assert_eq!(printer.ip, Some("192.168.68.10".parse().unwrap()));
+    assert_eq!(printer.name.as_deref(), Some("Office printer"));
+    assert!(printer.online);
+    assert!(!clients[1].online);
+    assert_eq!((clients[2].ip, clients[2].name.as_deref()), (None, None));
+    assert_eq!(
+        snap.reserved_macs,
+        Some(vec!["aa:bb:cc:00:00:01".to_string()])
+    );
+
+    // The session is kept between polls.
+    deco.poll().await.unwrap();
+    assert_eq!(fake.lock().unwrap().logins, 1);
+
+    // Expired session: one new login, and the poll still succeeds.
+    fake.lock().unwrap().stok = "expired".into();
+    let snap = deco.poll().await.unwrap();
+    assert_eq!(snap.clients.unwrap().len(), 3);
+    assert_eq!(fake.lock().unwrap().logins, 2);
+}
+
+#[tokio::test]
+async fn deco_without_reservations_and_wrong_password() {
+    let (fake, url) = start_fake(false).await;
+    let deco = router::from_config(&deco_config(&url, PASSWORD))
+        .unwrap()
+        .unwrap();
+    for _ in 0..2 {
+        let snap = deco.poll().await.unwrap();
+        assert_eq!(snap.clients.unwrap().len(), 3);
+        assert_eq!(
+            snap.reserved_macs, None,
+            "unsupported: static IPs are left alone"
+        );
+        assert!(snap.problems.is_empty(), "unsupported is not a problem");
+    }
+    {
+        let st = fake.lock().unwrap();
+        assert_eq!(st.reservation_calls, 2);
+        assert_eq!(st.logins, 1, "a missing form does not cause new logins");
+    }
+
+    let wrong = router::from_config(&deco_config(&url, "nope"))
+        .unwrap()
+        .unwrap();
+    let err = format!("{:#}", wrong.poll().await.unwrap_err());
+    assert!(err.contains("wrong password"), "{err}");
+}
+
+#[tokio::test]
+async fn deco_with_hanging_client_list() {
+    let (fake, url) = start_fake(true).await;
+    fake.lock().unwrap().client_list_broken = true;
+    let deco = router::from_config(&deco_config(&url, PASSWORD))
+        .unwrap()
+        .unwrap();
+    for _ in 0..2 {
+        // Reservations still count; the client list is reported.
+        let snap = deco.poll().await.unwrap();
+        assert_eq!(snap.clients, None);
+        assert_eq!(
+            snap.reserved_macs,
+            Some(vec!["aa:bb:cc:00:00:01".to_string()])
+        );
+        assert_eq!(snap.problems.len(), 1, "{:?}", snap.problems);
+        assert!(
+            snap.problems[0].starts_with("client list") && snap.problems[0].contains("502"),
+            "{:?}",
+            snap.problems
+        );
+    }
+    assert_eq!(
+        fake.lock().unwrap().logins,
+        1,
+        "a failing server is no reason to log in again"
+    );
+
+    // Neither part readable: the poll fails.
+    fake.lock().unwrap().reservations_supported = false;
+    let err = format!("{:#}", deco.poll().await.unwrap_err());
+    assert!(err.contains("502"), "{err}");
+}
+
+#[tokio::test]
+async fn deco_reports_unreachable_router() {
+    let deco = router::from_config(&deco_config("http://127.0.0.1:9", PASSWORD))
+        .unwrap()
+        .unwrap();
+    let err = format!("{:#}", deco.poll().await.unwrap_err());
+    assert!(err.contains("cannot reach the Deco"), "{err}");
+}
+
+// ---------------------------------------------------------------------------
+// Applying router data
+
+fn host(mac: &str, ip: &str) -> SeenHost {
+    SeenHost {
+        mac: mac.into(),
+        ip: ip.into(),
+    }
+}
+
+fn names(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    pairs
+        .iter()
+        .map(|(m, n)| (m.to_string(), n.to_string()))
+        .collect()
+}
+
+#[tokio::test]
+async fn router_names_never_replace_user_names() {
+    let db = db().await;
+    let now = Utc::now();
+    db.apply_sweep(
+        &[
+            host("aa:00:00:00:00:01", "10.0.0.1"),
+            host("aa:00:00:00:00:02", "10.0.0.2"),
+        ],
+        now,
+        3,
+    )
+    .await
+    .unwrap();
+    let user = db
+        .create_device(NewDevice {
+            name: Some("My NAS".into()),
+            name_source: Some("user".into()),
+            macs: vec!["aa:00:00:00:00:03".into()],
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let out = db
+        .apply_router(
+            &names(&[
+                ("aa:00:00:00:00:01", "Printer"),
+                ("aa:00:00:00:00:03", "DiskStation"),
+                ("ff:ff:ff:ff:ff:ff", "Not a device"),
+            ]),
+            None,
+            now,
+        )
+        .await
+        .unwrap();
+    assert_eq!(out.renamed, 1);
+    let devices = db.list_devices().await.unwrap();
+    let by_mac = |m: &str| {
+        devices
+            .iter()
+            .find(|d| d.macs.iter().any(|x| x == m))
+            .unwrap()
+            .clone()
+    };
+    let printer = by_mac("aa:00:00:00:00:01");
+    assert_eq!(printer.name.as_deref(), Some("Printer"));
+    assert_eq!(printer.name_source.as_deref(), Some("router"));
+    assert_eq!(by_mac("aa:00:00:00:00:02").name, None);
+    assert_eq!(by_mac("aa:00:00:00:00:03").name.as_deref(), Some("My NAS"));
+    assert_eq!(devices.len(), 3, "unknown MACs create no devices");
+
+    // The router renames it: follows. Same data again: nothing to do.
+    db.apply_router(&names(&[("aa:00:00:00:00:01", "Printer 2")]), None, now)
+        .await
+        .unwrap();
+    let out = db
+        .apply_router(&names(&[("aa:00:00:00:00:01", "Printer 2")]), None, now)
+        .await
+        .unwrap();
+    assert_eq!(out.renamed, 0);
+    assert_eq!(
+        db.get_device(printer.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .name
+            .as_deref(),
+        Some("Printer 2")
+    );
+
+    // The user clears their name: the router's fills in at once.
+    let mut changes = DeviceChanges::from(&user);
+    changes.name = None;
+    changes.name_source = None;
+    let cleared = db.update_device(user.id, changes).await.unwrap().unwrap();
+    assert_eq!(cleared.name.as_deref(), Some("DiskStation"));
+    assert_eq!(cleared.name_source.as_deref(), Some("router"));
+
+    // Deleting a device forgets its MACs' names.
+    assert!(db.delete_device(printer.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn static_ip_from_reservations() {
+    let db = db().await;
+    let now = Utc::now();
+    db.apply_sweep(
+        &[
+            host("bb:00:00:00:00:01", "10.0.0.1"),
+            host("bb:00:00:00:00:02", "10.0.0.2"),
+        ],
+        now,
+        3,
+    )
+    .await
+    .unwrap();
+    let user_off = db
+        .create_device(NewDevice {
+            macs: vec!["bb:00:00:00:00:03".into()],
+            static_ip: false,
+            static_ip_source: Some("user".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let user_on = db
+        .create_device(NewDevice {
+            macs: vec!["bb:00:00:00:00:04".into()],
+            static_ip: true,
+            static_ip_source: Some("user".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let find = |devices: &[lanlord::db::Device], mac: &str| {
+        devices
+            .iter()
+            .find(|d| d.macs.iter().any(|x| x == mac))
+            .unwrap()
+            .clone()
+    };
+
+    let reserved = vec![
+        "bb:00:00:00:00:01".to_string(),
+        "bb:00:00:00:00:03".to_string(),
+    ];
+    let out = db.apply_router(&[], Some(&reserved), now).await.unwrap();
+    assert_eq!(out.static_ip_changed, 1);
+    let devices = db.list_devices().await.unwrap();
+    let reserved_dev = find(&devices, "bb:00:00:00:00:01");
+    assert!(reserved_dev.static_ip);
+    assert_eq!(reserved_dev.static_ip_source.as_deref(), Some("router"));
+    assert!(!find(&devices, "bb:00:00:00:00:02").static_ip);
+    assert_eq!(find(&devices, "bb:00:00:00:00:02").static_ip_source, None);
+    assert!(
+        !find(&devices, "bb:00:00:00:00:03").static_ip,
+        "the user said no"
+    );
+    assert!(
+        find(&devices, "bb:00:00:00:00:04").static_ip,
+        "the user said yes"
+    );
+    assert_eq!(user_off.static_ip_source.as_deref(), Some("user"));
+    assert_eq!(user_on.static_ip_source.as_deref(), Some("user"));
+
+    // Reservations unknown (router could not list them): nothing changes.
+    let out = db.apply_router(&[], None, now).await.unwrap();
+    assert_eq!(out.static_ip_changed, 0);
+    assert!(
+        db.get_device(reserved_dev.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .static_ip
+    );
+
+    // Reservation removed on the router.
+    let out = db.apply_router(&[], Some(&[]), now).await.unwrap();
+    assert_eq!(out.static_ip_changed, 1);
+    let d = db.get_device(reserved_dev.id).await.unwrap().unwrap();
+    assert!(!d.static_ip);
+    assert_eq!(d.static_ip_source, None);
+}

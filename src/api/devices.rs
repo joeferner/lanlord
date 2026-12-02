@@ -135,6 +135,8 @@ pub struct CreateDevice {
     ip: Option<String>,
     location_id: Option<i64>,
     comments: Option<String>,
+    /// The address is reserved for this device. `true` marks it as set by
+    /// you; `false` (the default) leaves it to the router integration.
     #[serde(default)]
     static_ip: bool,
     #[serde(default)]
@@ -211,6 +213,7 @@ async fn create_device(
             macs,
             ip,
             static_ip: req.static_ip,
+            static_ip_source: req.static_ip.then(|| "user".into()),
             watched: req.watched,
             alert_grace_minutes: req.alert_grace_minutes,
             known: req.known,
@@ -242,7 +245,12 @@ pub struct UpdateDevice {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     comments: Option<Option<String>>,
-    static_ip: Option<bool>,
+    /// Setting it marks it as user-set, so the router integration never
+    /// changes it. `null` hands it back to the router (DHCP reservations),
+    /// which sets it at its next poll.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<bool>)]
+    static_ip: Option<Option<bool>>,
     watched: Option<bool>,
     /// Minutes the device may be offline before a down alert; `null` uses
     /// the `alert_down_grace_minutes` setting.
@@ -297,7 +305,8 @@ async fn update_device(
         changes.comments = clean(comments);
     }
     if let Some(v) = req.static_ip {
-        changes.static_ip = v;
+        changes.static_ip = v.unwrap_or(false);
+        changes.static_ip_source = v.map(|_| "user".into());
     }
     if let Some(v) = req.watched {
         changes.watched = v;

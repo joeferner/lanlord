@@ -116,13 +116,40 @@ In `/api/docs`, enter the token under authentication to try the endpoints with i
 immediately. Tokens cannot list or create tokens (that needs an admin logged in with a browser), so a leaked token
 cannot be used to make new ones. Tokens are checked only with `auth.mode = oidc`; with `none` the API is open anyway.
 
+### Router integration (TP-Link Deco)
+
+lanlord can read your router's client list and DHCP reservations on every sweep (read-only). It then:
+
+- counts clients the router reports online as seen, so devices that ignore ARP requests (sleeping phones) stay online,
+- names devices after the router's client names, unless you named the device yourself (clearing your name brings the
+  router's back),
+- ticks **Static IP** for devices with a DHCP address reservation, unless you set that box yourself (**Follow the
+  router** in the edit panel hands it back).
+
+Supported: TP-Link Deco in router mode (the Deco is the DHCP server), through the unofficial local API its web UI uses.
+Clients outside the swept subnet (e.g. the guest network) are ignored.
+
+```sh
+LANLORD_ROUTER__KIND=deco
+LANLORD_ROUTER__URL=https://192.168.68.1     # the main Deco
+LANLORD_ROUTER__PASSWORD=...                 # the Deco's local admin password
+```
+
+The Deco allows one web login at a time: lanlord keeps its session, but logging in on the Deco's web page logs lanlord
+out (it logs in again at the next sweep) and vice versa. The Deco app is not affected. Some Decos stop answering the client list
+(lanlord shows "Deco answered only in part"; reservations still work); other Deco tools suggest rebooting the main Deco when that happens. Older firmware without
+reservations in its local API still provides names and presence. The scan bar shows the last poll and any error;
+`lanlord_router_polls_total{router,result}` counts polls.
+
+To add another router, implement the `RouterIntegration` trait (`src/router/mod.rs` describes the steps).
+
 ### Health and metrics
 
 - `/healthz`: the process is up (liveness).
 - `/readyz`: the database answers (readiness).
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
-  `lanlord_presence_changes_total` and `lanlord_devices{status,known,watched}`. The chart can create a Prometheus
+  `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}` and `lanlord_router_polls_total`. The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -147,6 +174,9 @@ scripts/run-dev.sh             # cargo build + sudo setcap + run; lanlord argume
 scripts/run-dev.sh --postgres  # ... against the Postgres from compose.yaml (started if needed)
 scripts/run-dev.sh --oidc      # ... with OIDC login through a local Authentik (started if needed)
 ```
+
+The script reads settings from a `.env` file in the project root if there is one (git-ignored; copy `.env.example`),
+which keeps secrets such as the router password out of your shell history. Variables set in the shell win over it.
 
 Plain `cargo run` works too, but every sweep fails with a permission error, shown in the UI. That's fine when you only
 work on the API or UI. To turn scanning off instead, set `LANLORD_SCAN__ENABLED=false`.
@@ -237,6 +267,11 @@ environment variables. Nested keys use `__` in variable names.
 | `scan.interface`    | `LANLORD_SCAN__INTERFACE`   | interface of the default route                               |
 | `scan.cidr`         | `LANLORD_SCAN__CIDR`        | the interface's IPv4 subnet (/16 at most)                    |
 | `oui.path`          | `LANLORD_OUI__PATH`         | none (built-in vendor list only)                             |
+| `router.kind`       | `LANLORD_ROUTER__KIND`      | `none`; `deco` (see [Router integration](#router-integration-tp-link-deco)) |
+| `router.url`        | `LANLORD_ROUTER__URL`       | required with a router; `https://` if no scheme is given     |
+| `router.username`   | `LANLORD_ROUTER__USERNAME`  | `admin`                                                      |
+| `router.password`   | `LANLORD_ROUTER__PASSWORD`  | required with a router                                       |
+| `router.tls_verify` | `LANLORD_ROUTER__TLS_VERIFY`| `false` (routers use self-signed certificates)               |
 
 `database_password` needs no URL escaping, so it can hold `@`, `/`, `:` or `%`. It is ignored (with a warning) for
 SQLite.
@@ -282,7 +317,8 @@ src/
   api/          REST handlers (/api/v1) and OpenAPI definitions
   auth/         auth modes, sessions, roles; OIDC login (/auth/*)
   db/           queries, written once for SQLite and Postgres
-  scan/         interface detection, ARP sweep, sweep scheduler
+  scan/         interface detection, ARP sweep, sweep scheduler (also polls the router)
+  router/       router integrations (RouterIntegration trait; deco/: TP-Link Deco client)
   retention.rs  hourly pruning of old history
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -290,7 +326,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider) and presence tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence and router (against a fake Deco) tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows

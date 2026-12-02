@@ -13,6 +13,7 @@ use lanlord::{
     live::Live,
     metrics::Metrics,
     oui::Oui,
+    router,
     scan::Scanner,
     web,
 };
@@ -67,9 +68,14 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let live = Live::new();
     let metrics = Metrics::new();
     let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone());
+    let router = router::from_config(&config.router)?;
+    if let Some(r) = &router {
+        tracing::info!("router integration: {}", r.kind());
+    }
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
+        router,
         live.clone(),
         metrics.clone(),
         alerter.clone(),

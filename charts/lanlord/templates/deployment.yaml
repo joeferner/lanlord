@@ -102,6 +102,28 @@ spec:
               value: {{ .oidc.sessionDays | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.config.router }}
+            {{- if and .kind (ne .kind "none") }}
+            - name: LANLORD_ROUTER__KIND
+              value: {{ .kind | quote }}
+            - name: LANLORD_ROUTER__URL
+              value: {{ required "config.router.url is required with a router" .url | quote }}
+            - name: LANLORD_ROUTER__USERNAME
+              value: {{ .username | default "admin" | quote }}
+            - name: LANLORD_ROUTER__TLS_VERIFY
+              value: {{ .tlsVerify | quote }}
+            {{- if .existingSecret }}
+            - name: LANLORD_ROUTER__PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .existingSecretKey }}
+            {{- else }}
+            - name: LANLORD_ROUTER__PASSWORD
+              value: {{ required "config.router.password or config.router.existingSecret is required with a router" .password | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.database.existingSecret }}
             - name: LANLORD_DATABASE_URL
               valueFrom:

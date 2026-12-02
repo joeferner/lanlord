@@ -2,7 +2,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { History, Trash2 } from "lucide-react";
 import type { Device, DeviceType } from "@/api/client";
-import { useCreateDevice, useDeleteDevice, useSettings, useUpdateDevice, handled } from "@/api/hooks";
+import { useCreateDevice, useDeleteDevice, useScanStatus, useSettings, useUpdateDevice, handled } from "@/api/hooks";
 import { displayName, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
@@ -65,6 +65,10 @@ function DeviceForm({
   const [locationId, setLocationId] = useState<number | null>(device?.location_id ?? null);
   const [comments, setComments] = useState(device?.comments ?? "");
   const [staticIp, setStaticIp] = useState(device?.static_ip ?? false);
+  // Automatic: the router's DHCP reservations decide; any click makes it the user's choice.
+  const [staticIpAuto, setStaticIpAuto] = useState(device?.static_ip_source !== "user");
+  const { data: scanStatus } = useScanStatus();
+  const router = scanStatus?.router ?? null;
   const [watched, setWatched] = useState(device?.watched ?? false);
   // Empty: the global grace period.
   const [grace, setGrace] = useState(device?.alert_grace_minutes != null ? String(device.alert_grace_minutes) : "");
@@ -89,7 +93,6 @@ function DeviceForm({
       name: name.trim() || null,
       location_id: locationId,
       comments: comments.trim() || null,
-      static_ip: staticIp,
       watched,
       alert_grace_minutes: grace.trim() === "" ? null : Number(grace),
       known,
@@ -99,11 +102,15 @@ function DeviceForm({
     if (isNew) {
       await create.mutateAsync({
         ...fields,
+        // Unchecked leaves it to the router.
+        static_ip: !staticIpAuto && staticIp,
         macs: macs.split(/[\s,]+/).filter(Boolean),
         ip: ip.trim() || null,
       });
     } else {
-      await update.mutateAsync({ id: device.id, body: fields });
+      // Automatic and unchanged: leave it out, so a router-set value stays the router's.
+      const staticIpField = !staticIpAuto ? { static_ip: staticIp } : device.static_ip_source === "user" ? { static_ip: null } : {};
+      await update.mutateAsync({ id: device.id, body: { ...fields, ...staticIpField } });
     }
     onDone();
   });
@@ -203,7 +210,37 @@ function DeviceForm({
 
         <div className="space-y-3">
           <CheckboxField checked={known} onChange={setKnown} label="Known" hint="You recognize this device. Unknown devices are flagged in the list." />
-          <CheckboxField checked={staticIp} onChange={setStaticIp} label="Static IP" hint="The address is reserved for this device." />
+          <CheckboxField
+            checked={staticIp}
+            onChange={(v) => {
+              setStaticIp(v);
+              setStaticIpAuto(false);
+            }}
+            label="Static IP"
+            hint={
+              staticIpAuto && device?.static_ip_source === "router" ? (
+                `From a DHCP reservation on the router (${router?.kind ?? "router"}).`
+              ) : !staticIpAuto && router ? (
+                <>
+                  Set by you; the router's reservations no longer change it.{" "}
+                  <button
+                    type="button"
+                    className="text-primary underline-offset-2 hover:underline"
+                    onClick={() => {
+                      setStaticIpAuto(true);
+                      setStaticIp(device?.static_ip_source === "router" ? device.static_ip : false);
+                    }}
+                  >
+                    Follow the router
+                  </button>
+                </>
+              ) : router ? (
+                "Filled in from the router's DHCP reservations."
+              ) : (
+                "The address is reserved for this device."
+              )
+            }
+          />
           <CheckboxField checked={watched} onChange={setWatched} label="Watched" hint="Send alerts when this device goes down or comes back." />
           {watched && (
             <div className="space-y-1.5 pl-6.5">
@@ -280,7 +317,7 @@ function Field({ label, htmlFor, hint, children }: { label: string; htmlFor: str
   );
 }
 
-function CheckboxField({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint: string }) {
+function CheckboxField({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint: ReactNode }) {
   return (
     <label className="flex cursor-pointer items-start gap-2.5">
       <Checkbox className="mt-0.5" checked={checked} onCheckedChange={(v) => onChange(v)} />

@@ -7,3 +7,6 @@ frontend/dist/
 *.db
 *.db-shm
 *.db-wal
+
+# Local settings for scripts/run-dev.sh (may hold passwords)
+.env

@@ -61,6 +61,21 @@ config:
       viewerGroup: lanlord-viewers
       # Days a login lasts without activity.
       sessionDays: 7
+  # Read names, online state and DHCP reservations from the router on every
+  # sweep (read-only). See the README.
+  router:
+    # none, or deco (TP-Link Deco in router mode).
+    kind: none
+    # The main router's web address, e.g. https://192.168.68.1
+    url: ""
+    username: admin
+    # Router admin password. Prefer existingSecret.
+    password: ""
+    # Name of an existing Secret holding the password; overrides password.
+    existingSecret: ""
+    existingSecretKey: router-password
+    # Check the router's TLS certificate (routers usually serve self-signed ones).
+    tlsVerify: false
 
 database:
   # Database URL. Empty: SQLite in /data (see persistence). For Postgres, e.g.

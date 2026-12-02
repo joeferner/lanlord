@@ -38,6 +38,9 @@ pub struct Config {
     pub auth: AuthConfig,
     pub scan: ScanConfig,
     pub oui: OuiConfig,
+    /// Optional router integration (names, static IPs, presence).
+    #[serde(default)]
+    pub router: RouterConfig,
 }
 
 /// A secret value. `Debug` hides it, so a logged config never shows it.
@@ -74,6 +77,95 @@ pub struct OuiConfig {
     /// Added on top of the built-in snapshot.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path: Option<PathBuf>,
+}
+
+/// Router integration: lanlord reads the router's client list (names, online
+/// state) and DHCP reservations on every sweep. Read-only. Off by default.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RouterConfig {
+    pub kind: RouterKind,
+    /// The router's web address, e.g. `https://192.168.68.1`. Without a
+    /// scheme `https://` is assumed.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub url: String,
+    /// Login user name. The Deco ignores it for the login itself but signs
+    /// requests with it; leave it at `admin`.
+    pub username: String,
+    /// Router admin password (for a Deco: the local admin password, which is
+    /// the one of the TP-Link account that set it up).
+    #[serde(skip_serializing_if = "Secret::is_empty")]
+    pub password: Secret,
+    /// Check the router's TLS certificate. Routers serve self-signed
+    /// certificates, so this is off by default.
+    pub tls_verify: bool,
+}
+
+impl Default for RouterConfig {
+    fn default() -> Self {
+        Self {
+            kind: RouterKind::None,
+            url: String::new(),
+            username: "admin".into(),
+            password: Secret::default(),
+            tls_verify: false,
+        }
+    }
+}
+
+impl RouterConfig {
+    /// The URL with a scheme and without a trailing `/`.
+    pub fn base_url(&self) -> String {
+        let url = self.url.trim().trim_end_matches('/');
+        if url.contains("://") {
+            url.to_string()
+        } else {
+            format!("https://{url}")
+        }
+    }
+
+    /// Checks the values the configured kind needs; returns a message for the operator.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        if self.kind == RouterKind::None {
+            return Ok(());
+        }
+        ensure!(
+            !self.url.trim().is_empty(),
+            "router.url must be set when router.kind is {}",
+            self.kind.as_str()
+        );
+        let url = url::Url::parse(&self.base_url()).context("router.url is not a valid URL")?;
+        ensure!(
+            matches!(url.scheme(), "http" | "https"),
+            "router.url must be an http(s) URL"
+        );
+        ensure!(
+            !self.password.is_empty(),
+            "router.password must be set when router.kind is {}",
+            self.kind.as_str()
+        );
+        Ok(())
+    }
+}
+
+/// Supported routers. To add one, see `src/router/mod.rs`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RouterKind {
+    /// No router integration.
+    None,
+    /// TP-Link Deco mesh in router mode (the Deco is the DHCP server).
+    Deco,
+}
+
+impl RouterKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Deco => "deco",
+        }
+    }
 }
 
 /// Which network to scan. The interval and offline threshold are runtime
@@ -220,6 +312,7 @@ impl Default for Config {
                 cidr: None,
             },
             oui: OuiConfig::default(),
+            router: RouterConfig::default(),
         }
     }
 }
@@ -243,6 +336,7 @@ impl Config {
         if config.auth.mode == AuthMode::Oidc {
             config.auth.oidc.validate()?;
         }
+        config.router.validate()?;
         Ok(config)
     }
 }
@@ -317,6 +411,30 @@ mod tests {
             assert_eq!(cfg.auth.oidc.session_days, 7);
 
             jail.set_env("LANLORD_AUTH__OIDC__REDIRECT_URL", "not a url");
+            assert!(Config::load(None).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn router_config() {
+        figment::Jail::expect_with(|jail| {
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.router.kind, RouterKind::None);
+            assert_eq!(cfg.router.username, "admin");
+
+            jail.set_env("LANLORD_ROUTER__KIND", "deco");
+            jail.set_env("LANLORD_ROUTER__URL", "192.168.68.1/");
+            assert!(Config::load(None).is_err(), "password missing");
+
+            jail.set_env("LANLORD_ROUTER__PASSWORD", "hunter2");
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.router.kind, RouterKind::Deco);
+            assert_eq!(cfg.router.base_url(), "https://192.168.68.1");
+            assert!(!cfg.router.tls_verify);
+            assert!(!format!("{cfg:?}").contains("hunter2"));
+
+            jail.set_env("LANLORD_ROUTER__URL", "ftp://192.168.68.1");
             assert!(Config::load(None).is_err());
             Ok(())
         });

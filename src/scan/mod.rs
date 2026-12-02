@@ -2,13 +2,16 @@
 //!
 //! [`Scanner::start`] spawns a task that sweeps the subnet once at startup and
 //! then every `scan_interval_secs` (a runtime setting), and applies the
-//! results to device presence. The API can ask for a sweep right away and
-//! read the status of the last one.
+//! results to device presence. If a router integration is configured, the
+//! router is polled alongside each sweep: its online clients count as seen,
+//! and its names and DHCP reservations are applied. The API can ask for a
+//! sweep right away and read the status of the last one.
 
 pub mod arp;
 pub mod net;
 
 use std::{
+    collections::HashSet,
     sync::{Arc, RwLock},
     time::Instant,
 };
@@ -24,7 +27,11 @@ use crate::{
     db::{Db, SeenHost},
     live::{Live, Topic},
     metrics::{Metrics, SweepCounts},
+    router::{RouterIntegration, RouterSnapshot},
 };
+
+/// How long a router poll may take before the sweep goes on without it.
+const ROUTER_TIMEOUT: Duration = Duration::from_secs(90);
 
 /// The state of the scanner, as shown in the UI.
 #[derive(Debug, Clone, Default, Serialize, ToSchema)]
@@ -41,6 +48,29 @@ pub struct ScanStatus {
     pub cidr: Option<String>,
     pub last_scan: Option<ScanSummary>,
     pub next_scan_at: Option<DateTime<Utc>>,
+    /// The router integration; `null` if none is configured.
+    pub router: Option<RouterStatus>,
+}
+
+/// The result of the last router poll.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct RouterStatus {
+    /// Integration, e.g. `deco`.
+    #[schema(example = "deco")]
+    pub kind: String,
+    /// When the last poll finished; `null` before the first one.
+    pub last_poll_at: Option<DateTime<Utc>>,
+    /// Clients in the router's list at the last poll, online or not; `null`
+    /// if the router could not list them.
+    pub clients: Option<u32>,
+    /// Clients the router reported online at the last poll; `null` if the
+    /// router could not list them.
+    pub online: Option<u32>,
+    /// DHCP address reservations; `null` if the router could not list them.
+    pub reservations: Option<u32>,
+    /// What failed in the last poll; `null` if everything worked. With
+    /// `clients` or `reservations` set, the poll worked in part.
+    pub error: Option<String>,
 }
 
 /// The result of one sweep.
@@ -90,28 +120,49 @@ impl Scanner {
     }
 
     /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled` is off.
-    pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, alerter: Alerter) -> Self {
+    pub fn start(
+        db: Db,
+        cfg: ScanConfig,
+        router: Option<Arc<dyn RouterIntegration>>,
+        live: Live,
+        metrics: Metrics,
+        alerter: Alerter,
+    ) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
+            if router.is_some() {
+                tracing::warn!(
+                    "the router is polled along with sweeps, so it is not polled either"
+                );
+            }
             return Self::disabled();
         }
         let (tx, rx) = mpsc::unbounded_channel();
         let scanner = Self {
             status: Arc::new(RwLock::new(ScanStatus {
                 enabled: true,
+                router: router.as_ref().map(|r| RouterStatus {
+                    kind: r.kind().into(),
+                    last_poll_at: None,
+                    clients: None,
+                    online: None,
+                    reservations: None,
+                    error: None,
+                }),
                 ..Default::default()
             })),
             commands: Some(tx),
         };
-        tokio::spawn(run(
+        let ctx = Ctx {
             db,
             cfg,
-            scanner.status.clone(),
-            rx,
+            router,
+            status: scanner.status.clone(),
             live,
             metrics,
             alerter,
-        ));
+        };
+        tokio::spawn(run(ctx, rx));
         scanner
     }
 
@@ -141,20 +192,26 @@ impl Scanner {
     }
 }
 
-async fn run(
+/// What the scanner task works with.
+struct Ctx {
     db: Db,
     cfg: ScanConfig,
+    router: Option<Arc<dyn RouterIntegration>>,
     status: Arc<RwLock<ScanStatus>>,
-    mut rx: mpsc::UnboundedReceiver<Command>,
     live: Live,
     metrics: Metrics,
     alerter: Alerter,
-) {
+}
+
+async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
+    let Ctx {
+        db, status, live, ..
+    } = &ctx;
     loop {
         let started = Instant::now();
-        sweep_once(&db, &cfg, &status, &live, &metrics, &alerter).await;
+        sweep_once(&ctx).await;
 
-        let mut next = started + interval(&db).await;
+        let mut next = started + interval(db).await;
         loop {
             status.write().unwrap().next_scan_at =
                 Some(Utc::now() + next.saturating_duration_since(Instant::now()));
@@ -164,7 +221,7 @@ async fn run(
                 cmd = rx.recv() => match cmd {
                     None => return, // all handles dropped: shutting down
                     Some(Command::ScanNow) => break,
-                    Some(Command::Reschedule) => next = started + interval(&db).await,
+                    Some(Command::Reschedule) => next = started + interval(db).await,
                 },
             }
         }
@@ -179,20 +236,20 @@ async fn interval(db: &Db) -> Duration {
     Duration::from_secs(settings.scan_interval_secs.into())
 }
 
-async fn sweep_once(
-    db: &Db,
-    cfg: &ScanConfig,
-    status: &RwLock<ScanStatus>,
-    live: &Live,
-    metrics: &Metrics,
-    alerter: &Alerter,
-) {
+async fn sweep_once(ctx: &Ctx) {
+    let Ctx {
+        status,
+        live,
+        metrics,
+        alerter,
+        ..
+    } = ctx;
     status.write().unwrap().running = true;
     live.notify(&[Topic::Scan]);
     let started_at = Utc::now();
     let started = Instant::now();
 
-    let result = sweep_and_record(db, cfg, status).await;
+    let result = sweep_and_record(ctx).await;
     let elapsed = started.elapsed();
     let duration_ms = elapsed.as_millis() as u64;
     metrics.record_sweep(
@@ -253,11 +310,10 @@ async fn sweep_once(
     }
 }
 
-async fn sweep_and_record(
-    db: &Db,
-    cfg: &ScanConfig,
-    status: &RwLock<ScanStatus>,
-) -> anyhow::Result<(u32, crate::db::SweepOutcome)> {
+async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOutcome)> {
+    let Ctx {
+        db, cfg, status, ..
+    } = ctx;
     let cfg = cfg.clone();
     let target = tokio::task::spawn_blocking(move || net::Target::resolve(&cfg)).await??;
     {
@@ -265,9 +321,13 @@ async fn sweep_and_record(
         s.interface = Some(target.interface.name.clone());
         s.cidr = Some(target.cidr.to_string());
     }
-    let found =
-        tokio::task::spawn_blocking(move || arp::sweep(&target, &arp::SweepOptions::default()))
-            .await??;
+    let cidr = target.cidr;
+    // The router is asked while the ARP sweep runs.
+    let (found, snapshot) = tokio::join!(
+        tokio::task::spawn_blocking(move || arp::sweep(&target, &arp::SweepOptions::default())),
+        poll_router(ctx),
+    );
+    let found = found??;
 
     let mut hosts: Vec<SeenHost> = found
         .into_iter()
@@ -276,11 +336,94 @@ async fn sweep_and_record(
             ip: ip.to_string(),
         })
         .collect();
+    if let Some(snapshot) = &snapshot {
+        // Online router clients count as seen; the ARP answer wins for the
+        // IP. Clients outside the swept subnet (e.g. a guest network) are
+        // out of scope.
+        let arp_macs: HashSet<String> = hosts.iter().map(|h| h.mac.clone()).collect();
+        hosts.extend(
+            snapshot
+                .clients
+                .iter()
+                .flatten()
+                .filter(|c| c.online && !arp_macs.contains(&c.mac))
+                .filter_map(|c| {
+                    let ip = c.ip.filter(|ip| cidr.contains(*ip))?;
+                    Some(SeenHost {
+                        mac: c.mac.clone(),
+                        ip: ip.to_string(),
+                    })
+                }),
+        );
+    }
     hosts.sort_by(|a, b| a.mac.cmp(&b.mac));
 
     let settings = db.settings().await?;
+    let now = Utc::now();
     let outcome = db
-        .apply_sweep(&hosts, Utc::now(), settings.offline_after_sweeps)
+        .apply_sweep(&hosts, now, settings.offline_after_sweeps)
         .await?;
+    // After the sweep, so that devices it created get their names too
+    // (before new-device alerts go out).
+    if let Some(snapshot) = snapshot {
+        let names: Vec<(String, String)> = snapshot
+            .clients
+            .iter()
+            .flatten()
+            .filter_map(|c| Some((c.mac.clone(), c.name.clone()?)))
+            .collect();
+        let changed = db
+            .apply_router(&names, snapshot.reserved_macs.as_deref(), now)
+            .await?;
+        if changed.renamed > 0 || changed.static_ip_changed > 0 {
+            tracing::info!(
+                renamed = changed.renamed,
+                static_ip_changed = changed.static_ip_changed,
+                "applied router data"
+            );
+        }
+    }
     Ok((hosts.len() as u32, outcome))
+}
+
+/// Polls the router, if there is one, and records the result in the status.
+/// `None` if there is no router or the poll failed.
+async fn poll_router(ctx: &Ctx) -> Option<RouterSnapshot> {
+    let router = ctx.router.as_ref()?;
+    let result = match tokio::time::timeout(ROUTER_TIMEOUT, router.poll()).await {
+        Ok(r) => r,
+        Err(_) => Err(anyhow::anyhow!(
+            "the router did not answer within {} s",
+            ROUTER_TIMEOUT.as_secs()
+        )),
+    };
+    let ok = result.as_ref().is_ok_and(|s| s.problems.is_empty());
+    ctx.metrics.record_router_poll(router.kind(), ok);
+    let mut status = ctx.status.write().unwrap();
+    let rs = status.router.as_mut()?;
+    rs.last_poll_at = Some(Utc::now());
+    match result {
+        Ok(snapshot) => {
+            let clients = snapshot.clients.as_deref();
+            rs.clients = clients.map(|c| c.len() as u32);
+            rs.online = clients.map(|c| c.iter().filter(|c| c.online).count() as u32);
+            rs.reservations = snapshot.reserved_macs.as_ref().map(|m| m.len() as u32);
+            rs.error = if snapshot.problems.is_empty() {
+                None
+            } else {
+                let problems = snapshot.problems.join("; ");
+                tracing::warn!("router poll worked in part: {problems}");
+                Some(problems)
+            };
+            Some(snapshot)
+        }
+        Err(err) => {
+            tracing::warn!("router poll failed: {err:#}");
+            rs.clients = None;
+            rs.online = None;
+            rs.reservations = None;
+            rs.error = Some(format!("{err:#}"));
+            None
+        }
+    }
 }

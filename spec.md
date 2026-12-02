@@ -242,7 +242,20 @@ We build this in small, usable steps. Each phase ends with something that runs.
      new-device and/or watched alerts, with a test button (`POST …/{id}/test`). `lanlord_alerts_total` metric.
      UI: Alerts dialog in the header, grace override in the device edit panel.
 6. **Deco integration**
-   - `RouterIntegration` trait, Deco client (port of the unofficial API), name auto-fill, static IP from reservations.
+   - [x] `RouterIntegration` trait, Deco client (port of the unofficial API), name auto-fill, static IP from
+     reservations. Config `router.kind` (`none` | `deco`), `router.url`, `router.username` (`admin`),
+     `router.password`, `router.tls_verify` (default off: self-signed). Polled alongside every sweep (60 s timeout):
+     `admin/client?form=client_list` and `form=addr_reservation` (`getlist`); the session is kept and renewed when it
+     expires. Online clients inside the swept subnet count as seen (ARP wins for the IP). Router names are stored per
+     MAC (`mac_names`, ready for mDNS/DHCP names) and fill in devices without a user-set name, at once when the user
+     clears a name. `static_ip_source` (`user` | `router` | `null`): reservations set the flag unless the user did;
+     `PATCH static_ip: null` hands it back. A reservation list the firmware lacks leaves flags alone. Poll status in
+     `GET /api/v1/scan` (`router`) and the scan bar; `lanlord_router_polls_total{router,result}`. Tested against a
+     fake Deco (real crypto). On real hardware (3-unit mesh): login, `device_list` and reservations work, but
+     `client_list` hangs until the Deco answers 502 after 60 s (`tplinkrouterc6u` suggests rebooting the main unit
+     then). The poll therefore uses each part on its own (reservations first; client list with a 40 s timeout) and
+     reports the failed part; a hang or 5xx does not trigger a new login. `traffic_stat` (`list`) answers with the
+     MACs of online clients (no names or IPs): a possible presence fallback.
 7. **Passive discovery**
    - mDNS
    - SSDP/UPnP

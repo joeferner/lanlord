@@ -511,6 +511,10 @@ export interface components {
             macs: string[];
             /** @example Living room speaker */
             name?: string | null;
+            /**
+             * @description The address is reserved for this device. `true` marks it as set by
+             *     you; `false` (the default) leaves it to the router integration.
+             */
             static_ip?: boolean;
             /**
              * @description Tag names; unknown tags are created.
@@ -574,7 +578,13 @@ export interface components {
              *     may show up again under a new MAC, as a new device.
              */
             random_mac: boolean;
+            /** @description The address is reserved for this device (e.g. a DHCP reservation). */
             static_ip: boolean;
+            /**
+             * @description Where `static_ip` came from: `user` (kept as is) or `router` (a DHCP
+             *     reservation); `null`: automatic, nothing has set it.
+             */
+            static_ip_source?: string | null;
             /** @description Tag names, sorted ignoring case. */
             tags: string[];
             /** Format: date-time */
@@ -674,6 +684,41 @@ export interface components {
          * @enum {string}
          */
         Role: "viewer" | "admin";
+        /** @description The result of the last router poll. */
+        RouterStatus: {
+            /**
+             * Format: int32
+             * @description Clients in the router's list at the last poll, online or not; `null`
+             *     if the router could not list them.
+             */
+            clients?: number | null;
+            /**
+             * @description What failed in the last poll; `null` if everything worked. With
+             *     `clients` or `reservations` set, the poll worked in part.
+             */
+            error?: string | null;
+            /**
+             * @description Integration, e.g. `deco`.
+             * @example deco
+             */
+            kind: string;
+            /**
+             * Format: date-time
+             * @description When the last poll finished; `null` before the first one.
+             */
+            last_poll_at?: string | null;
+            /**
+             * Format: int32
+             * @description Clients the router reported online at the last poll; `null` if the
+             *     router could not list them.
+             */
+            online?: number | null;
+            /**
+             * Format: int32
+             * @description DHCP address reservations; `null` if the router could not list them.
+             */
+            reservations?: number | null;
+        };
         /** @description The state of the scanner, as shown in the UI. */
         ScanStatus: {
             /**
@@ -691,6 +736,7 @@ export interface components {
             last_scan?: components["schemas"]["ScanSummary"] | null;
             /** Format: date-time */
             next_scan_at?: string | null;
+            router?: components["schemas"]["RouterStatus"] | null;
             /** @description A sweep is in progress. */
             running: boolean;
         };
@@ -813,6 +859,11 @@ export interface components {
              * @example Office printer
              */
             name?: string | null;
+            /**
+             * @description Setting it marks it as user-set, so the router integration never
+             *     changes it. `null` hands it back to the router (DHCP reservations),
+             *     which sets it at its next poll.
+             */
             static_ip?: boolean | null;
             /**
              * @description Replaces the device's tags; unknown tags are created, tags no device

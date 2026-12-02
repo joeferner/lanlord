@@ -41,7 +41,11 @@ pub struct Device {
     pub device_type_inferred: Option<DeviceType>,
     /// Last known IPv4 address.
     pub ip: Option<String>,
+    /// The address is reserved for this device (e.g. a DHCP reservation).
     pub static_ip: bool,
+    /// Where `static_ip` came from: `user` (kept as is) or `router` (a DHCP
+    /// reservation); `null`: automatic, nothing has set it.
+    pub static_ip_source: Option<String>,
     /// Watched devices get up/down alerts.
     pub watched: bool,
     /// Minutes this device may be offline before a down alert; `null` uses
@@ -69,6 +73,7 @@ pub struct NewDevice {
     pub tags: Vec<String>,
     pub ip: Option<String>,
     pub static_ip: bool,
+    pub static_ip_source: Option<String>,
     pub watched: bool,
     pub alert_grace_minutes: Option<u32>,
     pub known: bool,
@@ -83,6 +88,7 @@ pub struct DeviceChanges {
     pub location_id: Option<i64>,
     pub comments: Option<String>,
     pub static_ip: bool,
+    pub static_ip_source: Option<String>,
     pub watched: bool,
     pub alert_grace_minutes: Option<u32>,
     pub known: bool,
@@ -99,6 +105,7 @@ impl From<&Device> for DeviceChanges {
             location_id: d.location_id,
             comments: d.comments.clone(),
             static_ip: d.static_ip,
+            static_ip_source: d.static_ip_source.clone(),
             watched: d.watched,
             alert_grace_minutes: d.alert_grace_minutes,
             known: d.known,
@@ -118,6 +125,7 @@ struct DeviceRow {
     comments: Option<String>,
     ip: Option<String>,
     static_ip: bool,
+    static_ip_source: Option<String>,
     watched: bool,
     alert_grace_minutes: Option<i32>,
     known: bool,
@@ -147,6 +155,7 @@ impl DeviceRow {
             device_type_inferred: None,
             ip: self.ip,
             static_ip: self.static_ip,
+            static_ip_source: self.static_ip_source,
             watched: self.watched,
             alert_grace_minutes: self.alert_grace_minutes.and_then(|m| u32::try_from(m).ok()),
             known: self.known,
@@ -171,7 +180,7 @@ macro_rules! select_devices {
     ($rest:literal) => {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
-     d.comments, d.ip, d.static_ip, d.watched, d.alert_grace_minutes, d.known, d.device_type, d.online, d.first_seen, d.last_seen, \
+     d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.alert_grace_minutes, d.known, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id ",
             $rest
@@ -242,8 +251,8 @@ impl Db {
             let mut tx = p.begin().await?;
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
-                 known, device_type, alert_grace_minutes, online, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11) RETURNING id",
+                 known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -256,6 +265,7 @@ impl Db {
             .bind(new.device_type.map(DeviceType::as_str))
             .bind(new.alert_grace_minutes.map(grace_column))
             .bind(now)
+            .bind(&new.static_ip_source)
             .fetch_one(&mut *tx)
             .await?;
             for mac in &new.macs {
@@ -281,7 +291,8 @@ impl Db {
             let affected = sqlx::query(
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
                  static_ip = $5, watched = $6, known = $7, device_type = $8, updated_at = $9, \
-                 alert_grace_minutes = $11, down_alerted = (down_alerted AND $6) WHERE id = $10",
+                 alert_grace_minutes = $11, down_alerted = (down_alerted AND $6), static_ip_source = $12 \
+                 WHERE id = $10",
             )
             .bind(&c.name)
             .bind(&c.name_source)
@@ -294,6 +305,7 @@ impl Db {
             .bind(now)
             .bind(id)
             .bind(c.alert_grace_minutes.map(grace_column))
+            .bind(&c.static_ip_source)
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -305,6 +317,10 @@ impl Db {
         });
         if affected == 0 {
             return Ok(None);
+        }
+        if c.name.is_none() {
+            // Cleared: an automatic name fills in right away, if there is one.
+            self.refresh_auto_names(Some(id)).await?;
         }
         self.get_device(id).await
     }

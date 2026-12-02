@@ -29,6 +29,14 @@ struct ScanLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct RouterLabels {
+    /// Integration: `deco`, ...
+    router: &'static str,
+    /// `ok` or `error`.
+    result: &'static str,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct DeviceLabels {
     /// `online` or `offline`.
     status: &'static str,
@@ -70,6 +78,7 @@ struct Inner {
     presence_changes: Family<ChangeLabels, Counter>,
     devices: Family<DeviceLabels, Gauge>,
     alerts: Family<AlertLabels, Counter>,
+    router_polls: Family<RouterLabels, Counter>,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -92,6 +101,7 @@ impl Metrics {
         let presence_changes = Family::<ChangeLabels, Counter>::default();
         let devices = Family::<DeviceLabels, Gauge>::default();
         let alerts = Family::<AlertLabels, Counter>::default();
+        let router_polls = Family::<RouterLabels, Counter>::default();
 
         registry.register(
             "build",
@@ -134,6 +144,11 @@ impl Metrics {
             "Alert messages sent, by channel kind and result",
             alerts.clone(),
         );
+        registry.register(
+            "router_polls",
+            "Router integration polls, by router and result",
+            router_polls.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -146,6 +161,7 @@ impl Metrics {
                 presence_changes,
                 devices,
                 alerts,
+                router_polls,
                 scrape: Mutex::new(()),
             }),
         }
@@ -180,6 +196,15 @@ impl Metrics {
         self.inner
             .alerts
             .get_or_create(&AlertLabels { channel, result })
+            .inc();
+    }
+
+    /// Counts one poll of the router integration `router`.
+    pub fn record_router_poll(&self, router: &'static str, ok: bool) {
+        let result = if ok { "ok" } else { "error" };
+        self.inner
+            .router_polls
+            .get_or_create(&RouterLabels { router, result })
             .inc();
     }
 
@@ -231,6 +256,7 @@ mod tests {
             }),
         );
         metrics.record_sweep(0.1, None);
+        metrics.record_router_poll("deco", true);
         let text = metrics.render(&db).await.unwrap();
         for line in [
             r#"lanlord_scans_total{result="ok"} 1"#,
@@ -240,6 +266,7 @@ mod tests {
             r#"lanlord_presence_changes_total{change="online"} 3"#,
             r#"lanlord_presence_changes_total{change="offline"} 1"#,
             "lanlord_scan_duration_seconds_count 2",
+            r#"lanlord_router_polls_total{router="deco",result="ok"} 1"#,
         ] {
             assert!(text.contains(line), "missing {line:?} in:\n{text}");
         }

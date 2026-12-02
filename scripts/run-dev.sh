@@ -22,9 +22,13 @@ Options:
 Arguments after `--` are passed to lanlord, e.g.
   scripts/run-dev.sh --postgres -- --config lanlord.toml
 
-Variables already set in the environment win over the ones set here, e.g.
-LANLORD_LISTEN, or LANLORD_AUTH__OIDC__REDIRECT_URL for the Vite dev server
-(http://localhost:5173/auth/callback).
+Settings such as the router password can go in a .env file in the project
+root (KEY=value lines, git-ignored; see .env.example), which keeps them out
+of your shell history.
+
+Variables already set in the environment win over .env, and both win over
+the ones set here, e.g. LANLORD_LISTEN, or LANLORD_AUTH__OIDC__REDIRECT_URL
+for the Vite dev server (http://localhost:5173/auth/callback).
 USAGE
 }
 
@@ -50,6 +54,23 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
+
+# KEY=value lines from .env, except variables the environment already sets.
+# Values may be quoted as in a shell ("..." or '...').
+if [[ -f .env ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    line=${line#"${line%%[![:space:]]*}"} # trim leading blanks
+    [[ -z $line || $line == \#* ]] && continue
+    line=${line#export }
+    key=${line%%=*}
+    if [[ ! $key =~ ^[A-Za-z_][A-Za-z0-9_]*$ || $line != *=* ]]; then
+      echo "run-dev.sh: .env: ignoring line that is not KEY=value: $key..." >&2
+      continue
+    fi
+    [[ -n ${!key+x} ]] && continue
+    eval "export $line"
+  done <.env
+fi
 
 services=()
 $postgres && services+=(postgres)

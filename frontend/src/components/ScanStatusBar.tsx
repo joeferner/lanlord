@@ -1,4 +1,4 @@
-import { AlertTriangle, Radar, RefreshCw } from "lucide-react";
+import { AlertTriangle, Radar, RefreshCw, Router } from "lucide-react";
 import { useCanEdit, useScanStatus, useStartScan } from "@/api/hooks";
 import { fullDate, timeAgo } from "@/format";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -17,6 +17,10 @@ export function ScanStatusBar() {
 
   const last = status.last_scan;
   const error = start.error?.message ?? last?.error;
+  const router = status.router;
+  const routerName = router ? (router.kind === "deco" ? "Deco" : router.kind) : "";
+  // Some of it was read (e.g. reservations while the client list hangs).
+  const routerPartial = router != null && (router.clients != null || router.reservations != null);
 
   return (
     <div className="space-y-2">
@@ -42,6 +46,14 @@ export function ScanStatusBar() {
             </span>
           )
         )}
+        {router?.last_poll_at && routerPartial && (
+          <span className="inline-flex items-center gap-1.5" title={`Router polled ${fullDate(router.last_poll_at)}`}>
+            <Router className="size-3.5" />
+            {routerName}
+            {router.clients != null && ` · ${router.online ?? 0} of ${router.clients} clients online`}
+            {router.reservations != null && ` · ${router.reservations} reservations`}
+          </span>
+        )}
         {!status.running && status.next_scan_at && (
           <span title={fullDate(status.next_scan_at)}>Next {timeAgo(status.next_scan_at)}</span>
         )}
@@ -56,6 +68,15 @@ export function ScanStatusBar() {
           <AlertTriangle />
           <AlertTitle>Scan failed</AlertTitle>
           <AlertDescription className="text-amber-900/90 dark:text-amber-200/90">{error}</AlertDescription>
+        </Alert>
+      )}
+      {router?.error && (
+        <Alert className="border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle />
+          <AlertTitle>{routerPartial ? `${routerName} answered only in part` : `${routerName} not reachable`}</AlertTitle>
+          <AlertDescription className="text-amber-900/90 dark:text-amber-200/90">
+            {router.error}. {routerPartial ? "The rest of its data is used." : "Devices are still found by the network sweep."}
+          </AlertDescription>
         </Alert>
       )}
     </div>
