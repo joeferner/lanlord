@@ -8,6 +8,7 @@ import {
   type CreateDevice,
   type DeviceEvent,
   type EventKind,
+  type TestAlertChannel,
   type UpdateAlertChannel,
   type UpdateDevice,
   type UpdateSettings,
@@ -233,6 +234,13 @@ export function useTestAlertChannel() {
   return useMutation({
     mutationFn: (id: number) =>
       unwrap(api.POST("/api/v1/alerts/channels/{id}/test", { params: { path: { id } } })),
+  });
+}
+
+/** Sends a test message with a channel's unsaved settings (the add/edit form). */
+export function useTestUnsavedAlertChannel() {
+  return useMutation({
+    mutationFn: (body: TestAlertChannel) => unwrap(api.POST("/api/v1/alerts/channels/test", { body })),
   });
 }
 

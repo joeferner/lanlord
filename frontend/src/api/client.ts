@@ -27,6 +27,7 @@ export type CreateApiToken = components["schemas"]["CreateApiToken"];
 export type AlertChannel = components["schemas"]["AlertChannel"];
 export type CreateAlertChannel = components["schemas"]["CreateAlertChannel"];
 export type UpdateAlertChannel = components["schemas"]["UpdateAlertChannel"];
+export type TestAlertChannel = components["schemas"]["TestAlertChannel"];
 export type ChannelKind = components["schemas"]["ChannelKind"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 

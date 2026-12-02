@@ -25,6 +25,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/alerts/channels/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try a channel's settings
+         * @description Sends a test message with settings that are not saved yet, e.g. from the
+         *     form adding or editing a channel. Nothing is stored.
+         */
+        post: operations["test_unsaved_channel"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/alerts/channels/{id}": {
         parameters: {
             query?: never;
@@ -1071,6 +1092,24 @@ export interface components {
             id: number;
             name: string;
         };
+        /** @description A channel to try before saving it. */
+        TestAlertChannel: {
+            /**
+             * Format: int64
+             * @description The channel being edited, if any: its stored token is used when
+             *     `token` is omitted.
+             */
+            id?: number | null;
+            kind: components["schemas"]["ChannelKind"];
+            /** @example Phone */
+            name: string;
+            /** @description Omit to use the stored token of channel `id`; `null` or `""`: none. */
+            token?: string | null;
+            /** @example lanlord-alerts */
+            topic?: string | null;
+            /** @example https://ntfy.sh */
+            url: string;
+        };
         /**
          * @description A kind of data that changed. Clients refetch what they show of it.
          * @enum {string}
@@ -1224,6 +1263,53 @@ export interface operations {
                 };
             };
             400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    test_unsaved_channel: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestAlertChannel"];
+            };
+        };
+        responses: {
+            /** @description Sent */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The notification service failed */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

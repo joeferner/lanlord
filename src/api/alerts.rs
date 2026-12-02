@@ -25,6 +25,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(list_channels, create_channel))
         .routes(routes!(update_channel, delete_channel))
         .routes(routes!(test_channel))
+        .routes(routes!(test_unsaved_channel))
 }
 
 /// Where alerts are sent. The token is never returned.
@@ -118,6 +119,26 @@ pub struct UpdateAlertChannel {
     enabled: Option<bool>,
     new_devices: Option<bool>,
     watched_devices: Option<bool>,
+}
+
+/// A channel to try before saving it.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TestAlertChannel {
+    /// The channel being edited, if any: its stored token is used when
+    /// `token` is omitted.
+    id: Option<i64>,
+    #[schema(example = "Phone")]
+    name: String,
+    kind: ChannelKind,
+    #[schema(example = "https://ntfy.sh")]
+    url: String,
+    #[schema(example = "lanlord-alerts")]
+    topic: Option<String>,
+    /// Omit to use the stored token of channel `id`; `null` or `""`: none.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    token: Option<Option<String>>,
 }
 
 /// Channels hold secrets (tokens, and ntfy topics are often secret too), so
@@ -307,6 +328,73 @@ async fn test_channel(
         .get_alert_channel(id)
         .await?
         .ok_or_else(|| not_found(id))?;
+    alerter
+        .dispatcher()
+        .send_test(&channel)
+        .await
+        .map_err(|err| ApiError::BadGateway(format!("sending failed: {err:#}")))?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Try a channel's settings
+///
+/// Sends a test message with settings that are not saved yet, e.g. from the
+/// form adding or editing a channel. Nothing is stored.
+#[utoipa::path(
+    post,
+    path = "/alerts/channels/test",
+    tag = "alerts",
+    request_body = TestAlertChannel,
+    responses(
+        (status = 204, description = "Sent"),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+        (status = 502, description = "The notification service failed", body = ErrorBody),
+    ),
+)]
+async fn test_unsaved_channel(
+    State(db): State<Db>,
+    State(alerter): State<Alerter>,
+    Extension(user): Extension<Principal>,
+    Json(req): Json<TestAlertChannel>,
+) -> ApiResult<StatusCode> {
+    ensure_admin(&user)?;
+    let stored = match req.id {
+        Some(id) => Some(
+            db.get_alert_channel(id)
+                .await?
+                .ok_or_else(|| not_found(id))?,
+        ),
+        None => None,
+    };
+    let token = match req.token {
+        Some(t) => t,
+        None => stored.as_ref().and_then(|c| c.token.clone()),
+    };
+    let f = validate(AlertChannelFields {
+        name: req.name,
+        kind: req.kind.as_str().into(),
+        enabled: true,
+        url: req.url,
+        topic: req.topic,
+        token,
+        new_devices: true,
+        watched_devices: true,
+    })?;
+    let now = Utc::now();
+    let channel = AlertChannelRow {
+        id: req.id.unwrap_or(0),
+        name: f.name,
+        kind: f.kind,
+        enabled: true,
+        url: f.url,
+        topic: f.topic,
+        token: f.token,
+        new_devices: true,
+        watched_devices: true,
+        created_at: now,
+        updated_at: now,
+    };
     alerter
         .dispatcher()
         .send_test(&channel)

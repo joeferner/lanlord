@@ -71,6 +71,59 @@
         }
       }
     },
+    "/api/v1/alerts/channels/test": {
+      "post": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Try a channel's settings",
+        "description": "Sends a test message with settings that are not saved yet, e.g. from the\nform adding or editing a channel. Nothing is stored.",
+        "operationId": "test_unsaved_channel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestAlertChannel"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Sent"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The notification service failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/alerts/channels/{id}": {
       "delete": {
         "tags": [
@@ -2843,6 +2896,51 @@
             "type": "string"
           }
         }
+      },
+      "TestAlertChannel": {
+        "type": "object",
+        "description": "A channel to try before saving it.",
+        "required": [
+          "name",
+          "kind",
+          "url"
+        ],
+        "properties": {
+          "id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The channel being edited, if any: its stored token is used when\n`token` is omitted."
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChannelKind"
+          },
+          "name": {
+            "type": "string",
+            "example": "Phone"
+          },
+          "token": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit to use the stored token of channel `id`; `null` or `\"\"`: none."
+          },
+          "topic": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "lanlord-alerts"
+          },
+          "url": {
+            "type": "string",
+            "example": "https://ntfy.sh"
+          }
+        },
+        "additionalProperties": false
       },
       "Topic": {
         "type": "string",

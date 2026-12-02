@@ -392,6 +392,52 @@ async fn channels_api() {
     assert_eq!(got[0].auth.as_deref(), Some("Bearer tk_1"));
     assert_eq!(got[0].body["title"], "lanlord test alert");
 
+    // Unsaved settings can be tried; nothing is stored.
+    let unsaved = "/api/v1/alerts/channels/test";
+    let (s, err) = call(
+        &app,
+        "POST",
+        unsaved,
+        Some(json!({"name": "New", "kind": "ntfy", "url": server.url, "topic": "other", "token": "tk_2"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].auth.as_deref(), Some("Bearer tk_2"));
+    assert_eq!(got[0].body["topic"], "other");
+    // Editing a channel: an omitted token is the stored one, null none.
+    let edited =
+        json!({"id": id, "name": "Mobile", "kind": "ntfy", "url": server.url, "topic": "lan"});
+    let (s, _) = call(&app, "POST", unsaved, Some(edited.clone())).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(server.take()[0].auth.as_deref(), Some("Bearer tk_1"));
+    let mut no_token = edited.clone();
+    no_token["token"] = Value::Null;
+    let (s, _) = call(&app, "POST", unsaved, Some(no_token)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    assert_eq!(server.take()[0].auth, None);
+    // Invalid settings, unknown channels and failing servers.
+    let (s, _) = call(
+        &app,
+        "POST",
+        unsaved,
+        Some(json!({"name": "x", "kind": "ntfy", "url": server.url})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let mut unknown = edited.clone();
+    unknown["id"] = json!(9999);
+    let (s, _) = call(&app, "POST", unsaved, Some(unknown)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let mut failing = edited.clone();
+    failing["url"] = json!(format!("{}/fail", server.url));
+    let (s, _) = call(&app, "POST", unsaved, Some(failing)).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    let (_, list) = call(&app, "GET", "/api/v1/alerts/channels", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "nothing stored");
+    server.take();
+
     // Failures are reported.
     let (s, _) = call(
         &app,

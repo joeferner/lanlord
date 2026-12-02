@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Check, Pencil, Plus, Send, Trash2 } from "lucide-react";
 import type { AlertChannel, ChannelKind, Settings } from "@/api/client";
 import {
@@ -8,6 +8,7 @@ import {
   useDeleteAlertChannel,
   useSettings,
   useTestAlertChannel,
+  useTestUnsavedAlertChannel,
   useUpdateAlertChannel,
   useUpdateSettings,
 } from "@/api/hooks";
@@ -27,7 +28,7 @@ export function AlertsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const { data: settings } = useSettings();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[676px]">
         <DialogHeader>
           <DialogTitle>Alerts</DialogTitle>
           <DialogDescription>
@@ -238,6 +239,7 @@ function ChannelRow({ channel: c, onEdit }: { channel: AlertChannel; onEdit?: ()
 function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone: () => void }) {
   const create = useCreateAlertChannel();
   const update = useUpdateAlertChannel();
+  const test = useTestUnsavedAlertChannel();
   const [kind, setKind] = useState<ChannelKind>(channel?.kind ?? "ntfy");
   const [name, setName] = useState(channel?.name ?? "");
   const [url, setUrl] = useState(channel?.url ?? "");
@@ -270,6 +272,31 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
     onDone();
   });
 
+  // Sends a test message with what is in the form, before it is saved.
+  const sendTest = (e: MouseEvent<HTMLButtonElement>) => {
+    const form = e.currentTarget.form;
+    if (form && !form.reportValidity()) return;
+    // An empty token field means the stored token, unless it is being removed.
+    const tokenField = token.trim()
+      ? { token: token.trim() }
+      : channel && !removeToken
+        ? {}
+        : { token: null };
+    test.mutate({
+      id: channel?.id ?? null,
+      kind,
+      name: name.trim(),
+      url: url.trim(),
+      topic: kind === "ntfy" ? topic.trim() || null : null,
+      ...tokenField,
+    });
+  };
+  // A test result is about the settings it was sent with.
+  const edited = <T,>(set: (v: T) => void) => (v: T) => {
+    set(v);
+    test.reset();
+  };
+
   const hasStoredToken = channel?.has_token && !removeToken;
   const tokenLabel = kind === "ntfy" ? "Access token (optional)" : "Application token";
 
@@ -277,7 +304,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
     <form onSubmit={submit} className="space-y-3 rounded-lg border bg-muted/40 p-3">
       <div className="grid grid-cols-[8rem_1fr] gap-2">
         <Field label="Service" htmlFor="channel-kind">
-          <Select items={kindItems} value={kind} onValueChange={(v) => v && setKind(v as ChannelKind)}>
+          <Select items={kindItems} value={kind} onValueChange={(v) => v && edited(setKind)(v as ChannelKind)}>
             <SelectTrigger id="channel-kind" className="w-full">
               <SelectValue />
             </SelectTrigger>
@@ -291,7 +318,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           </Select>
         </Field>
         <Field label="Name" htmlFor="channel-name">
-          <Input id="channel-name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} placeholder="My phone" />
+          <Input id="channel-name" required maxLength={100} value={name} onChange={(e) => edited(setName)(e.target.value)} placeholder="My phone" />
         </Field>
       </div>
       <Field label="Server URL" htmlFor="channel-url">
@@ -300,7 +327,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           type="url"
           required
           value={url}
-          onChange={(e) => setUrl(e.target.value)}
+          onChange={(e) => edited(setUrl)(e.target.value)}
           placeholder={kind === "ntfy" ? "https://ntfy.sh" : "https://gotify.example.com"}
         />
       </Field>
@@ -312,7 +339,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
             maxLength={64}
             pattern="[A-Za-z0-9_\-]+"
             value={topic}
-            onChange={(e) => setTopic(e.target.value)}
+            onChange={(e) => edited(setTopic)(e.target.value)}
             placeholder="lanlord-alerts"
           />
         </Field>
@@ -328,11 +355,11 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           autoComplete="off"
           required={kind === "gotify" && !hasStoredToken}
           value={token}
-          onChange={(e) => setToken(e.target.value)}
+          onChange={(e) => edited(setToken)(e.target.value)}
           placeholder={hasStoredToken ? "Stored; leave empty to keep it" : ""}
         />
         {channel?.has_token && kind === "ntfy" && !token && (
-          <CheckboxField checked={removeToken} onChange={setRemoveToken} label="Remove the stored token" />
+          <CheckboxField checked={removeToken} onChange={edited(setRemoveToken)} label="Remove the stored token" />
         )}
       </Field>
       <div className="space-y-2">
@@ -341,7 +368,19 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
         <CheckboxField checked={enabled} onChange={setEnabled} label="Enabled" />
       </div>
       {error && <p className="text-sm text-destructive">{error.message}</p>}
-      <div className="flex justify-end gap-2">
+      {test.error && <p className="text-sm text-destructive">{test.error.message}</p>}
+      <div className="flex items-center justify-end gap-2">
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="mr-auto"
+          onClick={sendTest}
+          disabled={test.isPending}
+          title="Send a test message with these settings"
+        >
+          {test.isSuccess ? <Check /> : <Send />} {test.isPending ? "Sending…" : test.isSuccess ? "Sent" : "Send test"}
+        </Button>
         <Button type="button" variant="outline" size="sm" onClick={onDone}>
           Cancel
         </Button>
