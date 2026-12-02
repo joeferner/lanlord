@@ -81,7 +81,9 @@ The project is intended to be **public** so others can use it: nothing may be ha
 ## Deep Introspection
 
 - Passive listeners (mDNS, SSDP, DHCP fingerprinting) run continuously and update device info as data arrives.
-- Active probes (`nmap -O -sV`, SNMP, UPnP description fetch) run:
+- UPnP descriptions are fetched as SSDP announcements arrive: when a root device is new or rebooted, or once a day
+  (see the roadmap, phase 7). Rescan can force one.
+- Active probes (`nmap -O -sV`, SNMP) run:
   - once automatically when a device is first seen
   - on demand from a "Rescan" button on the device page
 - Active probes run in a rate-limited background job queue so they never block the presence sweep.
@@ -258,7 +260,17 @@ We build this in small, usable steps. Each phase ends with something that runs.
      MACs of online clients (no names or IPs): a possible presence fallback.
 7. **Passive discovery**
    - mDNS
-   - SSDP/UPnP
+   - [x] SSDP/UPnP. Listens on UDP 1900 (shared with other UPnP software: `SO_REUSEADDR`/`SO_REUSEPORT`) on the
+     scan interface, and sends an `M-SEARCH` for root devices at startup and after every sweep. Announcements from
+     the swept subnet are matched to devices by their current IP. The description at `LOCATION` is fetched (5 s
+     timeout, 64 KiB max, no redirects, only from the announcing IP itself) when a root device is new, its
+     BOOTID/CONFIGID changed (per UUID: Rokus announce two UUIDs at one location), the last fetch is a day old, or an
+     hour after a failed one; one fetch at a time. Stored per MAC and location in `upnp_devices` (raw XML kept).
+     `friendlyName` of the first-seen root becomes the `ssdp` name candidate (after router, DHCP, mDNS; a leading
+     `<ip> - ` is dropped). Manufacturer, model and UPnP device type feed the vendor column (when the OUI gives
+     none) and the type guess. `GET /api/v1/devices/{id}/upnp`; UPnP card on the device page; runtime setting
+     `ssdp_enabled`; metrics `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total{result}`. The UPnP
+     description fetch moved here from phase 8; Rescan can force one later.
    - DHCP fingerprinting listeners
    - merge devices (random MACs).
 8. **Active introspection**

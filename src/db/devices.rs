@@ -30,6 +30,13 @@ pub struct Device {
     /// Manufacturer of the first MAC with a known one (IEEE OUI registry).
     /// `null` if unknown, e.g. for random/private MACs.
     pub vendor: Option<String>,
+    /// Manufacturer the device reports over UPnP.
+    pub manufacturer: Option<String>,
+    /// Model the device reports over UPnP (model name and number).
+    pub model: Option<String>,
+    /// UPnP device type of its first root device; feeds the type guess.
+    #[serde(skip)]
+    pub upnp_device_type: Option<String>,
     /// At least one MAC is random/private (locally administered): the device
     /// may show up again under a new MAC, as a new device.
     pub random_mac: bool,
@@ -149,6 +156,9 @@ impl DeviceRow {
             macs,
             tags,
             vendor: None,
+            manufacturer: None,
+            model: None,
+            upnp_device_type: None,
             random_mac: false,
             device_type: None,
             device_type_user: self.device_type.as_deref().and_then(DeviceType::parse),
@@ -165,6 +175,17 @@ impl DeviceRow {
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
+    }
+}
+
+impl Device {
+    fn with_upnp(mut self, upnp: Option<super::upnp::UpnpSummary>) -> Self {
+        if let Some(u) = upnp {
+            self.manufacturer = u.manufacturer;
+            self.model = u.model;
+            self.upnp_device_type = u.device_type;
+        }
+        self
     }
 }
 
@@ -212,17 +233,27 @@ impl Db {
             map
         };
         let (mut macs, mut tags) = (group(mac_rows), group(tag_rows));
+        let mut upnp = self.upnp_summaries(None).await?;
         Ok(rows
             .into_iter()
             .map(|r| {
                 let m = macs.remove(&r.id).unwrap_or_default();
                 let t = tags.remove(&r.id).unwrap_or_default();
-                r.into_device(m, t)
+                let u = upnp.remove(&r.id);
+                r.into_device(m, t).with_upnp(u)
             })
             .collect())
     }
 
     pub async fn get_device(&self, id: i64) -> sqlx::Result<Option<Device>> {
+        let Some(device) = self.get_device_row(id).await? else {
+            return Ok(None);
+        };
+        let mut upnp = self.upnp_summaries(Some(id)).await?;
+        Ok(Some(device.with_upnp(upnp.remove(&id))))
+    }
+
+    async fn get_device_row(&self, id: i64) -> sqlx::Result<Option<Device>> {
         with_pool!(self, p => {
             let row: Option<DeviceRow> =
                 sqlx::query_as(select_devices!("WHERE d.id = $1")).bind(id).fetch_optional(p).await?;

@@ -11,4 +11,5 @@ pub mod oui;
 pub mod retention;
 pub mod router;
 pub mod scan;
+pub mod ssdp;
 pub mod web;

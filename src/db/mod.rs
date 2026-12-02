@@ -16,6 +16,7 @@ mod router;
 mod sessions;
 mod settings;
 mod tags;
+mod upnp;
 
 use std::str::FromStr;
 
@@ -36,6 +37,7 @@ pub use router::{NAME_SOURCES, RouterOutcome};
 pub use sessions::Session;
 pub use settings::Settings;
 pub use tags::Tag;
+pub use upnp::{UpnpDevice, UpnpFetch, UpnpSeen};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -141,6 +143,7 @@ impl Db {
                 "DELETE FROM device_events",
                 "DELETE FROM device_tags",
                 "DELETE FROM mac_names",
+                "DELETE FROM upnp_devices",
                 "DELETE FROM tags",
                 "DELETE FROM device_macs",
                 "DELETE FROM devices",

@@ -26,6 +26,9 @@ pub struct Settings {
     /// can override it.
     #[schema(example = 10, minimum = 0, maximum = 10080)]
     pub alert_down_grace_minutes: u32,
+    /// Listen for UPnP devices (SSDP) and read their descriptions: names,
+    /// manufacturers and models.
+    pub ssdp_enabled: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +40,7 @@ impl Default for Settings {
             alert_new_devices: true,
             alert_ignore_random_mac: false,
             alert_down_grace_minutes: 10,
+            ssdp_enabled: true,
         }
     }
 }

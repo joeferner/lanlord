@@ -15,6 +15,7 @@ use lanlord::{
     oui::Oui,
     router,
     scan::Scanner,
+    ssdp::Ssdp,
     web,
 };
 
@@ -72,10 +73,17 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if let Some(r) = &router {
         tracing::info!("router integration: {}", r.kind());
     }
+    let ssdp = Ssdp::start(
+        db.clone(),
+        config.scan.clone(),
+        live.clone(),
+        metrics.clone(),
+    );
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
         router,
+        ssdp,
         live.clone(),
         metrics.clone(),
         alerter.clone(),

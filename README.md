@@ -143,13 +143,24 @@ reservations in its local API still provides names and presence. The scan bar sh
 
 To add another router, implement the `RouterIntegration` trait (`src/router/mod.rs` describes the steps).
 
+### UPnP devices (SSDP)
+
+TVs, streaming sticks, speakers, receivers, printers and routers announce themselves over SSDP. lanlord listens on UDP
+port 1900 (shared with other UPnP software on the host) and asks once at startup and after every sweep. For each
+device it reads the UPnP description once (and again when the device reboots or after a day) and shows its
+manufacturer, model and the raw description on the device page. The device's own name (`friendlyName`) names devices
+you have not named, after the router's name. The manufacturer fills the vendor column when the MAC registry has none
+(random MACs), and both help guess the device type. Descriptions are fetched only from the announcing device's own
+address. Turn it off in Settings (`ssdp_enabled`).
+
 ### Health and metrics
 
 - `/healthz`: the process is up (liveness).
 - `/readyz`: the database answers (readiness).
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
-  `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}` and `lanlord_router_polls_total`. The chart can create a Prometheus
+  `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
+  `lanlord_ssdp_announcements_total` and `lanlord_upnp_fetches_total`. The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -319,6 +330,7 @@ src/
   db/           queries, written once for SQLite and Postgres
   scan/         interface detection, ARP sweep, sweep scheduler (also polls the router)
   router/       router integrations (RouterIntegration trait; deco/: TP-Link Deco client)
+  ssdp/         SSDP listener and search, UPnP device descriptions
   retention.rs  hourly pruning of old history
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -326,7 +338,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence and router (against a fake Deco) tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco) and SSDP (against a fake UPnP device) tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows

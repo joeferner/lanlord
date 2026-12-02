@@ -13,7 +13,7 @@ const sorters: Record<SortKey, (a: Device, b: Device) => number> = {
   status: (a, b) => Number(b.online) - Number(a.online),
   name: (a, b) => displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }),
   ip: (a, b) => ipSortKey(a.ip) - ipSortKey(b.ip),
-  vendor: (a, b) => (a.vendor ?? "\uffff").localeCompare(b.vendor ?? "\uffff", undefined, { sensitivity: "base" }),
+  vendor: (a, b) => (a.vendor ?? a.manufacturer ?? "\uffff").localeCompare(b.vendor ?? b.manufacturer ?? "\uffff", undefined, { sensitivity: "base" }),
   location: (a, b) => (a.location_name ?? "￿").localeCompare(b.location_name ?? "￿"),
   // Unknown devices first.
   known: (a, b) => Number(a.known) - Number(b.known),
@@ -128,8 +128,8 @@ export function DeviceTable({
                   )}
                 </span>
               </TableCell>
-              <TableCell className="max-w-44 truncate text-muted-foreground" title={d.vendor ?? undefined}>
-                {d.vendor ?? (d.random_mac ? <span className="italic">Random MAC</span> : "—")}
+              <TableCell className="max-w-44 truncate text-muted-foreground" title={[d.vendor ?? d.manufacturer, d.model].filter(Boolean).join(" · ") || undefined}>
+                {d.vendor ?? d.manufacturer ?? (d.random_mac ? <span className="italic">Random MAC</span> : "—")}
               </TableCell>
               <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
               <TableCell>

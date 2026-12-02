@@ -51,7 +51,7 @@ export function DevicesPage() {
       if (locationFilter !== "all" && locationFilter !== "none" && d.location_id !== Number(locationFilter)) return false;
       if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;
       if (!q) return true;
-      return [d.name, d.ip, d.comments, d.location_name, d.vendor, ...d.macs, ...d.tags].some((v) => v?.toLowerCase().includes(q));
+      return [d.name, d.ip, d.comments, d.location_name, d.vendor, d.manufacturer, d.model, ...d.macs, ...d.tags].some((v) => v?.toLowerCase().includes(q));
     });
   }, [all, presence, locationFilter, activeTag, search]);
 

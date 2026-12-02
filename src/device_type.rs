@@ -189,6 +189,36 @@ pub fn infer(name: Option<&str>, vendor: Option<&str>) -> Option<DeviceType> {
         .or_else(|| vendor.and_then(infer_from_vendor))
 }
 
+/// Guesses from everything known, in order: the name, the model a device
+/// reports over UPnP, its UPnP device type, then the vendors (MAC registry,
+/// UPnP manufacturer).
+pub fn infer_full(
+    name: Option<&str>,
+    model: Option<&str>,
+    upnp_device_type: Option<&str>,
+    vendors: &[Option<&str>],
+) -> Option<DeviceType> {
+    name.and_then(infer_from_name)
+        .or_else(|| model.and_then(infer_from_name))
+        .or_else(|| upnp_device_type.and_then(infer_from_upnp))
+        .or_else(|| vendors.iter().flatten().find_map(|v| infer_from_vendor(v)))
+}
+
+/// UPnP device types that tell the kind of device. Media renderers, servers
+/// and DIAL receivers are left out: TVs, speakers, PCs and sticks all are.
+fn infer_from_upnp(device_type: &str) -> Option<DeviceType> {
+    let short = crate::ssdp::description::short_type(device_type).to_ascii_lowercase();
+    Some(match short.as_str() {
+        "internetgatewaydevice" => Router,
+        "wlanaccesspointdevice" => AccessPoint,
+        "printer" | "printerbasic" | "printerenhanced" | "scanner" => Printer,
+        "digitalsecuritycamera" => Camera,
+        "zoneplayer" => Speaker,
+        "remotecontrolreceiver" => Tv,
+        _ => return None,
+    })
+}
+
 fn infer_from_name(name: &str) -> Option<DeviceType> {
     // Separators become spaces so "Living-Room_TV" matches "tv" as a word.
     let text: String = name
@@ -227,6 +257,55 @@ fn infer_from_vendor(vendor: &str) -> Option<DeviceType> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn infer_from_upnp_data() {
+        // The name wins, then the model, then the UPnP type, then vendors.
+        assert_eq!(
+            infer_full(Some("Kitchen TV"), Some("Sonos One"), None, &[]),
+            Some(Tv)
+        );
+        assert_eq!(
+            infer_full(None, Some("Sonos One"), None, &[]),
+            Some(Speaker)
+        );
+        assert_eq!(
+            infer_full(
+                None,
+                Some("HL-L2350DW"),
+                Some("urn:schemas-upnp-org:device:Printer:1"),
+                &[]
+            ),
+            Some(Printer)
+        );
+        assert_eq!(
+            infer_full(
+                None,
+                None,
+                Some("urn:schemas-upnp-org:device:InternetGatewayDevice:2"),
+                &[]
+            ),
+            Some(Router)
+        );
+        assert_eq!(
+            infer_full(
+                None,
+                None,
+                Some("urn:schemas-upnp-org:device:MediaRenderer:1"),
+                &[None, Some("Roku, Inc.")]
+            ),
+            Some(MediaPlayer)
+        );
+        assert_eq!(
+            infer_full(
+                None,
+                None,
+                Some("urn:schemas-upnp-org:device:MediaRenderer:1"),
+                &[]
+            ),
+            None
+        );
+    }
 
     #[test]
     fn names() {

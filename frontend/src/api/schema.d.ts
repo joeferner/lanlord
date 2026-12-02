@@ -124,6 +124,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/upnp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * UPnP details of a device
+         * @description The UPnP root devices the device announced over SSDP, with what their
+         *     descriptions say (name, manufacturer, model) and the description itself.
+         *     Empty if it announced none.
+         */
+        get: operations["get_device_upnp"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -568,6 +590,10 @@ export interface components {
             location_name?: string | null;
             /** @description MAC addresses, lowercase and colon-separated. */
             macs: string[];
+            /** @description Manufacturer the device reports over UPnP. */
+            manufacturer?: string | null;
+            /** @description Model the device reports over UPnP (model name and number). */
+            model?: string | null;
             /** @description Display name; `null` if no name is known. */
             name?: string | null;
             /** @description Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ... */
@@ -803,6 +829,11 @@ export interface components {
              * @example 300
              */
             scan_interval_secs: number;
+            /**
+             * @description Listen for UPnP devices (SSDP) and read their descriptions: names,
+             *     manufacturers and models.
+             */
+            ssdp_enabled: boolean;
         };
         /**
          * @description A free-form label for devices (e.g. "IoT", "family", "work").
@@ -888,6 +919,38 @@ export interface components {
             retention_days?: number | null;
             /** Format: int32 */
             scan_interval_secs?: number | null;
+            ssdp_enabled?: boolean | null;
+        };
+        /** @description A UPnP root device a device announced over SSDP. */
+        UpnpDevice: {
+            /** @description The description document as fetched (XML, at most 64 KiB). */
+            description?: string | null;
+            /** @description e.g. `urn:schemas-upnp-org:device:MediaRenderer:1` */
+            device_type?: string | null;
+            /** @description Why the last fetch failed; `null` if it worked. */
+            fetch_error?: string | null;
+            /**
+             * Format: date-time
+             * @description Last successful fetch of the description.
+             */
+            fetched_at?: string | null;
+            /** Format: date-time */
+            first_seen: string;
+            friendly_name?: string | null;
+            /** Format: date-time */
+            last_seen: string;
+            /** @description Device description URL. */
+            location: string;
+            /** @description The device's MAC this was announced from. */
+            mac: string;
+            manufacturer?: string | null;
+            model_description?: string | null;
+            model_name?: string | null;
+            model_number?: string | null;
+            /** @description SSDP `SERVER` header: operating system and UPnP stack. */
+            server?: string | null;
+            /** @description Root device UUID. */
+            uuid: string;
         };
     };
     responses: never;
@@ -1271,6 +1334,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_device_upnp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpnpDevice"][];
                 };
             };
             404: {

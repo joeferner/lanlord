@@ -352,7 +352,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90,
                "alert_new_devices": true, "alert_ignore_random_mac": false,
-               "alert_down_grace_minutes": 10})
+               "alert_down_grace_minutes": 10, "ssdp_enabled": true})
     );
 
     let (s, settings) = call(
@@ -370,7 +370,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90,
                "alert_new_devices": false, "alert_ignore_random_mac": true,
-               "alert_down_grace_minutes": 0})
+               "alert_down_grace_minutes": 0, "ssdp_enabled": true})
     );
 
     for body in [
@@ -816,4 +816,42 @@ async fn static_ip_source() {
     )
     .await;
     assert_eq!(d["static_ip_source"], "user");
+}
+
+#[tokio::test]
+async fn upnp_details_and_setting() {
+    let app = app().await;
+    let (_, d) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:61"]})),
+    )
+    .await;
+    assert_eq!(d["model"], Value::Null);
+    assert_eq!(d["manufacturer"], Value::Null);
+    assert!(d.get("upnp_device_type").is_none(), "internal field");
+    let (s, list) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/upnp", d["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(list, json!([]));
+    let (s, _) = call(&app, "GET", "/api/v1/devices/999999/upnp", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (_, settings) = call(&app, "GET", "/api/v1/settings", None).await;
+    assert_eq!(settings["ssdp_enabled"], true);
+    let (s, settings) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"ssdp_enabled": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(settings["ssdp_enabled"], false);
 }

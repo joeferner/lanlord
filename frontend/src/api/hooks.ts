@@ -46,6 +46,14 @@ export function useDevice(id: number) {
   });
 }
 
+/** The UPnP root devices a device announced (refetched with the devices). */
+export function useDeviceUpnp(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "upnp"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/upnp", { params: { path: { id } } })),
+  });
+}
+
 const PAGE_SIZE = 50;
 
 /** The events feed, newest first, a page at a time. */

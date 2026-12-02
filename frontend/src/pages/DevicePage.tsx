@@ -1,8 +1,8 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Check, Eye, Pencil, Pin, Shuffle } from "lucide-react";
-import { ApiError, type Device, type DeviceEvent } from "@/api/client";
-import { useAllDeviceEvents, useCanEdit, useDevice, useDeviceEvents, useSettings } from "@/api/hooks";
+import { ApiError, type Device, type DeviceEvent, type UpnpDevice } from "@/api/client";
+import { useAllDeviceEvents, useCanEdit, useDevice, useDeviceEvents, useDeviceUpnp, useSettings } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { deviceTypes } from "@/deviceTypes";
@@ -86,6 +86,7 @@ function DeviceDetail({ device }: { device: Device }) {
         <PresenceCard device={device} className="lg:col-span-2" />
         <IpHistoryCard device={device} />
         <TimelineCard device={device} className="lg:col-span-2" />
+        <UpnpCard device={device} className="lg:col-span-3" />
       </div>
 
       <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} historyLink={false} />
@@ -132,7 +133,8 @@ function DetailsCard({ device }: { device: Device }) {
               <span className="text-muted-foreground"> (detected)</span>
             )}
           </Item>
-          <Item label="Vendor">{device.vendor ?? "—"}</Item>
+          <Item label="Vendor">{device.vendor ?? device.manufacturer ?? "—"}</Item>
+          {device.model && <Item label="Model">{device.model}</Item>}
           <Item label="Location">{device.location_name ?? "—"}</Item>
           {device.tags.length > 0 && (
             <Item label="Tags">
@@ -333,5 +335,73 @@ function TimelineCard({ device, className }: { device: Device; className?: strin
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** `urn:schemas-upnp-org:device:MediaRenderer:1` -> `MediaRenderer`. */
+function shortUpnpType(type: string): string {
+  const parts = type.split(":");
+  const last = parts.at(-1) ?? type;
+  // The version: `1`, or `1-0` (Roku).
+  return /^[\d.-]+$/.test(last) && parts.length > 1 ? parts.at(-2)! : last;
+}
+
+function UpnpCard({ device, className }: { device: Device; className?: string }) {
+  const { data: roots } = useDeviceUpnp(device.id);
+  if (!roots || roots.length === 0) return null;
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>UPnP</CardTitle>
+        <CardDescription>What the device says about itself (SSDP announcements and device descriptions)</CardDescription>
+      </CardHeader>
+      <CardContent className="grid gap-6 md:grid-cols-2">
+        {roots.map((r) => (
+          <UpnpRoot key={`${r.mac}/${r.uuid}`} root={r} />
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+function UpnpRoot({ root: r }: { root: UpnpDevice }) {
+  const model = [r.model_name, r.model_number && !r.model_name?.includes(r.model_number) ? r.model_number : null].filter(Boolean).join(" ");
+  return (
+    <div className="min-w-0 space-y-2">
+      <h3 className="truncate text-sm font-medium">{r.friendly_name ?? r.model_name ?? r.uuid}</h3>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+        {r.device_type && (
+          <Item label="Type">
+            <span title={r.device_type}>{shortUpnpType(r.device_type)}</span>
+          </Item>
+        )}
+        {r.manufacturer && <Item label="Manufacturer">{r.manufacturer}</Item>}
+        {model && <Item label="Model">{model}</Item>}
+        {r.model_description && r.model_description !== r.model_name && <Item label="Description">{r.model_description}</Item>}
+        {r.server && (
+          <Item label="Server">
+            <span className="break-all">{r.server}</span>
+          </Item>
+        )}
+        <Item label="Location">
+          <span className="font-mono text-xs break-all">{r.location}</span>
+        </Item>
+        <Item label="Last seen">
+          <span title={fullDate(r.last_seen)}>{timeAgo(r.last_seen)}</span>
+        </Item>
+        {r.fetched_at && (
+          <Item label="Described">
+            <span title={fullDate(r.fetched_at)}>{timeAgo(r.fetched_at)}</span>
+          </Item>
+        )}
+      </dl>
+      {r.fetch_error && <p className="text-xs text-amber-700 dark:text-amber-400">Description not readable: {r.fetch_error}</p>}
+      {r.description && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Device description (XML)</summary>
+          <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-relaxed">{r.description}</pre>
+        </details>
+      )}
+    </div>
   );
 }

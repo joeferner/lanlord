@@ -5,6 +5,7 @@ import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
 
 export type Device = components["schemas"]["Device"];
+export type UpnpDevice = components["schemas"]["UpnpDevice"];
 export type Location = components["schemas"]["Location"];
 export type CreateDevice = components["schemas"]["CreateDevice"];
 export type UpdateDevice = components["schemas"]["UpdateDevice"];

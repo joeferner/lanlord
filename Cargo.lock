@@ -1697,11 +1697,13 @@ dependencies = [
  "pnet_datalink",
  "pnet_packet",
  "prometheus-client",
+ "quick-xml",
  "reqwest",
  "rust-embed",
  "serde",
  "serde_json",
  "sha2 0.11.3",
+ "socket2",
  "sqlx",
  "thiserror 2.0.21",
  "tokio",
@@ -2383,6 +2385,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

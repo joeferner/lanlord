@@ -79,6 +79,8 @@ struct Inner {
     devices: Family<DeviceLabels, Gauge>,
     alerts: Family<AlertLabels, Counter>,
     router_polls: Family<RouterLabels, Counter>,
+    ssdp_announcements: Counter,
+    upnp_fetches: Family<ScanLabels, Counter>,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -102,6 +104,8 @@ impl Metrics {
         let devices = Family::<DeviceLabels, Gauge>::default();
         let alerts = Family::<AlertLabels, Counter>::default();
         let router_polls = Family::<RouterLabels, Counter>::default();
+        let ssdp_announcements = Counter::default();
+        let upnp_fetches = Family::<ScanLabels, Counter>::default();
 
         registry.register(
             "build",
@@ -149,6 +153,16 @@ impl Metrics {
             "Router integration polls, by router and result",
             router_polls.clone(),
         );
+        registry.register(
+            "ssdp_announcements",
+            "SSDP announcements and search answers received from the subnet",
+            ssdp_announcements.clone(),
+        );
+        registry.register(
+            "upnp_fetches",
+            "UPnP device description fetches, by result",
+            upnp_fetches.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -162,6 +176,8 @@ impl Metrics {
                 devices,
                 alerts,
                 router_polls,
+                ssdp_announcements,
+                upnp_fetches,
                 scrape: Mutex::new(()),
             }),
         }
@@ -205,6 +221,18 @@ impl Metrics {
         self.inner
             .router_polls
             .get_or_create(&RouterLabels { router, result })
+            .inc();
+    }
+
+    pub fn record_ssdp_announcement(&self) {
+        self.inner.ssdp_announcements.inc();
+    }
+
+    pub fn record_upnp_fetch(&self, ok: bool) {
+        let result = if ok { "ok" } else { "error" };
+        self.inner
+            .upnp_fetches
+            .get_or_create(&ScanLabels { result })
             .inc();
     }
 

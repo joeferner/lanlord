@@ -28,6 +28,7 @@ use crate::{
     live::{Live, Topic},
     metrics::{Metrics, SweepCounts},
     router::{RouterIntegration, RouterSnapshot},
+    ssdp::Ssdp,
 };
 
 /// How long a router poll may take before the sweep goes on without it.
@@ -124,6 +125,7 @@ impl Scanner {
         db: Db,
         cfg: ScanConfig,
         router: Option<Arc<dyn RouterIntegration>>,
+        ssdp: Ssdp,
         live: Live,
         metrics: Metrics,
         alerter: Alerter,
@@ -157,6 +159,7 @@ impl Scanner {
             db,
             cfg,
             router,
+            ssdp,
             status: scanner.status.clone(),
             live,
             metrics,
@@ -197,6 +200,8 @@ struct Ctx {
     db: Db,
     cfg: ScanConfig,
     router: Option<Arc<dyn RouterIntegration>>,
+    /// Searched after every successful sweep, so new devices get described.
+    ssdp: Ssdp,
     status: Arc<RwLock<ScanStatus>>,
     live: Live,
     metrics: Metrics,
@@ -272,6 +277,7 @@ async fn sweep_once(ctx: &Ctx) {
             );
             alerter.new_devices(outcome.new_device_ids.clone());
             alerter.check();
+            ctx.ssdp.search();
             ScanSummary {
                 started_at,
                 duration_ms,

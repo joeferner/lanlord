@@ -571,6 +571,51 @@
         }
       }
     },
+    "/api/v1/devices/{id}/upnp": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "UPnP details of a device",
+        "description": "The UPnP root devices the device announced over SSDP, with what their\ndescriptions say (name, manufacturer, model) and the description itself.\nEmpty if it announced none.",
+        "operationId": "get_device_upnp",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UpnpDevice"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -1688,6 +1733,20 @@
             },
             "description": "MAC addresses, lowercase and colon-separated."
           },
+          "manufacturer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Manufacturer the device reports over UPnP."
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Model the device reports over UPnP (model name and number)."
+          },
           "name": {
             "type": [
               "string",
@@ -2157,7 +2216,8 @@
           "retention_days",
           "alert_new_devices",
           "alert_ignore_random_mac",
-          "alert_down_grace_minutes"
+          "alert_down_grace_minutes",
+          "ssdp_enabled"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -2199,6 +2259,10 @@
             "example": 300,
             "maximum": 86400,
             "minimum": 30
+          },
+          "ssdp_enabled": {
+            "type": "boolean",
+            "description": "Listen for UPnP devices (SSDP) and read their descriptions: names,\nmanufacturers and models."
           }
         }
       },
@@ -2438,9 +2502,114 @@
             "format": "int32",
             "maximum": 86400,
             "minimum": 30
+          },
+          "ssdp_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "additionalProperties": false
+      },
+      "UpnpDevice": {
+        "type": "object",
+        "description": "A UPnP root device a device announced over SSDP.",
+        "required": [
+          "mac",
+          "uuid",
+          "location",
+          "first_seen",
+          "last_seen"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The description document as fetched (XML, at most 64 KiB)."
+          },
+          "device_type": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "e.g. `urn:schemas-upnp-org:device:MediaRenderer:1`"
+          },
+          "fetch_error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last fetch failed; `null` if it worked."
+          },
+          "fetched_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Last successful fetch of the description."
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "friendly_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "location": {
+            "type": "string",
+            "description": "Device description URL."
+          },
+          "mac": {
+            "type": "string",
+            "description": "The device's MAC this was announced from."
+          },
+          "manufacturer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "server": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "SSDP `SERVER` header: operating system and UPnP stack."
+          },
+          "uuid": {
+            "type": "string",
+            "description": "Root device UUID."
+          }
+        }
       }
     },
     "securitySchemes": {

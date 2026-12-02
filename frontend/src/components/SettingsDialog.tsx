@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Settings } from "@/api/client";
 import { useSettings, useUpdateSettings, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -31,6 +32,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [minutes, setMinutes] = useState(String(settings.scan_interval_secs / 60));
   const [offlineAfter, setOfflineAfter] = useState(String(settings.offline_after_sweeps));
   const [retention, setRetention] = useState(String(settings.retention_days));
+  const [ssdp, setSsdp] = useState(settings.ssdp_enabled);
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -38,6 +40,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       scan_interval_secs: Math.round(Number(minutes) * 60),
       offline_after_sweeps: Number(offlineAfter),
       retention_days: Number(retention),
+      ssdp_enabled: ssdp,
     });
     onDone();
   });
@@ -64,6 +67,16 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
         <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />
         <p className="text-xs text-muted-foreground">Older events (presence and IP changes) are deleted. Devices are kept.</p>
       </div>
+      <label className="flex cursor-pointer items-start gap-2.5">
+        <Checkbox className="mt-0.5" checked={ssdp} onCheckedChange={(v) => setSsdp(v)} />
+        <span>
+          <span className="block text-sm font-medium">Ask UPnP devices who they are (SSDP)</span>
+          <span className="block text-xs text-muted-foreground">
+            Listens for UPnP announcements and reads the devices' descriptions: names, manufacturers and models of TVs, speakers,
+            printers, …
+          </span>
+        </span>
+      </label>
       {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>

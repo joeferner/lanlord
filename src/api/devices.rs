@@ -14,14 +14,14 @@ use super::{
     nullable,
 };
 use crate::{
-    db::{Db, Device, DeviceChanges, NewDevice, Settings},
+    db::{Db, Device, DeviceChanges, NewDevice, Settings, UpnpDevice},
     device_type::{self, DeviceType},
     mac,
     oui::Oui,
 };
 
 /// Fills in what is derived rather than stored: the vendor from the MACs and
-/// the guessed device type.
+/// the guessed device type (also from what the device reports over UPnP).
 fn enrich(oui: &Oui, mut device: Device) -> Device {
     device.vendor = device
         .macs
@@ -29,8 +29,12 @@ fn enrich(oui: &Oui, mut device: Device) -> Device {
         .find_map(|m| oui.lookup(m))
         .map(str::to_string);
     device.random_mac = device.macs.iter().any(|m| mac::is_locally_administered(m));
-    device.device_type_inferred =
-        device_type::infer(device.name.as_deref(), device.vendor.as_deref());
+    device.device_type_inferred = device_type::infer_full(
+        device.name.as_deref(),
+        device.model.as_deref(),
+        device.upnp_device_type.as_deref(),
+        &[device.vendor.as_deref(), device.manufacturer.as_deref()],
+    );
     device.device_type = device.device_type_user.or(device.device_type_inferred);
     device
 }
@@ -39,6 +43,7 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_devices, create_device))
         .routes(routes!(get_device, update_device, delete_device))
+        .routes(routes!(get_device_upnp))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -120,6 +125,31 @@ async fn get_device(
         .await?
         .map(|d| Json(enrich(&oui, d)))
         .ok_or_else(|| not_found(id))
+}
+
+/// UPnP details of a device
+///
+/// The UPnP root devices the device announced over SSDP, with what their
+/// descriptions say (name, manufacturer, model) and the description itself.
+/// Empty if it announced none.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/upnp",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = Vec<UpnpDevice>),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_device_upnp(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<UpnpDevice>>> {
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    Ok(Json(db.upnp_devices(id).await?))
 }
 
 /// A device added by hand, e.g. one that is rarely online.
