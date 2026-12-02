@@ -154,6 +154,8 @@ export interface components {
             comments?: string | null;
             /** @example 192.168.1.20 */
             ip?: string | null;
+            /** @description Whether you recognize the device. Defaults to `true` for devices added by hand. */
+            known?: boolean;
             /** Format: int64 */
             location_id?: number | null;
             /**
@@ -184,6 +186,8 @@ export interface components {
             id: number;
             /** @description Last known IPv4 address. */
             ip?: string | null;
+            /** @description The user recognizes this device. Devices found by the scanner start unknown. */
+            known: boolean;
             /** Format: date-time */
             last_seen?: string | null;
             /** Format: int64 */
@@ -299,6 +303,8 @@ export interface components {
         /** @description Changes to a device. Omitted fields are left as they are; `null` clears a field. */
         UpdateDevice: {
             comments?: string | null;
+            /** @description Mark the device as recognized (or not). */
+            known?: boolean | null;
             /** Format: int64 */
             location_id?: number | null;
             /**
@@ -333,6 +339,8 @@ export interface operations {
                 status?: "online" | "offline";
                 /** @description Only devices in this location. */
                 location_id?: number;
+                /** @description Only known (`true`) or only unknown (`false`) devices. */
+                known?: boolean;
             };
             header?: never;
             path?: never;

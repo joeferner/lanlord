@@ -85,6 +85,7 @@ async fn device_lifecycle() {
     assert_eq!(dev["location_name"], "Office");
     assert_eq!(dev["static_ip"], true);
     assert_eq!(dev["watched"], false);
+    assert_eq!(dev["known"], true, "devices added by hand are known");
     assert_eq!(dev["online"], false);
     assert_eq!(dev["first_seen"], Value::Null);
     let id = dev["id"].as_i64().unwrap();
@@ -124,6 +125,20 @@ async fn device_lifecycle() {
     .await;
     assert_eq!(dev["name"], Value::Null);
     assert_eq!(dev["name_source"], Value::Null);
+
+    let (_, dev) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/devices/{id}"),
+        Some(json!({"known": false})),
+    )
+    .await;
+    assert_eq!(dev["known"], false);
+    assert_eq!(dev["watched"], true, "other fields unchanged");
+    let (_, list) = call(&app, "GET", "/api/v1/devices?known=false", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?known=true", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
 
     let (s, list) = call(&app, "GET", "/api/v1/devices?status=offline", None).await;
     assert_eq!(s, StatusCode::OK);

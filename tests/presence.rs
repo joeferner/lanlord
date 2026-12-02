@@ -73,6 +73,7 @@ async fn new_known_and_offline() {
     assert_eq!(new.macs, ["bb:bb:bb:bb:bb:02"]);
     assert_eq!(new.name, None);
     assert!(new.online);
+    assert!(!new.known, "devices found by the scanner start unknown");
 
     // Printer misses one sweep: still online (threshold 2), IP of the other changes.
     let t1 = t0 + Duration::minutes(5);

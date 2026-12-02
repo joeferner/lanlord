@@ -38,6 +38,8 @@ pub struct DeviceQuery {
     status: Option<PresenceFilter>,
     /// Only devices in this location.
     location_id: Option<i64>,
+    /// Only known (`true`) or only unknown (`false`) devices.
+    known: Option<bool>,
 }
 
 /// List devices
@@ -60,6 +62,7 @@ async fn list_devices(
         q.status
             .is_none_or(|s| d.online == (s == PresenceFilter::Online))
             && q.location_id.is_none_or(|l| d.location_id == Some(l))
+            && q.known.is_none_or(|k| d.known == k)
     });
     Ok(Json(devices))
 }
@@ -99,6 +102,13 @@ pub struct CreateDevice {
     static_ip: bool,
     #[serde(default)]
     watched: bool,
+    /// Whether you recognize the device. Defaults to `true` for devices added by hand.
+    #[serde(default = "default_true")]
+    known: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// Add a device
@@ -152,6 +162,7 @@ async fn create_device(
             ip,
             static_ip: req.static_ip,
             watched: req.watched,
+            known: req.known,
         })
         .await
         .map_err(|e| match ApiError::from(e) {
@@ -180,6 +191,8 @@ pub struct UpdateDevice {
     comments: Option<Option<String>>,
     static_ip: Option<bool>,
     watched: Option<bool>,
+    /// Mark the device as recognized (or not).
+    known: Option<bool>,
 }
 
 /// Update a device
@@ -221,6 +234,9 @@ async fn update_device(
     }
     if let Some(v) = req.watched {
         changes.watched = v;
+    }
+    if let Some(v) = req.known {
+        changes.known = v;
     }
 
     db.update_device(id, changes)

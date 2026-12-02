@@ -48,6 +48,8 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
   const [comments, setComments] = useState(device?.comments ?? "");
   const [staticIp, setStaticIp] = useState(device?.static_ip ?? false);
   const [watched, setWatched] = useState(device?.watched ?? false);
+  // Devices added by hand are known; the API defaults to that too.
+  const [known, setKnown] = useState(device?.known ?? true);
   const [macs, setMacs] = useState("");
   const [ip, setIp] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -66,6 +68,7 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
       comments: comments.trim() || null,
       static_ip: staticIp,
       watched,
+      known,
     };
     if (isNew) {
       await create.mutateAsync({
@@ -143,6 +146,7 @@ function DeviceForm({ device, onDone }: { device: Device | null; onDone: () => v
         </Field>
 
         <div className="space-y-3">
+          <CheckboxField checked={known} onChange={setKnown} label="Known" hint="You recognize this device. Unknown devices are flagged in the list." />
           <CheckboxField checked={staticIp} onChange={setStaticIp} label="Static IP" hint="The address is reserved for this device." />
           <CheckboxField checked={watched} onChange={setWatched} label="Watched" hint="Send alerts when this device goes down or comes back." />
         </div>

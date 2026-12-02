@@ -1,17 +1,21 @@
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Eye, Pin } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, Eye, Pin } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, fullDate, ipSortKey, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-type SortKey = "status" | "name" | "ip" | "location" | "last_seen";
+type SortKey = "status" | "name" | "ip" | "location" | "known" | "first_seen" | "last_seen";
 
 const sorters: Record<SortKey, (a: Device, b: Device) => number> = {
   status: (a, b) => Number(b.online) - Number(a.online),
   name: (a, b) => displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }),
   ip: (a, b) => ipSortKey(a.ip) - ipSortKey(b.ip),
   location: (a, b) => (a.location_name ?? "￿").localeCompare(b.location_name ?? "￿"),
+  // Unknown devices first.
+  known: (a, b) => Number(a.known) - Number(b.known),
+  // Newest first.
+  first_seen: (a, b) => (b.first_seen ?? "").localeCompare(a.first_seen ?? ""),
   last_seen: (a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""),
 };
 
@@ -57,6 +61,8 @@ export function DeviceTable({
             {header("ip", "IP address")}
             <TableHead>MAC</TableHead>
             {header("location", "Location")}
+            {header("known", "Known")}
+            {header("first_seen", "First seen")}
             {header("last_seen", "Last seen", "pr-4")}
           </TableRow>
         </TableHeader>
@@ -106,6 +112,12 @@ export function DeviceTable({
                 {d.macs.length > 1 && <span className="ml-1">+{d.macs.length - 1}</span>}
               </TableCell>
               <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
+              <TableCell>
+                {d.known && <Check className="size-4 text-muted-foreground" aria-label="Known" />}
+              </TableCell>
+              <TableCell className="text-muted-foreground" title={fullDate(d.first_seen)}>
+                {timeAgo(d.first_seen)}
+              </TableCell>
               <TableCell className="pr-4 text-muted-foreground" title={fullDate(d.last_seen)}>
                 {timeAgo(d.last_seen)}
               </TableCell>

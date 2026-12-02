@@ -24,6 +24,8 @@ pub struct Device {
     pub static_ip: bool,
     /// Watched devices get up/down alerts.
     pub watched: bool,
+    /// The user recognizes this device. Devices found by the scanner start unknown.
+    pub known: bool,
     pub online: bool,
     /// `null` for devices added by hand that the scanner has not seen yet.
     pub first_seen: Option<DateTime<Utc>>,
@@ -43,6 +45,7 @@ pub struct NewDevice {
     pub ip: Option<String>,
     pub static_ip: bool,
     pub watched: bool,
+    pub known: bool,
 }
 
 /// The user-editable fields of a device, applied as a whole.
@@ -54,6 +57,7 @@ pub struct DeviceChanges {
     pub comments: Option<String>,
     pub static_ip: bool,
     pub watched: bool,
+    pub known: bool,
 }
 
 impl From<&Device> for DeviceChanges {
@@ -65,6 +69,7 @@ impl From<&Device> for DeviceChanges {
             comments: d.comments.clone(),
             static_ip: d.static_ip,
             watched: d.watched,
+            known: d.known,
         }
     }
 }
@@ -80,6 +85,7 @@ struct DeviceRow {
     ip: Option<String>,
     static_ip: bool,
     watched: bool,
+    known: bool,
     online: bool,
     first_seen: Option<DateTime<Utc>>,
     last_seen: Option<DateTime<Utc>>,
@@ -100,6 +106,7 @@ impl DeviceRow {
             ip: self.ip,
             static_ip: self.static_ip,
             watched: self.watched,
+            known: self.known,
             online: self.online,
             first_seen: self.first_seen,
             last_seen: self.last_seen,
@@ -115,7 +122,7 @@ macro_rules! select_devices {
     ($rest:literal) => {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
-     d.comments, d.ip, d.static_ip, d.watched, d.online, d.first_seen, d.last_seen, \
+     d.comments, d.ip, d.static_ip, d.watched, d.known, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id ",
             $rest
@@ -167,8 +174,8 @@ impl Db {
             let mut tx = p.begin().await?;
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
-                 online, created_at, updated_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8, $8) RETURNING id",
+                 known, online, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, FALSE, $9, $9) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -177,6 +184,7 @@ impl Db {
             .bind(&new.ip)
             .bind(new.static_ip)
             .bind(new.watched)
+            .bind(new.known)
             .bind(now)
             .fetch_one(&mut *tx)
             .await?;
@@ -198,7 +206,7 @@ impl Db {
         let affected = with_pool!(self, p => {
             sqlx::query(
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
-                 static_ip = $5, watched = $6, updated_at = $7 WHERE id = $8",
+                 static_ip = $5, watched = $6, known = $7, updated_at = $8 WHERE id = $9",
             )
             .bind(&c.name)
             .bind(&c.name_source)
@@ -206,6 +214,7 @@ impl Db {
             .bind(&c.comments)
             .bind(c.static_ip)
             .bind(c.watched)
+            .bind(c.known)
             .bind(Utc::now())
             .bind(id)
             .execute(p)

@@ -40,6 +40,15 @@
               "type": "integer",
               "format": "int64"
             }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "description": "Only known (`true`) or only unknown (`false`) devices.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -572,6 +581,10 @@
             ],
             "example": "192.168.1.20"
           },
+          "known": {
+            "type": "boolean",
+            "description": "Whether you recognize the device. Defaults to `true` for devices added by hand."
+          },
           "location_id": {
             "type": [
               "integer",
@@ -620,6 +633,7 @@
           "macs",
           "static_ip",
           "watched",
+          "known",
           "online",
           "created_at",
           "updated_at"
@@ -653,6 +667,10 @@
               "null"
             ],
             "description": "Last known IPv4 address."
+          },
+          "known": {
+            "type": "boolean",
+            "description": "The user recognizes this device. Devices found by the scanner start unknown."
           },
           "last_seen": {
             "type": [
@@ -927,6 +945,13 @@
               "string",
               "null"
             ]
+          },
+          "known": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Mark the device as recognized (or not)."
           },
           "location_id": {
             "type": [
