@@ -1,0 +1,28 @@
+{
+    "cSpell.words": [
+        "Authentik",
+        "Gotify",
+        "healthz",
+        "mdns",
+        "netscan",
+        "nmap",
+        "ntfy",
+        "PKCE",
+        "pnet",
+        "readyz",
+        "clippy",
+        "Rescan",
+        "setcap",
+        "SNMP",
+        "sqlx",
+        "SSDP",
+        "tplinkrouterc",
+        "utoipa",
+        "figment",
+        "rustls",
+        "tanstack",
+        "tailwindcss",
+        "openapi",
+        "Scalar"
+    ]
+}

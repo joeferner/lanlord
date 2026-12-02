@@ -1,0 +1,43 @@
+{
+  "name": "netscan",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  // Host networking lets the scanner see the LAN (ARP, mDNS, SSDP, DHCP broadcasts).
+  // NET_RAW / NET_ADMIN are needed for raw sockets (ARP sweep, nmap -O).
+  "runArgs": [
+    "--network=host",
+    "--cap-add=NET_RAW",
+    "--cap-add=NET_ADMIN"
+  ],
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "lts"
+    },
+    // Docker CLI + Compose using the host's Docker daemon (e.g. `docker compose up -d`
+    // for Postgres). Bind-mount paths are resolved on the host, not in this container.
+    "ghcr.io/devcontainers/features/docker-outside-of-docker:1": {}
+  },
+  "mounts": [
+    "source=${localEnv:HOME}${localEnv:USERPROFILE}/.ssh,target=/home/vscode/.ssh,readonly,type=bind"
+  ],
+  "remoteEnv": {
+    "SSH_AUTH_SOCK": "${localEnv:SSH_AUTH_SOCK}"
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "bierner.markdown-emoji",
+        "ms-vscode.hexeditor",
+        "rust-lang.rust-analyzer",
+        "vadimcn.vscode-lldb",
+        "streetsidesoftware.code-spell-checker",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode",
+        "tamasfe.even-better-toml",
+        "ms-kubernetes-tools.vscode-kubernetes-tools",
+        "ms-azuretools.vscode-containers"
+      ]
+    }
+  }
+}

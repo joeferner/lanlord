@@ -1,0 +1,231 @@
+use std::collections::HashMap;
+
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use utoipa::ToSchema;
+
+use super::{Db, with_pool};
+
+/// A device on the network, identified by one or more MAC addresses.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct Device {
+    pub id: i64,
+    /// Display name; `null` if no name is known.
+    pub name: Option<String>,
+    /// Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ...
+    pub name_source: Option<String>,
+    pub location_id: Option<i64>,
+    pub location_name: Option<String>,
+    pub comments: Option<String>,
+    /// MAC addresses, lowercase and colon-separated.
+    pub macs: Vec<String>,
+    /// Last known IPv4 address.
+    pub ip: Option<String>,
+    pub static_ip: bool,
+    /// Watched devices get up/down alerts.
+    pub watched: bool,
+    pub online: bool,
+    /// `null` for devices added by hand that the scanner has not seen yet.
+    pub first_seen: Option<DateTime<Utc>>,
+    pub last_seen: Option<DateTime<Utc>>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A device to insert. MACs must already be normalized.
+#[derive(Debug, Default)]
+pub struct NewDevice {
+    pub name: Option<String>,
+    pub name_source: Option<String>,
+    pub location_id: Option<i64>,
+    pub comments: Option<String>,
+    pub macs: Vec<String>,
+    pub ip: Option<String>,
+    pub static_ip: bool,
+    pub watched: bool,
+}
+
+/// The user-editable fields of a device, applied as a whole.
+#[derive(Debug, Clone)]
+pub struct DeviceChanges {
+    pub name: Option<String>,
+    pub name_source: Option<String>,
+    pub location_id: Option<i64>,
+    pub comments: Option<String>,
+    pub static_ip: bool,
+    pub watched: bool,
+}
+
+impl From<&Device> for DeviceChanges {
+    fn from(d: &Device) -> Self {
+        Self {
+            name: d.name.clone(),
+            name_source: d.name_source.clone(),
+            location_id: d.location_id,
+            comments: d.comments.clone(),
+            static_ip: d.static_ip,
+            watched: d.watched,
+        }
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct DeviceRow {
+    id: i64,
+    name: Option<String>,
+    name_source: Option<String>,
+    location_id: Option<i64>,
+    location_name: Option<String>,
+    comments: Option<String>,
+    ip: Option<String>,
+    static_ip: bool,
+    watched: bool,
+    online: bool,
+    first_seen: Option<DateTime<Utc>>,
+    last_seen: Option<DateTime<Utc>>,
+    created_at: DateTime<Utc>,
+    updated_at: DateTime<Utc>,
+}
+
+impl DeviceRow {
+    fn into_device(self, macs: Vec<String>) -> Device {
+        Device {
+            id: self.id,
+            name: self.name,
+            name_source: self.name_source,
+            location_id: self.location_id,
+            location_name: self.location_name,
+            comments: self.comments,
+            macs,
+            ip: self.ip,
+            static_ip: self.static_ip,
+            watched: self.watched,
+            online: self.online,
+            first_seen: self.first_seen,
+            last_seen: self.last_seen,
+            created_at: self.created_at,
+            updated_at: self.updated_at,
+        }
+    }
+}
+
+/// Prefixes the device SELECT so that every query stays a string literal
+/// (sqlx rejects SQL built at runtime).
+macro_rules! select_devices {
+    ($rest:literal) => {
+        concat!(
+            "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
+     d.comments, d.ip, d.static_ip, d.watched, d.online, d.first_seen, d.last_seen, \
+     d.created_at, d.updated_at \
+     FROM devices d LEFT JOIN locations l ON l.id = d.location_id ",
+            $rest
+        )
+    };
+}
+
+impl Db {
+    pub async fn list_devices(&self) -> sqlx::Result<Vec<Device>> {
+        let (rows, mac_rows): (Vec<DeviceRow>, Vec<(i64, String)>) = with_pool!(self, p => {
+            let rows = sqlx::query_as(select_devices!("ORDER BY d.id")).fetch_all(p).await?;
+            let macs = sqlx::query_as("SELECT device_id, mac FROM device_macs ORDER BY mac")
+                .fetch_all(p)
+                .await?;
+            (rows, macs)
+        });
+        let mut macs: HashMap<i64, Vec<String>> = HashMap::new();
+        for (device_id, mac) in mac_rows {
+            macs.entry(device_id).or_default().push(mac);
+        }
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let m = macs.remove(&r.id).unwrap_or_default();
+                r.into_device(m)
+            })
+            .collect())
+    }
+
+    pub async fn get_device(&self, id: i64) -> sqlx::Result<Option<Device>> {
+        with_pool!(self, p => {
+            let row: Option<DeviceRow> =
+                sqlx::query_as(select_devices!("WHERE d.id = $1")).bind(id).fetch_optional(p).await?;
+            let Some(row) = row else { return Ok(None) };
+            let macs: Vec<String> =
+                sqlx::query_scalar("SELECT mac FROM device_macs WHERE device_id = $1 ORDER BY mac")
+                    .bind(id)
+                    .fetch_all(p)
+                    .await?;
+            Ok(Some(row.into_device(macs)))
+        })
+    }
+
+    /// Inserts a device and its MACs. Fails with a unique violation if one of
+    /// the MACs already belongs to another device.
+    pub async fn create_device(&self, new: NewDevice) -> sqlx::Result<Device> {
+        let now = Utc::now();
+        let id: i64 = with_pool!(self, p => {
+            let mut tx = p.begin().await?;
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
+                 online, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, FALSE, $8, $8) RETURNING id",
+            )
+            .bind(&new.name)
+            .bind(&new.name_source)
+            .bind(new.location_id)
+            .bind(&new.comments)
+            .bind(&new.ip)
+            .bind(new.static_ip)
+            .bind(new.watched)
+            .bind(now)
+            .fetch_one(&mut *tx)
+            .await?;
+            for mac in &new.macs {
+                sqlx::query("INSERT INTO device_macs (mac, device_id) VALUES ($1, $2)")
+                    .bind(mac)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+            id
+        });
+        self.get_device(id).await?.ok_or(sqlx::Error::RowNotFound)
+    }
+
+    /// Writes the editable fields. Returns `None` if the device does not exist.
+    pub async fn update_device(&self, id: i64, c: DeviceChanges) -> sqlx::Result<Option<Device>> {
+        let affected = with_pool!(self, p => {
+            sqlx::query(
+                "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
+                 static_ip = $5, watched = $6, updated_at = $7 WHERE id = $8",
+            )
+            .bind(&c.name)
+            .bind(&c.name_source)
+            .bind(c.location_id)
+            .bind(&c.comments)
+            .bind(c.static_ip)
+            .bind(c.watched)
+            .bind(Utc::now())
+            .bind(id)
+            .execute(p)
+            .await?
+            .rows_affected()
+        });
+        if affected == 0 {
+            return Ok(None);
+        }
+        self.get_device(id).await
+    }
+
+    /// Deletes a device and its MACs. Returns `false` if it did not exist.
+    pub async fn delete_device(&self, id: i64) -> sqlx::Result<bool> {
+        with_pool!(self, p => {
+            let mut tx = p.begin().await?;
+            sqlx::query("DELETE FROM device_macs WHERE device_id = $1").bind(id).execute(&mut *tx).await?;
+            let res = sqlx::query("DELETE FROM devices WHERE id = $1").bind(id).execute(&mut *tx).await?;
+            tx.commit().await?;
+            Ok(res.rows_affected() > 0)
+        })
+    }
+}

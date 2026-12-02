@@ -1,0 +1,18 @@
+import { defineConfig } from "vite";
+import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
+
+// In development the backend runs separately (`cargo run`); Vite proxies the
+// API to it. Override the target with NETSCAN_BACKEND=http://host:port.
+const backend = process.env.NETSCAN_BACKEND ?? "http://localhost:8686";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    proxy: {
+      "/api": backend,
+      "/healthz": backend,
+      "/readyz": backend,
+    },
+  },
+});

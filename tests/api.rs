@@ -1,0 +1,310 @@
+//! End-to-end tests of the HTTP API against a real database.
+//!
+//! Uses in-memory SQLite by default. Set `NETSCAN_TEST_DATABASE_URL` to an
+//! (empty, disposable) Postgres database to run the same tests there; tests
+//! then run serially against it via `--test-threads=1`.
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode, header},
+};
+use http_body_util::BodyExt;
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use netscan::{db::Db, web};
+
+async fn app() -> Router {
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter("netscan=debug")
+        .try_init();
+    let url = std::env::var("NETSCAN_TEST_DATABASE_URL").ok();
+    let db = match url {
+        Some(url) => {
+            let db = Db::connect_with(&url, 2).await.unwrap();
+            db.reset_for_tests().await.unwrap();
+            db
+        }
+        // One connection: every connection to `sqlite::memory:` is a separate database.
+        None => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
+    };
+    web::router(db)
+}
+
+async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(v) => {
+            req = req.header(header::CONTENT_TYPE, "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes)
+            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into()))
+    };
+    (status, value)
+}
+
+#[tokio::test]
+async fn device_lifecycle() {
+    let app = app().await;
+
+    let (s, loc) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": " Office "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{loc}");
+    assert_eq!(loc["name"], "Office");
+
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Printer", "macs": ["AA-BB-CC-DD-EE-FF", "aabbccddeeff"], "ip": "192.168.1.9",
+                    "location_id": loc["id"], "static_ip": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["macs"], json!(["aa:bb:cc:dd:ee:ff"]));
+    assert_eq!(dev["name_source"], "user");
+    assert_eq!(dev["location_name"], "Office");
+    assert_eq!(dev["static_ip"], true);
+    assert_eq!(dev["watched"], false);
+    assert_eq!(dev["online"], false);
+    assert_eq!(dev["first_seen"], Value::Null);
+    let id = dev["id"].as_i64().unwrap();
+
+    // Same MAC again -> conflict.
+    let (s, err) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:ff"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(err["error"], "conflict");
+
+    // PATCH: omitted fields stay, null clears.
+    let (s, dev) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/devices/{id}"),
+        Some(json!({"comments": "2nd floor", "watched": true, "location_id": null})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{dev}");
+    assert_eq!(dev["comments"], "2nd floor");
+    assert_eq!(dev["watched"], true);
+    assert_eq!(dev["static_ip"], true);
+    assert_eq!(dev["name"], "Printer");
+    assert_eq!(dev["location_id"], Value::Null);
+
+    let (_, dev) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/devices/{id}"),
+        Some(json!({"name": "  "})),
+    )
+    .await;
+    assert_eq!(dev["name"], Value::Null);
+    assert_eq!(dev["name_source"], Value::Null);
+
+    let (s, list) = call(&app, "GET", "/api/v1/devices?status=offline", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?status=online", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 0);
+
+    let (s, _) = call(&app, "DELETE", &format!("/api/v1/devices/{id}"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (s, err) = call(&app, "GET", &format!("/api/v1/devices/{id}"), None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(err["error"], "not_found");
+
+    // The MAC is free again.
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:ff"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+}
+
+#[tokio::test]
+async fn device_validation() {
+    let app = app().await;
+    for body in [
+        json!({"macs": []}),
+        json!({"macs": ["nope"]}),
+        json!({"macs": ["aa:bb:cc:dd:ee:01"], "ip": "999.1.1.1"}),
+        json!({"macs": ["aa:bb:cc:dd:ee:01"], "location_id": 999}),
+        json!({"macs": ["aa:bb:cc:dd:ee:01"], "bogus": 1}),
+    ] {
+        let (s, err) = call(&app, "POST", "/api/v1/devices", Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
+        assert_eq!(err["error"], "bad_request");
+    }
+    let (s, _) = call(&app, "GET", "/api/v1/devices?status=maybe", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/devices/999",
+        Some(json!({"watched": true})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn locations() {
+    let app = app().await;
+    let (_, a) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "kitchen"})),
+    )
+    .await;
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Attic"})),
+    )
+    .await;
+
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Attic"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    let (s, _) = call(&app, "POST", "/api/v1/locations", Some(json!({"name": ""}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (_, list) = call(&app, "GET", "/api/v1/locations", None).await;
+    let names: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|l| l["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["Attic", "kitchen"]);
+
+    let (s, renamed) = call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/locations/{}", a["id"]),
+        Some(json!({"name": "Kitchen"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(renamed["name"], "Kitchen");
+
+    // Deleting a location keeps its devices.
+    let (_, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:01"], "location_id": b["id"]})),
+    )
+    .await;
+    let (_, list) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices?location_id={}", b["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (_, locs) = call(&app, "GET", "/api/v1/locations", None).await;
+    assert_eq!(locs[0]["device_count"], 1);
+
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/locations/{}", b["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, dev) = call(&app, "GET", &format!("/api/v1/devices/{}", dev["id"]), None).await;
+    assert_eq!(dev["location_id"], Value::Null);
+    let (s, _) = call(
+        &app,
+        "DELETE",
+        &format!("/api/v1/locations/{}", b["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn docs_health_and_fallbacks() {
+    let app = app().await;
+    let (s, spec) = call(&app, "GET", "/api/openapi.json", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(spec["paths"]["/api/v1/devices"].is_object());
+
+    let (s, html) = call(&app, "GET", "/api/docs", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(
+        html.as_str().unwrap().contains("openapi") || html.as_str().unwrap().contains("scalar")
+    );
+
+    let (s, err) = call(&app, "GET", "/api/v1/nope", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert_eq!(err["error"], "not_found");
+
+    assert_eq!(call(&app, "GET", "/healthz", None).await.0, StatusCode::OK);
+    assert_eq!(call(&app, "GET", "/readyz", None).await.0, StatusCode::OK);
+    // Client-side routes fall back to the UI.
+    assert_eq!(
+        call(&app, "GET", "/devices/1", None).await.0,
+        StatusCode::OK
+    );
+}
+
+/// Every `$ref` in the spec must point at a schema that exists, otherwise
+/// client generators and the docs UI fail.
+#[test]
+fn openapi_refs_resolve() {
+    fn walk(v: &Value, spec: &Value, missing: &mut Vec<String>) {
+        match v {
+            Value::Object(map) => {
+                if let Some(Value::String(r)) = map.get("$ref") {
+                    let pointer = r.trim_start_matches('#');
+                    if spec.pointer(pointer).is_none() {
+                        missing.push(r.clone());
+                    }
+                }
+                map.values().for_each(|v| walk(v, spec, missing));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, spec, missing)),
+            _ => {}
+        }
+    }
+    let spec = serde_json::to_value(netscan::api::openapi()).unwrap();
+    let mut missing = Vec::new();
+    walk(&spec, &spec, &mut missing);
+    assert!(missing.is_empty(), "unresolved $refs: {missing:?}");
+}

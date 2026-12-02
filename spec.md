@@ -1,0 +1,229 @@
+I would like to build a tool similar to https://github.com/netalertx/NetAlertX and https://github.com/aceberg/WatchYourLAN to run
+on my local k8s cluster to monitor device connection history.
+
+The project is intended to be **public** so others can use it: nothing may be hard-coded to my environment
+(Deco, Authentik, my subnet). Every integration is optional and configurable.
+
+# Requirements
+
+- Fast modern web interface
+- Scan the network on a periodic basis for new devices
+- Show a list of online and offline devices
+- Keep a history of online/offline devices
+- Fields
+  - Name
+  - Location (Drop down with ability to add new)
+  - Tags (free-form, multiple per device, e.g. IoT, family, work)
+  - MAC (one or more, see Randomized MACs)
+  - Vendor (from MAC OUI lookup) and inferred device type / icon
+  - IP Address (IP Address history)
+  - Comments
+  - Static IP Checkbox
+  - Watched Checkbox (enables up/down alerts, see Alerts)
+- OIDC/OAuth (I use Authentik, but any OIDC provider should work)
+- Integration with Deco unofficial API to get names and static IP
+- Storage in a configurable SQL database (I use Postgres but would like sqlite as an option for development)
+- Ideally some device introspection like Fing does to determine additional info
+  - mDNS / Bonjour
+  - UPnP/SSDP
+  - SNMP
+  - DHCP fingerprinting
+  - nmap -O -sV
+- Alerts for new devices and for watched devices going down/up
+- Prometheus metrics
+- Public REST API with API tokens, an OpenAPI spec and an HTML API UI for trying the endpoints manually
+- Written in Rust
+- Deployed with a Helm chart
+
+# Design Decisions
+
+## Deployment / Scanning
+
+- Runs as a single pod on the k8s cluster with `hostNetwork: true` and the `NET_RAW` + `NET_ADMIN` capabilities so it can
+  ARP scan and receive mDNS/SSDP/DHCP broadcast traffic on the LAN.
+  - The pod has to be pinned (nodeSelector/affinity) to a node with an interface on the LAN.
+  - `replicas: 1` (`Recreate` strategy) so that two scanners never run at once.
+  - The web UI port must not collide with other hostNetwork services on the node; make it configurable.
+- Scope is a **single subnet**. The interface and CIDR are configurable, with the defaults auto-detected from the host's
+  default route.
+- Discovery:
+  - Active: periodic ARP sweep of the subnet (**default every 5 minutes**, configurable in the UI).
+  - Passive (continuous): listen for ARP, DHCP, mDNS and SSDP traffic so that devices are noticed between sweeps.
+  - Router integration (e.g. Deco) polled on the same interval as the sweep.
+- Ship as a multi-arch container image (amd64/arm64) published to GHCR, and a **Helm chart**.
+
+## Device Presence and History
+
+- A device is **online** if it was seen (by ARP reply, passive traffic or the router client list) within the last N sweeps.
+- History records state transitions (online → offline, offline → online) with timestamps, plus IP address changes.
+- Retention: raw events are pruned after a configurable number of days (**default 90**).
+- Views: device list (filter by online/offline, location, tag, watched, new/unknown), device detail with timeline
+  (presence and IP history), and an events feed.
+
+## Device Names
+
+- Each field that can be filled in automatically stores where its value came from (`user`, `router`, `mdns`, `dhcp`, ...).
+- The router (Deco) name is used automatically for new devices and for devices with no name set.
+- A name set by the user is never overwritten by automatic sources. Clearing it lets automatic names fill in again.
+- The Watched flag is never set automatically (not even for static-IP devices).
+
+## Randomized / Private MACs
+
+- Detect locally administered MACs (the second-least-significant bit of the first octet) and flag them in the UI.
+- A device can have multiple MACs. Users can **merge** a newly seen device into an existing one, which moves its MAC and
+  history to the existing device.
+
+## Deep Introspection
+
+- Passive listeners (mDNS, SSDP, DHCP fingerprinting) run continuously and update device info as data arrives.
+- Active probes (`nmap -O -sV`, SNMP, UPnP description fetch) run:
+  - once automatically when a device is first seen
+  - on demand from a "Rescan" button on the device page
+- Active probes run in a rate-limited background job queue so they never block the presence sweep.
+- Results are stored per device with a timestamp (raw output kept for inspection, key fields parsed: OS guess, open
+  ports/services, hostname, model, manufacturer).
+- `nmap` is shelled out to (bundled in the image); everything else is native Rust where practical.
+
+## Router Integrations (Deco first)
+
+- Router integrations sit behind a `RouterIntegration` trait so that others can add support for their routers
+  (OpenWrt, UniFi, pfSense, ...). All of them are optional and disabled by default.
+- **Deco** (router mode, so it is the DHCP server) provides the client list (names, MAC, IP, online state) and DHCP
+  address reservations.
+- Use: device names (see Device Names), the Static IP flag (from reservations) and online presence as an extra signal.
+- The unofficial API uses an encrypted login with the Deco admin password. It will probably have to be ported to Rust from an
+  existing implementation (e.g. the Python `tplinkrouterc6u` library).
+- Read-only in v1 (no creating reservations from netscan).
+
+## Alerts
+
+- Event types:
+  - **New device**: a MAC that has never been seen before joins the network.
+  - **Watched device down**: a device with the *Watched* flag is offline longer than a grace period.
+  - **Watched device back up**: sent only if a "down" alert was sent before it.
+- Up/down alerts apply **only to watched devices** (e.g. printers, speakers, servers), never to devices like phones that
+  come and go.
+- **Down grace period** so that reboots and firmware updates don't trigger alerts: **default 10 minutes**, configurable
+  globally and per device.
+- Notification channels behind a pluggable `Notifier` trait so that more channels can be added later. v1 ships:
+  - ntfy
+  - Gotify
+- Configure channels and route event types to them in the UI.
+
+## Authentication / Authorization
+
+- OIDC login (any provider; tested with Authentik), Authorization Code flow with PKCE; server-side sessions.
+- Role mapping from a configurable claim (default `groups`) with configurable group names:
+  - **admin**: edit devices, locations, tags, settings, alert channels, API tokens
+  - **viewer**: read-only
+- API tokens (created by admins, scoped admin or read-only, hashed in the DB) for the REST API, for scripts and Home Assistant.
+- Auth mode `none` for local development and for users who put their own auth proxy in front (logs a warning at startup).
+
+## Configuration
+
+- **Infrastructure settings** come from environment variables or a config file (ConfigMap/Secret): database URL, OIDC
+  issuer/client ID/secret, group→role mapping, listen address/port, network interface/CIDR, router integration host and
+  credentials.
+- **Runtime settings** are edited in the UI and stored in the DB: scan interval, offline threshold, grace periods,
+  retention, alert channels and rules, introspection toggles.
+- Every setting has a documented default; the app starts with zero configuration (SQLite, auth `none`,
+  auto-detected interface).
+
+## API and Metrics
+
+- Versioned REST API (`/api/v1`) that the React app also uses: no private endpoints.
+- OpenAPI 3.1 spec generated from the Rust code with `utoipa` (handlers, request/response schemas, error type, auth
+  schemes), served at `/api/openapi.json`.
+- Interactive HTML API UI at `/api/docs` (Scalar, via `utoipa-scalar`; Swagger UI as a fallback) for trying the endpoints
+  manually, including authentication with an API token.
+- The frontend's TypeScript API client is generated from the OpenAPI spec so the two can't drift apart.
+- Server-Sent Events endpoint so the UI updates live (device online/offline, new device).
+- `/metrics` Prometheus endpoint: devices total/online/offline/new, scan duration, scan errors, router poll status,
+  introspection queue depth, alerts sent/failed.
+- `/healthz` and `/readyz` for k8s probes.
+
+## Tech Stack
+
+- **Backend**: Rust, `tokio`, `axum`, `utoipa`.
+- **DB**: `sqlx` with Postgres (production) and SQLite (development); migrations for both, run at startup. Queries are
+  written once and compiled for both backends (native pools, not sqlx's `Any` driver, which cannot decode SQLite
+  booleans or timestamps). Postgres uses native `BOOLEAN`/`TIMESTAMPTZ` columns.
+- **Frontend**: React + TypeScript (Vite), built to static files and embedded in the Rust binary (`rust-embed`), so the
+  image contains only one artifact. Tailwind CSS with small hand-written components, TanStack Query for data fetching,
+  `openapi-fetch` + `openapi-typescript` for the generated API client. (A table library such as TanStack Table can be
+  added when the device list needs more than sorting and filtering.)
+- **Packet capture / ARP**: `pnet` or raw sockets for ARP; `mdns-sd` for mDNS; a raw UDP listener for SSDP and DHCP.
+- **OUI database**: IEEE OUI list bundled at build time and refreshable.
+
+## Development Environment
+
+- VS Code devcontainer (`.devcontainer/`, based on `devcontainer-templates/rust`) with host networking and
+  `NET_RAW`/`NET_ADMIN`, so the scanner can be run against the real LAN during development. Includes Node (for the
+  frontend), Docker CLI + Compose (host daemon; `compose.yaml` starts Postgres for development and tests), nmap,
+  arp-scan, snmp tools, sqlite3, psql and sqlx-cli.
+- The container user is non-root: give the dev binary raw-socket rights with
+  `sudo setcap cap_net_raw,cap_net_admin+eip target/debug/netscan` (or run it with `sudo`).
+
+## Open Source Project Hygiene
+
+- License: MIT.
+- README with screenshots, quick start (`docker run` and Helm), and a configuration reference.
+- GitHub Actions CI: fmt, clippy, tests (SQLite + Postgres), frontend lint/build, image build, Helm lint; release
+  workflow publishes the image and chart.
+- CONTRIBUTING notes on how to add a router integration or notifier.
+
+# Roadmap
+
+We build this in small, usable steps. Each phase ends with something that runs.
+
+1. **Skeleton + MVP scan**
+   - [x] Cargo project, axum server, config loading, SQLite + Postgres via sqlx with migrations.
+   - [ ] ARP sweep of one subnet on an interval; [x] devices table (MAC, IP, first/last seen, online state).
+   - [x] REST API (list/get/update devices, locations) with OpenAPI spec and `/api/docs`. Also: add/delete devices by
+     hand, location rename/delete, `/healthz`, `/readyz`.
+   - [x] React app: device list (online/offline), edit name/location/comments/static IP.
+   - [x] Auth mode `none` only.
+2. **History & richer devices**
+   - Presence and IP history, device detail timeline, events feed, retention pruning.
+   - Tags, OUI vendor lookup, device-type icons, random-MAC flag, live updates via SSE.
+3. **Packaging & first deploy**
+   - Multi-arch container image, Helm chart, `/healthz`, `/readyz`, `/metrics`, CI.
+4. **Authentication**
+   - OIDC login, group-based roles, API tokens (also usable in `/api/docs`).
+5. **Alerts**
+   - New-device and watched up/down alerts with grace period; ntfy and Gotify notifiers; alert settings UI.
+6. **Deco integration**
+   - `RouterIntegration` trait, Deco client (port of the unofficial API), name auto-fill, static IP from reservations.
+7. **Passive discovery**
+   - mDNS, SSDP/UPnP and DHCP fingerprinting listeners; merge devices (random MACs).
+8. **Active introspection**
+   - Job queue, nmap `-O -sV`, SNMP, results on the device page, Rescan button.
+
+# Out of Scope (v1)
+
+- Multiple subnets / VLANs and distributed scanner agents
+- Writing changes back to the router
+- Email, webhook and other notification channels (the trait allows them later)
+- IPv6 neighbor discovery (nice to have later)
+
+# Open Questions
+
+- Final public project name: "netscan" is a generic name already used by other projects.
+
+# NetAlertX
+
+## Pros
+
+- Maintained
+- Has the basic functionality I want
+
+## Cons
+
+- Slow out of date web interface
+- Settings are a mess
+- No Deco integration
+- No device deep introspection
+
+# WatchYourLAN
+
+Not maintained

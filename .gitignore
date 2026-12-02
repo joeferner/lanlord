@@ -1,0 +1,9 @@
+target/
+perf.data
+perf.data.old
+flamegraph.svg
+node_modules/
+frontend/dist/
+*.db
+*.db-shm
+*.db-wal

@@ -1,0 +1,90 @@
+//! Top-level HTTP router: API, API docs, health probes and the embedded web UI.
+
+use axum::{
+    Router,
+    extract::State,
+    http::{StatusCode, Uri, header},
+    response::{Html, IntoResponse, Response},
+    routing::get,
+};
+use rust_embed::RustEmbed;
+use tower_http::trace::TraceLayer;
+use utoipa_scalar::{Scalar, Servable};
+
+use crate::{
+    api::{self, ApiError},
+    db::Db,
+};
+
+/// The built React app (`frontend/dist`). In debug builds files are read from
+/// disk at request time, so `npm run build` is picked up without recompiling.
+#[derive(RustEmbed)]
+#[folder = "frontend/dist"]
+struct Assets;
+
+pub fn router(db: Db) -> Router {
+    let (api, openapi) = api::router(db.clone());
+    let spec = openapi.clone();
+
+    Router::new()
+        .merge(api)
+        .route(
+            "/api/openapi.json",
+            get(move || async move { axum::Json(spec) }),
+        )
+        .merge(Scalar::with_url("/api/docs", openapi))
+        .route("/api/{*rest}", get(api_not_found).fallback(api_not_found))
+        .route("/healthz", get(|| async { "ok" }))
+        .route("/readyz", get(readyz).with_state(db))
+        .fallback(static_file)
+        .layer(TraceLayer::new_for_http())
+}
+
+async fn api_not_found(uri: Uri) -> ApiError {
+    ApiError::NotFound(format!("no API endpoint at {}", uri.path()))
+}
+
+async fn readyz(State(db): State<Db>) -> Response {
+    match db.ping().await {
+        Ok(()) => "ok".into_response(),
+        Err(err) => {
+            tracing::warn!("readiness check failed: {err}");
+            (StatusCode::SERVICE_UNAVAILABLE, "database unavailable").into_response()
+        }
+    }
+}
+
+/// Serves a file from the React build; unknown paths get `index.html` so that
+/// client-side routes work on reload.
+async fn static_file(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    if let Some(file) = Assets::get(path).filter(|_| !path.is_empty()) {
+        let mime = mime_guess::from_path(path).first_or_octet_stream();
+        // Vite puts content hashes in asset file names, so they can be cached forever.
+        let cache = if path.starts_with("assets/") {
+            "public, max-age=31536000, immutable"
+        } else {
+            "no-cache"
+        };
+        return (
+            [
+                (header::CONTENT_TYPE, mime.as_ref()),
+                (header::CACHE_CONTROL, cache),
+            ],
+            file.data,
+        )
+            .into_response();
+    }
+    match Assets::get("index.html") {
+        Some(index) => (
+            [(header::CACHE_CONTROL, "no-cache")],
+            Html(index.data),
+        )
+            .into_response(),
+        None => Html(
+            "<h1>netscan</h1><p>The web UI has not been built. Run <code>npm run build</code> \
+             in <code>frontend/</code>. The API is available at <a href=\"/api/docs\">/api/docs</a>.</p>",
+        )
+        .into_response(),
+    }
+}

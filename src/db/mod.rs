@@ -1,0 +1,110 @@
+//! Database access.
+//!
+//! The app supports SQLite (development, small installs) and Postgres. Each
+//! query is written once in portable SQL with `$n` placeholders and run against
+//! whichever pool is configured through [`with_pool!`], which compiles the
+//! query code once per backend so both use their native types (`BOOLEAN`,
+//! `TIMESTAMPTZ` on Postgres).
+
+mod devices;
+mod locations;
+
+use std::str::FromStr;
+
+use anyhow::Context;
+use sqlx::{
+    PgPool, SqlitePool,
+    postgres::PgPoolOptions,
+    sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
+};
+
+pub use devices::{Device, DeviceChanges, NewDevice};
+pub use locations::Location;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    Sqlite,
+    Postgres,
+}
+
+#[derive(Clone)]
+enum Pool {
+    Sqlite(SqlitePool),
+    Postgres(PgPool),
+}
+
+/// Runs `$body` with `$pool` bound to the concrete pool. The body is compiled
+/// once for each backend.
+macro_rules! with_pool {
+    ($db:expr, $pool:ident => $body:expr) => {
+        match &$db.pool {
+            $crate::db::Pool::Sqlite($pool) => $body,
+            $crate::db::Pool::Postgres($pool) => $body,
+        }
+    };
+}
+use with_pool;
+
+#[derive(Clone)]
+pub struct Db {
+    pool: Pool,
+}
+
+impl Db {
+    /// Connects and runs pending migrations.
+    pub async fn connect(url: &str) -> anyhow::Result<Self> {
+        Self::connect_with(url, 10).await
+    }
+
+    pub async fn connect_with(url: &str, max_connections: u32) -> anyhow::Result<Self> {
+        let pool = if url.starts_with("sqlite:") {
+            let options = SqliteConnectOptions::from_str(url)
+                .context("invalid SQLite URL")?
+                // WAL lets the UI read while the scanner writes (ignored for :memory:).
+                .journal_mode(SqliteJournalMode::Wal)
+                .foreign_keys(true);
+            let pool = SqlitePoolOptions::new()
+                .max_connections(max_connections)
+                .connect_with(options)
+                .await
+                .context("cannot open the SQLite database")?;
+            sqlx::migrate!("./migrations/sqlite").run(&pool).await?;
+            Pool::Sqlite(pool)
+        } else if url.starts_with("postgres:") || url.starts_with("postgresql:") {
+            let pool = PgPoolOptions::new()
+                .max_connections(max_connections)
+                .connect(url)
+                .await
+                .context("cannot connect to Postgres")?;
+            sqlx::migrate!("./migrations/postgres").run(&pool).await?;
+            Pool::Postgres(pool)
+        } else {
+            anyhow::bail!("unsupported database URL (expected sqlite:// or postgres://)");
+        };
+        let db = Self { pool };
+        tracing::info!(backend = ?db.backend(), "database ready");
+        Ok(db)
+    }
+
+    pub fn backend(&self) -> Backend {
+        match self.pool {
+            Pool::Sqlite(_) => Backend::Sqlite,
+            Pool::Postgres(_) => Backend::Postgres,
+        }
+    }
+
+    pub async fn ping(&self) -> sqlx::Result<()> {
+        with_pool!(self, p => sqlx::query("SELECT 1").execute(p).await.map(|_| ()))
+    }
+
+    /// Deletes all rows. Only for tests that share a Postgres database.
+    #[doc(hidden)]
+    pub async fn reset_for_tests(&self) -> sqlx::Result<()> {
+        with_pool!(self, p => {
+            for sql in ["DELETE FROM device_macs", "DELETE FROM devices", "DELETE FROM locations"] {
+                sqlx::query(sql).execute(p).await?;
+            }
+            Ok(())
+        })
+    }
+}

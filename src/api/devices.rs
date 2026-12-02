@@ -1,0 +1,264 @@
+use std::net::IpAddr;
+
+use axum::{extract::State, http::StatusCode};
+use serde::Deserialize;
+use utoipa::{IntoParams, ToSchema};
+use utoipa_axum::{router::OpenApiRouter, routes};
+
+use super::{
+    ErrorBody, clean,
+    error::{ApiError, ApiResult, Json, Path, Query},
+    nullable,
+};
+use crate::{
+    db::{Db, Device, DeviceChanges, NewDevice},
+    mac,
+};
+
+pub fn router() -> OpenApiRouter<Db> {
+    OpenApiRouter::new()
+        .routes(routes!(list_devices, create_device))
+        .routes(routes!(get_device, update_device, delete_device))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum PresenceFilter {
+    Online,
+    Offline,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
+pub struct DeviceQuery {
+    /// Only online or only offline devices.
+    #[param(inline)]
+    status: Option<PresenceFilter>,
+    /// Only devices in this location.
+    location_id: Option<i64>,
+}
+
+/// List devices
+#[utoipa::path(
+    get,
+    path = "/devices",
+    tag = "devices",
+    params(DeviceQuery),
+    responses(
+        (status = 200, body = Vec<Device>),
+        (status = 400, body = ErrorBody),
+    ),
+)]
+async fn list_devices(
+    State(db): State<Db>,
+    Query(q): Query<DeviceQuery>,
+) -> ApiResult<Json<Vec<Device>>> {
+    let mut devices = db.list_devices().await?;
+    devices.retain(|d| {
+        q.status
+            .is_none_or(|s| d.online == (s == PresenceFilter::Online))
+            && q.location_id.is_none_or(|l| d.location_id == Some(l))
+    });
+    Ok(Json(devices))
+}
+
+/// Get a device
+#[utoipa::path(
+    get,
+    path = "/devices/{id}",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = Device),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<Json<Device>> {
+    db.get_device(id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| not_found(id))
+}
+
+/// A device added by hand, e.g. one that is rarely online.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDevice {
+    #[schema(example = "Living room speaker")]
+    name: Option<String>,
+    /// One or more MAC addresses (any common notation).
+    #[schema(example = json!(["aa:bb:cc:dd:ee:ff"]))]
+    macs: Vec<String>,
+    #[schema(example = "192.168.1.20")]
+    ip: Option<String>,
+    location_id: Option<i64>,
+    comments: Option<String>,
+    #[serde(default)]
+    static_ip: bool,
+    #[serde(default)]
+    watched: bool,
+}
+
+/// Add a device
+#[utoipa::path(
+    post,
+    path = "/devices",
+    tag = "devices",
+    request_body = CreateDevice,
+    responses(
+        (status = 201, body = Device),
+        (status = 400, body = ErrorBody),
+        (status = 409, description = "A MAC already belongs to another device", body = ErrorBody),
+    ),
+)]
+async fn create_device(
+    State(db): State<Db>,
+    Json(req): Json<CreateDevice>,
+) -> ApiResult<(StatusCode, Json<Device>)> {
+    if req.macs.is_empty() {
+        return Err(ApiError::BadRequest(
+            "at least one MAC address is required".into(),
+        ));
+    }
+    let mut macs = req
+        .macs
+        .iter()
+        .map(|m| {
+            mac::normalize(m)
+                .ok_or_else(|| ApiError::BadRequest(format!("invalid MAC address: {m}")))
+        })
+        .collect::<ApiResult<Vec<_>>>()?;
+    macs.sort();
+    macs.dedup();
+
+    let ip = clean(req.ip);
+    if let Some(ip) = &ip {
+        ip.parse::<IpAddr>()
+            .map_err(|_| ApiError::BadRequest(format!("invalid IP address: {ip}")))?;
+    }
+    if let Some(id) = req.location_id {
+        check_location(&db, id).await?;
+    }
+    let name = clean(req.name);
+    let device = db
+        .create_device(NewDevice {
+            name_source: name.as_ref().map(|_| "user".into()),
+            name,
+            location_id: req.location_id,
+            comments: clean(req.comments),
+            macs,
+            ip,
+            static_ip: req.static_ip,
+            watched: req.watched,
+        })
+        .await
+        .map_err(|e| match ApiError::from(e) {
+            ApiError::Conflict(_) => {
+                ApiError::Conflict("a MAC address already belongs to another device".into())
+            }
+            other => other,
+        })?;
+    Ok((StatusCode::CREATED, Json(device)))
+}
+
+/// Changes to a device. Omitted fields are left as they are; `null` clears a field.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateDevice {
+    /// Setting a name marks it as user-set, so automatic sources never
+    /// overwrite it. `null` or `""` clears it and lets automatic names fill in again.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>, example = "Office printer")]
+    name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<i64>)]
+    location_id: Option<Option<i64>>,
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    comments: Option<Option<String>>,
+    static_ip: Option<bool>,
+    watched: Option<bool>,
+}
+
+/// Update a device
+#[utoipa::path(
+    patch,
+    path = "/devices/{id}",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    request_body = UpdateDevice,
+    responses(
+        (status = 200, body = Device),
+        (status = 400, body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn update_device(
+    State(db): State<Db>,
+    Path(id): Path<i64>,
+    Json(req): Json<UpdateDevice>,
+) -> ApiResult<Json<Device>> {
+    let current = db.get_device(id).await?.ok_or_else(|| not_found(id))?;
+    let mut changes = DeviceChanges::from(&current);
+
+    if let Some(name) = req.name {
+        changes.name = clean(name);
+        changes.name_source = changes.name.as_ref().map(|_| "user".into());
+    }
+    if let Some(location_id) = req.location_id {
+        if let Some(lid) = location_id {
+            check_location(&db, lid).await?;
+        }
+        changes.location_id = location_id;
+    }
+    if let Some(comments) = req.comments {
+        changes.comments = clean(comments);
+    }
+    if let Some(v) = req.static_ip {
+        changes.static_ip = v;
+    }
+    if let Some(v) = req.watched {
+        changes.watched = v;
+    }
+
+    db.update_device(id, changes)
+        .await?
+        .map(Json)
+        .ok_or_else(|| not_found(id))
+}
+
+/// Delete a device
+///
+/// Removes the device, its MACs and its history. If it is still on the
+/// network it shows up again as a new device.
+#[utoipa::path(
+    delete,
+    path = "/devices/{id}",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn delete_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    if db.delete_device(id).await? {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(not_found(id))
+    }
+}
+
+async fn check_location(db: &Db, id: i64) -> ApiResult<()> {
+    if db.location_exists(id).await? {
+        Ok(())
+    } else {
+        Err(ApiError::BadRequest(format!(
+            "location {id} does not exist"
+        )))
+    }
+}
+
+fn not_found(id: i64) -> ApiError {
+    ApiError::NotFound(format!("device {id} not found"))
+}

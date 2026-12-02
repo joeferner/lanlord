@@ -1,0 +1,36 @@
+// Typed client for the netscan REST API. Types come from `schema.d.ts`, which
+// is generated from the backend's OpenAPI spec: run `npm run gen:api` after
+// changing the API.
+import createClient from "openapi-fetch";
+import type { components, paths } from "./schema";
+
+export type Device = components["schemas"]["Device"];
+export type Location = components["schemas"]["Location"];
+export type CreateDevice = components["schemas"]["CreateDevice"];
+export type UpdateDevice = components["schemas"]["UpdateDevice"];
+export type ServerInfo = components["schemas"]["ServerInfo"];
+type ErrorBody = components["schemas"]["ErrorBody"];
+
+export const api = createClient<paths>({ baseUrl: "/" });
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Returns the response data or throws an `ApiError` with the server's message. */
+export async function unwrap<T>(
+  call: Promise<{ data?: T; error?: unknown; response: Response }>,
+): Promise<T> {
+  const { data, error, response } = await call;
+  if (!response.ok) {
+    const body = error as Partial<ErrorBody> | undefined;
+    throw new ApiError(body?.message ?? response.statusText, response.status, body?.error);
+  }
+  return data as T;
+}
