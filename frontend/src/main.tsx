@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { ApiError } from "./api/client";
 import { Layout } from "./components/Layout";
@@ -9,7 +9,19 @@ import { DevicesPage } from "./pages/DevicesPage";
 import { EventsPage } from "./pages/EventsPage";
 import "./index.css";
 
+// The login expired (or the user logged out in another tab): log in again and
+// come back here.
+let redirecting = false;
+function loginOnUnauthorized(error: Error) {
+  if (redirecting || !(error instanceof ApiError) || error.status !== 401) return;
+  redirecting = true;
+  const here = window.location.pathname + window.location.search;
+  window.location.assign(`/auth/login?return_to=${encodeURIComponent(here)}`);
+}
+
 const queryClient = new QueryClient({
+  queryCache: new QueryCache({ onError: loginOnUnauthorized }),
+  mutationCache: new MutationCache({ onError: loginOnUnauthorized }),
   defaultOptions: {
     queries: {
       // Retry network and server errors once; a 4xx (e.g. a deleted device) will not change.

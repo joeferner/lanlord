@@ -31,6 +31,36 @@ config:
   oui:
     # Extra IEEE OUI CSV files to load at startup (a path inside the container).
     path: ""
+  auth:
+    # none: no login, everyone can change everything (lanlord logs a warning).
+    #   Only for trusted networks or behind your own auth proxy.
+    # oidc: log in with an OpenID Connect provider (Authentik, Keycloak, ...).
+    mode: none
+    oidc:
+      # e.g. https://authentik.example.com/application/o/lanlord/
+      issuerUrl: ""
+      clientId: ""
+      # Client secret of a confidential client; empty for a public client.
+      # Prefer existingSecret.
+      clientSecret: ""
+      # Name of an existing Secret holding the client secret; overrides clientSecret.
+      existingSecret: ""
+      existingSecretKey: client-secret
+      # lanlord's public URL + /auth/callback; register it with the provider.
+      # Empty: built from the first ingress host (https if ingress.tls is set).
+      redirectUrl: ""
+      # Where the provider sends the browser after logout (register it too).
+      # Empty: the provider shows its own logged-out page.
+      postLogoutRedirectUrl: ""
+      # Claim with the user's groups; a dotted path reaches nested claims.
+      groupsClaim: groups
+      # Members can change everything.
+      adminGroup: lanlord-admins
+      # Members can look but not change. Empty: every user who can log in at
+      # the provider. Users in neither group are refused.
+      viewerGroup: lanlord-viewers
+      # Days a login lasts without activity.
+      sessionDays: 7
 
 database:
   # Database URL. Empty: SQLite in /data (see persistence). For Postgres, e.g.

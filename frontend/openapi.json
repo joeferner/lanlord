@@ -643,6 +643,27 @@
         }
       }
     },
+    "/api/v1/me": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Current user",
+        "description": "Who is logged in and their role. Answers 401 when nobody is: send the\nbrowser to `/auth/login?return_to=<path>`.",
+        "operationId": "get_me",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Me"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/scan": {
       "get": {
         "tags": [
@@ -905,6 +926,13 @@
   },
   "components": {
     "schemas": {
+      "AuthMode": {
+        "type": "string",
+        "enum": [
+          "none",
+          "oidc"
+        ]
+      },
       "Change": {
         "type": "object",
         "description": "The `data` of a `change` event on `/api/v1/stream`.",
@@ -1244,7 +1272,7 @@
         "properties": {
           "error": {
             "type": "string",
-            "description": "Machine-readable code: `bad_request`, `not_found`, `conflict`, `internal`.",
+            "description": "Machine-readable code: `bad_request`, `unauthorized`, `forbidden`,\n`not_found`, `conflict`, `internal`.",
             "example": "not_found"
           },
           "message": {
@@ -1327,6 +1355,37 @@
         },
         "additionalProperties": false
       },
+      "Me": {
+        "type": "object",
+        "description": "The caller.",
+        "required": [
+          "auth_mode",
+          "role"
+        ],
+        "properties": {
+          "auth_mode": {
+            "$ref": "#/components/schemas/AuthMode",
+            "description": "`none`: no login, everyone is an admin. `oidc`: logged in with the\nOpenID Connect provider; log out with a `POST` to `/auth/logout`."
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Display name; `null` in auth mode `none`.",
+            "example": "Jane Doe"
+          },
+          "role": {
+            "$ref": "#/components/schemas/Role"
+          }
+        }
+      },
       "RenameTag": {
         "type": "object",
         "required": [
@@ -1339,6 +1398,14 @@
           }
         },
         "additionalProperties": false
+      },
+      "Role": {
+        "type": "string",
+        "description": "What a user may do.",
+        "enum": [
+          "viewer",
+          "admin"
+        ]
       },
       "ScanStatus": {
         "type": "object",
@@ -1641,8 +1708,21 @@
         },
         "additionalProperties": false
       }
+    },
+    "securitySchemes": {
+      "session": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "lanlord_session",
+        "description": "Login session (auth mode `oidc`): log in at `/auth/login` in the same browser."
+      }
     }
   },
+  "security": [
+    {
+      "session": []
+    }
+  ],
   "tags": [
     {
       "name": "devices",

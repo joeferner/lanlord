@@ -17,6 +17,8 @@ export type EventKind = components["schemas"]["EventKind"];
 export type EventPage = components["schemas"]["EventPage"];
 export type Tag = components["schemas"]["Tag"];
 export type DeviceType = components["schemas"]["DeviceType"];
+export type Me = components["schemas"]["Me"];
+export type Role = components["schemas"]["Role"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
 export const api = createClient<paths>({ baseUrl: "/" });

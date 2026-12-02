@@ -6,6 +6,7 @@ use tracing_subscriber::EnvFilter;
 
 use lanlord::{
     api::{self, AppState},
+    auth::Auth,
     config::Config,
     db::Db,
     live::Live,
@@ -70,12 +71,15 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         metrics.clone(),
     );
     lanlord::retention::start(db.clone(), live.clone());
+    let auth = Auth::new(&config.auth, db.clone())?;
+    auth.start_pruning();
     let app = web::router(AppState {
         db,
         scanner,
         oui,
         live: live.clone(),
         metrics,
+        auth,
     });
 
     let listener = tokio::net::TcpListener::bind(config.listen)

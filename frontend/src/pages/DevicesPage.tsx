@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { MapPin, Plus, Search, Tag as TagIcon } from "lucide-react";
 import type { Device } from "@/api/client";
-import { useDevices, useLocations, useTags } from "@/api/hooks";
+import { useNavigate } from "react-router";
+import { useCanEdit, useDevices, useLocations, useTags } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTable } from "@/components/DeviceTable";
 import { LocationsDialog } from "@/components/LocationsDialog";
@@ -20,6 +21,8 @@ export function DevicesPage() {
   const devices = useDevices();
   const { data: locations = [] } = useLocations();
   const { data: tags = [] } = useTags();
+  const canEdit = useCanEdit();
+  const navigate = useNavigate();
 
   const [presence, setPresence] = useState<Presence>("all");
   const [locationFilter, setLocationFilter] = useState("all");
@@ -134,17 +137,19 @@ export function DevicesPage() {
           </Select>
         )}
 
-        <div className="ml-auto flex gap-2">
-          <Button variant="outline" onClick={() => setShowTags(true)}>
-            <TagIcon /> Tags
-          </Button>
-          <Button variant="outline" onClick={() => setShowLocations(true)}>
-            <MapPin /> Locations
-          </Button>
-          <Button onClick={() => openSheet({ kind: "new" })}>
-            <Plus /> Add device
-          </Button>
-        </div>
+        {canEdit && (
+          <div className="ml-auto flex gap-2">
+            <Button variant="outline" onClick={() => setShowTags(true)}>
+              <TagIcon /> Tags
+            </Button>
+            <Button variant="outline" onClick={() => setShowLocations(true)}>
+              <MapPin /> Locations
+            </Button>
+            <Button onClick={() => openSheet({ kind: "new" })}>
+              <Plus /> Add device
+            </Button>
+          </div>
+        )}
       </div>
 
       {devices.isPending && <p className="py-12 text-center text-sm text-muted-foreground">Loading devices…</p>}
@@ -157,7 +162,7 @@ export function DevicesPage() {
         <div className="rounded-xl border border-dashed py-16 text-center">
           <p className="font-medium">No devices yet</p>
           <p className="mt-1 text-sm text-muted-foreground">
-            Devices appear here once the network is scanned. You can also add one by hand.
+            Devices appear here once the network is scanned.{canEdit && " You can also add one by hand."}
           </p>
         </div>
       )}
@@ -166,7 +171,8 @@ export function DevicesPage() {
           <DeviceTable
             devices={visible}
             selectedId={sheetOpen && sheetDevice ? sheetDevice.id : null}
-            onSelect={(d) => openSheet({ kind: "edit", device: d })}
+            // Viewers cannot edit: show the device's page instead.
+            onSelect={(d) => (canEdit ? openSheet({ kind: "edit", device: d }) : void navigate(`/devices/${d.id}`))}
           />
         ) : (
           <p className="py-12 text-center text-sm text-muted-foreground">No devices match the filters.</p>

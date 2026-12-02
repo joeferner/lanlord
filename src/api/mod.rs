@@ -7,6 +7,7 @@ mod error;
 mod events;
 mod info;
 mod locations;
+mod me;
 mod scan;
 mod settings;
 mod stream;
@@ -20,12 +21,19 @@ use axum::{
     response::Response,
 };
 use serde::{Deserialize, Deserializer};
-use utoipa::OpenApi;
+use utoipa::{
+    Modify, OpenApi,
+    openapi::{
+        RefOr, Response as OaResponse, ResponseBuilder,
+        security::{ApiKey, ApiKeyValue, SecurityRequirement, SecurityScheme},
+    },
+};
 use utoipa_axum::router::OpenApiRouter;
 
 use std::sync::Arc;
 
 use crate::{
+    auth::{self, Auth},
     db::Db,
     live::{Live, Topic},
     metrics::Metrics,
@@ -44,6 +52,7 @@ pub struct AppState {
     pub oui: Arc<Oui>,
     pub live: Live,
     pub metrics: Metrics,
+    pub auth: Auth,
 }
 
 #[derive(OpenApi)]
@@ -63,8 +72,63 @@ pub struct AppState {
         (name = "tags", description = "Free-form device labels"),
     ),
     components(schemas(ErrorBody)),
+    modifiers(&Security),
 )]
 struct ApiDoc;
+
+/// Documents authentication: the session cookie, and the 401/403 answers
+/// every endpoint can give. Reading needs the viewer role, writing admin.
+/// (With auth mode `none` neither applies.)
+struct Security;
+
+impl Modify for Security {
+    fn modify(&self, openapi: &mut utoipa::openapi::OpenApi) {
+        let components = openapi.components.get_or_insert_with(Default::default);
+        components.add_security_scheme(
+            "session",
+            SecurityScheme::ApiKey(ApiKey::Cookie(ApiKeyValue::with_description(
+                auth::SESSION_COOKIE,
+                "Login session (auth mode `oidc`): log in at `/auth/login` in the same browser.",
+            ))),
+        );
+        openapi.security = Some(vec![SecurityRequirement::new(
+            "session",
+            Vec::<String>::new(),
+        )]);
+        let error = |desc: &str| -> RefOr<OaResponse> {
+            ResponseBuilder::new()
+                .description(desc)
+                .content(
+                    "application/json",
+                    utoipa::openapi::ContentBuilder::new()
+                        .schema(Some(utoipa::openapi::Ref::from_schema_name("ErrorBody")))
+                        .build(),
+                )
+                .build()
+                .into()
+        };
+        for item in openapi.paths.paths.values_mut() {
+            for op in [
+                &mut item.get,
+                &mut item.post,
+                &mut item.put,
+                &mut item.patch,
+                &mut item.delete,
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let responses = &mut op.responses.responses;
+                responses
+                    .entry("401".into())
+                    .or_insert_with(|| error("Not logged in"));
+                responses.entry("403".into()).or_insert_with(|| {
+                    error("Role too low (writes need admin) or cross-origin request")
+                });
+            }
+        }
+    }
+}
 
 fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(
@@ -77,7 +141,8 @@ fn api_router() -> OpenApiRouter<AppState> {
             .merge(settings::router())
             .merge(stream::router())
             .merge(tags::router())
-            .merge(info::router()),
+            .merge(info::router())
+            .merge(me::router()),
     )
 }
 
@@ -85,9 +150,11 @@ fn api_router() -> OpenApiRouter<AppState> {
 pub fn router(state: AppState) -> (Router, utoipa::openapi::OpenApi) {
     let (router, openapi) = api_router().split_for_parts();
     let live = state.live.clone();
+    let auth = state.auth.clone();
     let router = router
         .with_state(state)
-        .layer(middleware::from_fn_with_state(live, notify_writes));
+        .layer(middleware::from_fn_with_state(live, notify_writes))
+        .layer(middleware::from_fn_with_state(auth, auth::require_role));
     (router, openapi)
 }
 

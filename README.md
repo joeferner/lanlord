@@ -8,7 +8,8 @@ built to run on Kubernetes (Helm chart) but works anywhere. Integrations such as
 optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
-> name, tag and locate devices in the web UI or through the REST API. Alerts, login and router integrations come next.
+> name, tag and locate devices in the web UI or through the REST API, with optional OIDC login. Alerts, API tokens
+> and router integrations come next.
 > See the [roadmap](spec.md#roadmap).
 
 ## Install
@@ -50,6 +51,43 @@ kubectl label namespace lanlord pod-security.kubernetes.io/enforce=privileged
 
 The container drops all capabilities except `NET_RAW` and leaves `allowPrivilegeEscalation` on. The binary gets
 `NET_RAW` from a file capability, which the kernel ignores under `no_new_privs`.
+
+### Login (OIDC)
+
+By default (`auth.mode = none`) there is no login and anyone who can reach lanlord can change everything; lanlord logs
+a warning at startup. Use it only on a trusted network or behind your own authenticating proxy.
+
+With `auth.mode = oidc`, users log in with any OpenID Connect provider (Authentik, Keycloak, Authelia, Google, ...)
+through the Authorization Code flow with PKCE. Their role comes from a groups claim in the ID token (or, if it is not
+there, from the userinfo endpoint):
+
+- **admin** (members of `auth.oidc.admin_group`, default `lanlord-admins`) can change devices, locations, tags and
+  settings.
+- **viewer** (members of `auth.oidc.viewer_group`, default `lanlord-viewers`) can look but not change. Set
+  `viewer_group` to an empty string to let every user the provider authenticates in as a viewer.
+- Anyone else is refused.
+
+At the provider, create an OAuth2/OpenID client (confidential with a secret, or public) and register the redirect URI
+`https://<lanlord host>/auth/callback`. If the provider offers RP-initiated logout, logging out of lanlord also ends the
+provider session; register `auth.oidc.post_logout_redirect_url` there if you set it. Make sure the groups claim is in
+the ID token or userinfo: Authentik includes `groups` with the default `profile` scope, while Keycloak needs a group
+mapper (or set `groups_claim = "realm_access.roles"` to use realm roles).
+
+```sh
+LANLORD_AUTH__MODE=oidc
+LANLORD_AUTH__OIDC__ISSUER_URL=https://authentik.example.com/application/o/lanlord/
+LANLORD_AUTH__OIDC__CLIENT_ID=lanlord
+LANLORD_AUTH__OIDC__CLIENT_SECRET=...
+LANLORD_AUTH__OIDC__REDIRECT_URL=https://lanlord.example.com/auth/callback
+```
+
+With Helm, set `config.auth.mode=oidc` and the `config.auth.oidc.*` values (the client secret preferably through
+`config.auth.oidc.existingSecret`); the redirect URL defaults to the first ingress host.
+
+Logins are sessions stored in the database (the cookie holds a random token, the database only its hash), so they
+survive restarts. A session lasts `session_days` (default 7) after the last visit. `/healthz`, `/readyz`, `/metrics`
+and the API docs (`/api/docs`, `/api/openapi.json`) stay reachable without logging in; everything else needs a
+session, and writes need the admin role.
 
 ### Health and metrics
 
@@ -154,11 +192,27 @@ environment variables. Nested keys use `__` in variable names.
 | ---------------- | ------------------------- | ----------------------------------------- |
 | `listen`         | `LANLORD_LISTEN`          | `0.0.0.0:8686`                            |
 | `database_url`   | `LANLORD_DATABASE_URL`    | `sqlite://lanlord.db?mode=rwc`            |
-| `auth.mode`      | `LANLORD_AUTH__MODE`      | `none` (only mode for now)                |
+| `auth.mode`      | `LANLORD_AUTH__MODE`      | `none` (no login); `oidc`                 |
 | `scan.enabled`   | `LANLORD_SCAN__ENABLED`   | `true`                                    |
 | `scan.interface` | `LANLORD_SCAN__INTERFACE` | interface of the default route            |
 | `scan.cidr`      | `LANLORD_SCAN__CIDR`      | the interface's IPv4 subnet (/16 at most) |
 | `oui.path`       | `LANLORD_OUI__PATH`       | none (built-in vendor list only)          |
+
+With `auth.mode = oidc` (see [Login (OIDC)](#login-oidc)), the `auth.oidc` settings, as
+`LANLORD_AUTH__OIDC__<NAME>`:
+
+| Setting                    | Default                    | Meaning                                                    |
+| -------------------------- | -------------------------- | ---------------------------------------------------------- |
+| `issuer_url`               | required                   | provider's issuer; discovery is read from it               |
+| `client_id`                | required                   |                                                            |
+| `client_secret`            | empty (public client)      |                                                            |
+| `redirect_url`             | required                   | `https://<lanlord host>/auth/callback`                     |
+| `post_logout_redirect_url` | empty                      | where the provider sends the browser after logout          |
+| `scopes`                   | `["openid", "profile", "email"]` | e.g. `LANLORD_AUTH__OIDC__SCOPES='[openid, profile, groups]'` |
+| `groups_claim`             | `groups`                   | claim with the groups; dotted path for nested claims       |
+| `admin_group`              | `lanlord-admins`           | group whose members are admins                             |
+| `viewer_group`             | `lanlord-viewers`          | group whose members are viewers; empty: every user         |
+| `session_days`             | `7`                        | days a login lasts after the last visit (1 to 365)         |
 
 Logging uses `RUST_LOG` (default `lanlord=info,tower_http=info`).
 
@@ -183,6 +237,7 @@ src/
   config.rs     configuration loading
   web.rs        top-level router: API, docs, health probes, embedded UI
   api/          REST handlers (/api/v1) and OpenAPI definitions
+  auth/         auth modes, sessions, roles; OIDC login (/auth/*)
   db/           queries, written once for SQLite and Postgres
   scan/         interface detection, ARP sweep, sweep scheduler
   retention.rs  hourly pruning of old history
@@ -192,7 +247,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API and presence tests
+tests/          end-to-end API, auth (against a fake OIDC provider) and presence tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows

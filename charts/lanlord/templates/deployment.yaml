@@ -68,6 +68,40 @@ spec:
             - name: LANLORD_OUI__PATH
               value: {{ . | quote }}
             {{- end }}
+            {{- with .Values.config.auth }}
+            - name: LANLORD_AUTH__MODE
+              value: {{ .mode | quote }}
+            {{- if eq .mode "oidc" }}
+            - name: LANLORD_AUTH__OIDC__ISSUER_URL
+              value: {{ required "config.auth.oidc.issuerUrl is required with auth mode oidc" .oidc.issuerUrl | quote }}
+            - name: LANLORD_AUTH__OIDC__CLIENT_ID
+              value: {{ required "config.auth.oidc.clientId is required with auth mode oidc" .oidc.clientId | quote }}
+            {{- if .oidc.existingSecret }}
+            - name: LANLORD_AUTH__OIDC__CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .oidc.existingSecret }}
+                  key: {{ .oidc.existingSecretKey }}
+            {{- else if .oidc.clientSecret }}
+            - name: LANLORD_AUTH__OIDC__CLIENT_SECRET
+              value: {{ .oidc.clientSecret | quote }}
+            {{- end }}
+            - name: LANLORD_AUTH__OIDC__REDIRECT_URL
+              value: {{ include "lanlord.oidcRedirectUrl" $ | quote }}
+            {{- with .oidc.postLogoutRedirectUrl }}
+            - name: LANLORD_AUTH__OIDC__POST_LOGOUT_REDIRECT_URL
+              value: {{ . | quote }}
+            {{- end }}
+            - name: LANLORD_AUTH__OIDC__GROUPS_CLAIM
+              value: {{ .oidc.groupsClaim | quote }}
+            - name: LANLORD_AUTH__OIDC__ADMIN_GROUP
+              value: {{ .oidc.adminGroup | quote }}
+            - name: LANLORD_AUTH__OIDC__VIEWER_GROUP
+              value: {{ .oidc.viewerGroup | quote }}
+            - name: LANLORD_AUTH__OIDC__SESSION_DAYS
+              value: {{ .oidc.sessionDays | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.database.existingSecret }}
             - name: LANLORD_DATABASE_URL
               valueFrom:

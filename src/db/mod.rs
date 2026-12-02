@@ -10,6 +10,7 @@ mod devices;
 mod events;
 mod locations;
 mod presence;
+mod sessions;
 mod settings;
 mod tags;
 
@@ -26,6 +27,7 @@ pub use devices::{Device, DeviceChanges, NewDevice};
 pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use presence::{SeenHost, SweepOutcome};
+pub use sessions::Session;
 pub use settings::Settings;
 pub use tags::Tag;
 
@@ -117,6 +119,7 @@ impl Db {
                 "DELETE FROM devices",
                 "DELETE FROM locations",
                 "DELETE FROM settings",
+                "DELETE FROM sessions",
             ] {
                 sqlx::query(sql).execute(p).await?;
             }

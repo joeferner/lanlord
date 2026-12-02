@@ -220,7 +220,13 @@ We build this in small, usable steps. Each phase ends with something that runs.
      image build + smoke test. Release on `vX.Y.Z` tags publishes the image and chart to GHCR.
    - [ ] First deploy to a real cluster.
 4. **Authentication**
-   - OIDC login, group-based roles
+   - [x] OIDC login, group-based roles. `auth.mode = oidc`: Authorization Code + PKCE via `/auth/login`,
+     `/auth/callback`, `POST /auth/logout` (also ends the provider session through `end_session_endpoint` when
+     offered). Sessions in the database (hashed token, sliding expiry, `session_days`, default 7). Role from
+     `groups_claim` (ID token, else userinfo): `admin_group` → admin, `viewer_group` → viewer (empty: everyone),
+     neither → refused. API: reads need viewer, writes admin, cross-origin writes refused; `GET /api/v1/me`.
+     `/healthz`, `/readyz`, `/metrics` and the API docs stay public. UI hides edit controls from viewers and shows
+     the user with a logout button. Helm `config.auth.*`.
    - API tokens (also usable in `/api/docs`).
 5. **Alerts**
    - New-device and watched up/down alerts with grace period; ntfy and Gotify notifiers; alert settings UI.

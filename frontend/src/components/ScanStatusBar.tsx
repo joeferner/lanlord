@@ -1,5 +1,5 @@
 import { AlertTriangle, Radar, RefreshCw } from "lucide-react";
-import { useScanStatus, useStartScan } from "@/api/hooks";
+import { useCanEdit, useScanStatus, useStartScan } from "@/api/hooks";
 import { fullDate, timeAgo } from "@/format";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 export function ScanStatusBar() {
   const { data: status } = useScanStatus();
   const start = useStartScan();
+  const canEdit = useCanEdit();
   if (!status) return null;
 
   if (!status.enabled) {
@@ -44,9 +45,11 @@ export function ScanStatusBar() {
         {!status.running && status.next_scan_at && (
           <span title={fullDate(status.next_scan_at)}>Next {timeAgo(status.next_scan_at)}</span>
         )}
-        <Button variant="ghost" size="xs" className="text-primary hover:text-primary" onClick={() => start.mutate()} disabled={status.running || start.isPending}>
-          <RefreshCw className={status.running ? "animate-spin" : ""} /> Scan now
-        </Button>
+        {canEdit && (
+          <Button variant="ghost" size="xs" className="text-primary hover:text-primary" onClick={() => start.mutate()} disabled={status.running || start.isPending}>
+            <RefreshCw className={status.running ? "animate-spin" : ""} /> Scan now
+          </Button>
+        )}
       </div>
       {error && !status.running && (
         <Alert className="border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">

@@ -19,6 +19,7 @@ const keys = {
   settings: ["settings"] as const,
   events: ["events"] as const,
   tags: ["tags"] as const,
+  me: ["me"] as const,
 };
 
 export function useDevices() {
@@ -114,6 +115,20 @@ export function useServerInfo() {
     queryFn: () => unwrap(api.GET("/api/v1/info")),
     staleTime: Infinity,
   });
+}
+
+/** The logged-in user (in auth mode `none`, an anonymous admin). */
+export function useMe() {
+  return useQuery({
+    queryKey: keys.me,
+    queryFn: () => unwrap(api.GET("/api/v1/me")),
+    staleTime: Infinity,
+  });
+}
+
+/** Whether the user may change things (the admin role). False while loading. */
+export function useCanEdit(): boolean {
+  return useMe().data?.role === "admin";
 }
 
 /** Device and location changes affect each other (names, device counts). */

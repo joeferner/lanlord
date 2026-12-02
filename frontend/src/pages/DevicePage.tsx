@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, Check, Eye, Pencil, Pin, Shuffle } from "lucide-react";
 import { ApiError, type Device, type DeviceEvent } from "@/api/client";
-import { useAllDeviceEvents, useDevice, useDeviceEvents, useSettings } from "@/api/hooks";
+import { useAllDeviceEvents, useCanEdit, useDevice, useDeviceEvents, useSettings } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { deviceTypes } from "@/deviceTypes";
@@ -48,6 +48,7 @@ function BackLink() {
 function DeviceDetail({ device }: { device: Device }) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const canEdit = useCanEdit();
 
   return (
     <div className="space-y-4">
@@ -73,9 +74,11 @@ function DeviceDetail({ device }: { device: Device }) {
             {device.location_name && <> · {device.location_name}</>}
           </p>
         </div>
-        <Button variant="outline" className="ml-auto" onClick={() => setEditing(true)}>
-          <Pencil /> Edit
-        </Button>
+        {canEdit && (
+          <Button variant="outline" className="ml-auto" onClick={() => setEditing(true)}>
+            <Pencil /> Edit
+          </Button>
+        )}
       </div>
 
       <div className="grid items-start gap-4 lg:grid-cols-3">

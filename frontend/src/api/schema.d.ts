@@ -142,6 +142,27 @@ export interface paths {
         patch: operations["update_location"];
         trace?: never;
     };
+    "/api/v1/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current user
+         * @description Who is logged in and their role. Answers 401 when nobody is: send the
+         *     browser to `/auth/login?return_to=<path>`.
+         */
+        get: operations["get_me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan": {
         parameters: {
             query?: never;
@@ -258,6 +279,8 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @enum {string} */
+        AuthMode: "none" | "oidc";
         /** @description The `data` of a `change` event on `/api/v1/stream`. */
         Change: {
             topics: components["schemas"]["Topic"][];
@@ -366,7 +389,8 @@ export interface components {
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
             /**
-             * @description Machine-readable code: `bad_request`, `not_found`, `conflict`, `internal`.
+             * @description Machine-readable code: `bad_request`, `unauthorized`, `forbidden`,
+             *     `not_found`, `conflict`, `internal`.
              * @example not_found
              */
             error: string;
@@ -404,10 +428,30 @@ export interface components {
             /** @example Living room */
             name: string;
         };
+        /** @description The caller. */
+        Me: {
+            /**
+             * @description `none`: no login, everyone is an admin. `oidc`: logged in with the
+             *     OpenID Connect provider; log out with a `POST` to `/auth/logout`.
+             */
+            auth_mode: components["schemas"]["AuthMode"];
+            email?: string | null;
+            /**
+             * @description Display name; `null` in auth mode `none`.
+             * @example Jane Doe
+             */
+            name?: string | null;
+            role: components["schemas"]["Role"];
+        };
         RenameTag: {
             /** @example IoT */
             name: string;
         };
+        /**
+         * @description What a user may do.
+         * @enum {string}
+         */
+        Role: "viewer" | "admin";
         /** @description The state of the scanner, as shown in the UI. */
         ScanStatus: {
             /**
@@ -961,6 +1005,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Me"];
                 };
             };
         };

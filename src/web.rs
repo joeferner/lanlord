@@ -1,10 +1,11 @@
 //! Top-level HTTP router: API, API docs, health probes and the embedded web UI.
 
 use axum::{
-    Router,
+    Extension, Router,
     extract::State,
     http::{StatusCode, Uri, header},
-    response::{Html, IntoResponse, Response},
+    middleware,
+    response::{Html, IntoResponse, Redirect, Response},
     routing::get,
 };
 use rust_embed::RustEmbed;
@@ -13,6 +14,7 @@ use utoipa_scalar::{Scalar, Servable};
 
 use crate::{
     api::{self, ApiError, AppState},
+    auth::{self, Principal},
     db::Db,
     metrics::Metrics,
 };
@@ -26,6 +28,7 @@ struct Assets;
 pub fn router(state: AppState) -> Router {
     let db = state.db.clone();
     let metrics = state.metrics.clone();
+    let auth = state.auth.clone();
     let (api, openapi) = api::router(state);
     let spec = openapi.clone();
 
@@ -40,7 +43,10 @@ pub fn router(state: AppState) -> Router {
         .route("/healthz", get(|| async { "ok" }))
         .route("/readyz", get(readyz).with_state(db.clone()))
         .route("/metrics", get(metrics_text).with_state((db, metrics)))
+        .merge(auth::router(auth.clone()))
         .fallback(static_file)
+        // Every route sees the caller; the API and the UI decide what it may do.
+        .layer(middleware::from_fn_with_state(auth, auth::authenticate))
         .layer(TraceLayer::new_for_http())
 }
 
@@ -76,8 +82,9 @@ async fn metrics_text(State((db, metrics)): State<(Db, Metrics)>) -> Response {
 }
 
 /// Serves a file from the React build; unknown paths get `index.html` so that
-/// client-side routes work on reload.
-async fn static_file(uri: Uri) -> Response {
+/// client-side routes work on reload. The page needs a login (the app's
+/// scripts and styles do not: they hold no data).
+async fn static_file(user: Option<Extension<Principal>>, uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if let Some(file) = Assets::get(path).filter(|_| !path.is_empty()) {
         let mime = mime_guess::from_path(path).first_or_octet_stream();
@@ -96,6 +103,11 @@ async fn static_file(uri: Uri) -> Response {
         )
             .into_response();
     }
+    if user.is_none() {
+        let here = uri.path_and_query().map_or("/", |p| p.as_str());
+        let target = format!("/auth/login?return_to={}", urlencode(here));
+        return Redirect::to(&target).into_response();
+    }
     match Assets::get("index.html") {
         Some(index) => (
             [(header::CACHE_CONTROL, "no-cache")],
@@ -108,4 +120,8 @@ async fn static_file(uri: Uri) -> Response {
         )
         .into_response(),
     }
+}
+
+fn urlencode(s: &str) -> String {
+    url::form_urlencoded::byte_serialize(s.as_bytes()).collect()
 }

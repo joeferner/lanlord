@@ -9,25 +9,31 @@ publish = false
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", features = ["macros"] }
+base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde", "std"] }
 clap = { version = "4", features = ["derive", "env"] }
+cookie = "0.18"
 csv = "1.4.0"
 figment = { version = "0.10", features = ["env", "toml"] }
 futures-util = "0.3.34"
+getrandom = "0.4"
 ipnetwork = "0.20"
 mime_guess = "2"
+openidconnect = "4"
 pnet_datalink = "0.35"
 pnet_packet = "0.35"
 prometheus-client = "0.26.0"
 rust-embed = "8"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio", "sqlite", "tls-rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+url = "2"
 utoipa = { version = "6", features = ["axum_extras", "chrono"] }
 utoipa-axum = "0.3"
 utoipa-scalar = { version = "0.4", features = ["axum"] }
@@ -35,6 +41,7 @@ utoipa-scalar = { version = "0.4", features = ["axum"] }
 [dev-dependencies]
 figment = { version = "0.10", features = ["env", "test", "toml"] }
 http-body-util = "0.1"
+jsonwebtoken = { version = "10", features = ["rust_crypto"] }
 tower = { version = "0.5", features = ["util"] }
 
 [profile.release]

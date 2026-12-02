@@ -64,13 +64,113 @@ pub struct ScanConfig {
 #[serde(deny_unknown_fields)]
 pub struct AuthConfig {
     pub mode: AuthMode,
+    /// Settings for `mode = "oidc"`; ignored otherwise.
+    #[serde(default)]
+    pub oidc: OidcConfig,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthMode {
     /// No authentication: for local development or behind an auth proxy.
+    /// Everyone is an admin.
     None,
+    /// Log in with an OpenID Connect provider; roles come from a groups claim.
+    Oidc,
+}
+
+/// OpenID Connect login (Authorization Code flow with PKCE).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct OidcConfig {
+    /// Issuer URL; `/.well-known/openid-configuration` is fetched from it.
+    /// Authentik: `https://authentik.example.com/application/o/<slug>/`.
+    pub issuer_url: String,
+    pub client_id: String,
+    /// Client secret of a confidential client. Leave empty for a public client.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub client_secret: String,
+    /// lanlord's public URL followed by `/auth/callback`, e.g.
+    /// `https://lanlord.example.com/auth/callback`. Register it with the provider.
+    pub redirect_url: String,
+    /// Where the provider sends the browser after logout, e.g.
+    /// `https://lanlord.example.com/`. Must be registered with the provider.
+    /// Empty: the provider shows its own logged-out page.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub post_logout_redirect_url: String,
+    /// Scopes to request. `openid` is always requested.
+    pub scopes: Vec<String>,
+    /// Claim holding the user's groups (a list or a single string). A dotted
+    /// path reaches nested claims, e.g. `realm_access.roles`. Looked up in the
+    /// ID token, then at the userinfo endpoint.
+    pub groups_claim: String,
+    /// Members of this group are admins: they can change everything.
+    pub admin_group: String,
+    /// Members of this group are viewers: read-only. Empty: every user the
+    /// provider authenticates is at least a viewer. Users in neither group are
+    /// refused.
+    pub viewer_group: String,
+    /// Days a login lasts without activity. Each visit extends it.
+    pub session_days: u32,
+}
+
+impl Default for OidcConfig {
+    fn default() -> Self {
+        Self {
+            issuer_url: String::new(),
+            client_id: String::new(),
+            client_secret: String::new(),
+            redirect_url: String::new(),
+            post_logout_redirect_url: String::new(),
+            scopes: vec!["openid".into(), "profile".into(), "email".into()],
+            groups_claim: "groups".into(),
+            admin_group: "lanlord-admins".into(),
+            viewer_group: "lanlord-viewers".into(),
+            session_days: 7,
+        }
+    }
+}
+
+impl OidcConfig {
+    /// Checks the values needed for OIDC; returns a message for the operator.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        let url = |name: &str, value: &str| -> anyhow::Result<url::Url> {
+            ensure!(
+                !value.is_empty(),
+                "auth.oidc.{name} must be set when auth.mode is oidc"
+            );
+            let url = url::Url::parse(value)
+                .with_context(|| format!("auth.oidc.{name} is not a valid URL"))?;
+            ensure!(
+                matches!(url.scheme(), "http" | "https"),
+                "auth.oidc.{name} must be an http(s) URL"
+            );
+            Ok(url)
+        };
+        url("issuer_url", &self.issuer_url)?;
+        url("redirect_url", &self.redirect_url)?;
+        if !self.post_logout_redirect_url.is_empty() {
+            url("post_logout_redirect_url", &self.post_logout_redirect_url)?;
+        }
+        ensure!(
+            !self.client_id.is_empty(),
+            "auth.oidc.client_id must be set when auth.mode is oidc"
+        );
+        ensure!(
+            !self.groups_claim.trim().is_empty(),
+            "auth.oidc.groups_claim must not be empty"
+        );
+        ensure!(
+            !self.admin_group.trim().is_empty(),
+            "auth.oidc.admin_group must not be empty"
+        );
+        ensure!(
+            (1..=365).contains(&self.session_days),
+            "auth.oidc.session_days must be between 1 and 365"
+        );
+        Ok(())
+    }
 }
 
 impl Default for Config {
@@ -80,6 +180,7 @@ impl Default for Config {
             database_url: "sqlite://lanlord.db?mode=rwc".into(),
             auth: AuthConfig {
                 mode: AuthMode::None,
+                oidc: OidcConfig::default(),
             },
             scan: ScanConfig {
                 enabled: true,
@@ -98,7 +199,7 @@ impl Config {
             anyhow::ensure!(file.exists(), "config file {} not found", file.display());
             figment = figment.merge(Toml::file(file));
         }
-        figment
+        let config: Self = figment
             // LANLORD_CONFIG names the file; LANLORD_TEST_DATABASE_URL is for the test suite.
             .merge(
                 Env::prefixed("LANLORD_")
@@ -106,7 +207,11 @@ impl Config {
                     .ignore(&["config", "test_database_url"]),
             )
             .extract()
-            .context("invalid configuration")
+            .context("invalid configuration")?;
+        if config.auth.mode == AuthMode::Oidc {
+            config.auth.oidc.validate()?;
+        }
+        Ok(config)
     }
 }
 
@@ -140,6 +245,40 @@ mod tests {
             assert_eq!(cfg.scan.interface.as_deref(), Some("eth0"));
             assert_eq!(cfg.scan.cidr, Some("10.1.0.0/22".parse().unwrap()));
             assert_eq!(cfg.oui.path, Some(PathBuf::from("/data/oui")));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn oidc_config() {
+        figment::Jail::expect_with(|jail| {
+            jail.set_env("LANLORD_AUTH__MODE", "oidc");
+            jail.set_env(
+                "LANLORD_AUTH__OIDC__ISSUER_URL",
+                "https://id.example.com/app/",
+            );
+            assert!(
+                Config::load(None).is_err(),
+                "client_id and redirect_url missing"
+            );
+
+            jail.set_env("LANLORD_AUTH__OIDC__CLIENT_ID", "lanlord");
+            jail.set_env(
+                "LANLORD_AUTH__OIDC__REDIRECT_URL",
+                "https://lanlord.example.com/auth/callback",
+            );
+            jail.set_env("LANLORD_AUTH__OIDC__VIEWER_GROUP", "");
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.auth.mode, AuthMode::Oidc);
+            assert_eq!(cfg.auth.oidc.client_id, "lanlord");
+            assert_eq!(cfg.auth.oidc.client_secret, "");
+            assert_eq!(cfg.auth.oidc.groups_claim, "groups");
+            assert_eq!(cfg.auth.oidc.admin_group, "lanlord-admins");
+            assert_eq!(cfg.auth.oidc.viewer_group, "");
+            assert_eq!(cfg.auth.oidc.session_days, 7);
+
+            jail.set_env("LANLORD_AUTH__OIDC__REDIRECT_URL", "not a url");
+            assert!(Config::load(None).is_err());
             Ok(())
         });
     }

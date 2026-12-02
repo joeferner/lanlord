@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
-import { BookOpen, Settings as SettingsIcon } from "lucide-react";
-import { useServerInfo } from "@/api/hooks";
+import { BookOpen, LogOut, Settings as SettingsIcon } from "lucide-react";
+import { useMe, useServerInfo } from "@/api/hooks";
 import { useLiveConnected, useLiveUpdates } from "@/api/live";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -14,6 +15,7 @@ const navLink = cn(
 
 export function Layout() {
   const { data: info } = useServerInfo();
+  const { data: me } = useMe();
   useLiveUpdates();
   const live = useLiveConnected();
   const [showSettings, setShowSettings] = useState(false);
@@ -41,9 +43,25 @@ export function Layout() {
             <a href="/api/docs" className={buttonVariants({ variant: "ghost" })}>
               <BookOpen /> API
             </a>
-            <Button variant="ghost" onClick={() => setShowSettings(true)}>
-              <SettingsIcon /> Settings
-            </Button>
+            {me?.role === "admin" && (
+              <Button variant="ghost" onClick={() => setShowSettings(true)}>
+                <SettingsIcon /> Settings
+              </Button>
+            )}
+            {me?.auth_mode === "oidc" && (
+              <>
+                <span className="ml-2 flex items-center gap-2 text-sm" title={me.email ?? undefined}>
+                  <span className="max-w-40 truncate">{me.name ?? "Signed in"}</span>
+                  {me.role === "viewer" && <Badge variant="secondary">read-only</Badge>}
+                </span>
+                {/* A real form POST: the server answers with a redirect to the provider's logout. */}
+                <form method="post" action="/auth/logout">
+                  <Button type="submit" variant="ghost" size="icon" title="Log out" aria-label="Log out">
+                    <LogOut />
+                  </Button>
+                </form>
+              </>
+            )}
             <span
               className="ml-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground"
               title={live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically"}

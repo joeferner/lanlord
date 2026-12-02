@@ -15,7 +15,9 @@ use tower::ServiceExt;
 
 use std::sync::{Arc, LazyLock};
 
-use lanlord::{api::AppState, db::Db, live::Live, metrics::Metrics, oui::Oui, scan::Scanner, web};
+use lanlord::{
+    api::AppState, auth::Auth, db::Db, live::Live, metrics::Metrics, oui::Oui, scan::Scanner, web,
+};
 
 static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
 
@@ -44,6 +46,7 @@ async fn app_with_live(live: Live) -> Router {
         oui: OUI.clone(),
         live,
         metrics: Metrics::new(),
+        auth: Auth::none(),
     })
 }
 
