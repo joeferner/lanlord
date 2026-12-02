@@ -10,6 +10,7 @@
 //! are edited in the UI; they do not belong here.
 
 use std::{
+    fmt,
     net::SocketAddr,
     path::{Path, PathBuf},
 };
@@ -29,9 +30,39 @@ pub struct Config {
     pub listen: SocketAddr,
     /// sqlx database URL: `sqlite://path?mode=rwc` or `postgres://user:pass@host/db`.
     pub database_url: String,
+    /// Postgres password, kept out of the URL (e.g. from a Secret a Postgres
+    /// operator manages). Needs no URL escaping and overrides a password in
+    /// the URL. Ignored with SQLite.
+    #[serde(default)]
+    pub database_password: Secret,
     pub auth: AuthConfig,
     pub scan: ScanConfig,
     pub oui: OuiConfig,
+}
+
+/// A secret value. `Debug` hides it, so a logged config never shows it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(String);
+
+impl Secret {
+    pub fn new(value: impl Into<String>) -> Self {
+        Self(value.into())
+    }
+
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if self.0.is_empty() { "\"\"" } else { "\"***\"" })
+    }
 }
 
 /// MAC vendor lookup. A snapshot of the IEEE registry is built in.
@@ -178,6 +209,7 @@ impl Default for Config {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8686)),
             database_url: "sqlite://lanlord.db?mode=rwc".into(),
+            database_password: Secret::default(),
             auth: AuthConfig {
                 mode: AuthMode::None,
                 oidc: OidcConfig::default(),
@@ -231,17 +263,24 @@ mod tests {
             assert_eq!(cfg.scan.interface, None);
             assert_eq!(cfg.scan.cidr, None);
             assert_eq!(cfg.oui.path, None);
+            assert!(cfg.database_password.is_empty());
 
             jail.create_file(
                 "lanlord.toml",
                 "listen = \"127.0.0.1:9000\"\n[auth]\nmode = \"none\"\n[scan]\ninterface = \"eth0\"\n",
             )?;
             jail.set_env("LANLORD_DATABASE_URL", "postgres://localhost/lanlord");
+            jail.set_env("LANLORD_DATABASE_PASSWORD", "p@ss:w/rd%");
             jail.set_env("LANLORD_SCAN__CIDR", "10.1.0.0/22");
             jail.set_env("LANLORD_OUI__PATH", "/data/oui");
             let cfg = Config::load(Some(Path::new("lanlord.toml"))).unwrap();
             assert_eq!(cfg.listen, "127.0.0.1:9000".parse().unwrap());
             assert_eq!(cfg.database_url, "postgres://localhost/lanlord");
+            assert_eq!(cfg.database_password.expose(), "p@ss:w/rd%");
+            assert!(
+                !format!("{cfg:?}").contains("p@ss"),
+                "Debug output shows the password"
+            );
             assert_eq!(cfg.scan.interface.as_deref(), Some("eth0"));
             assert_eq!(cfg.scan.cidr, Some("10.1.0.0/22".parse().unwrap()));
             assert_eq!(cfg.oui.path, Some(PathBuf::from("/data/oui")));

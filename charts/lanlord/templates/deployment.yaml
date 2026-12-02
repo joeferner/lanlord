@@ -112,6 +112,15 @@ spec:
             - name: LANLORD_DATABASE_URL
               value: {{ .Values.database.url | quote }}
             {{- end }}
+            {{- with .Values.database.passwordSecret }}
+            {{- if .name }}
+            - name: LANLORD_DATABASE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name }}
+                  key: {{ .key | default "password" }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

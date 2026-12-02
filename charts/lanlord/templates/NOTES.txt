@@ -28,6 +28,12 @@ Or forward a local port to the Service:
   open http://localhost:8686/
 {{- end }}
 {{- if not (or .Values.database.url .Values.database.existingSecret) }}
+{{- if .Values.database.passwordSecret.name }}
+
+WARNING: database.passwordSecret is set but no database URL is, so lanlord
+uses SQLite and ignores the password. Set database.url (without a password)
+or database.existingSecret to use Postgres.
+{{- end }}
 {{- if not .Values.persistence.enabled }}
 
 WARNING: persistence is disabled and no database is configured; the SQLite

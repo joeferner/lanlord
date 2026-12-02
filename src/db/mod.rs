@@ -20,7 +20,7 @@ use std::str::FromStr;
 use anyhow::Context;
 use sqlx::{
     PgPool, SqlitePool,
-    postgres::PgPoolOptions,
+    postgres::{PgConnectOptions, PgPoolOptions},
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
@@ -63,13 +63,28 @@ pub struct Db {
 }
 
 impl Db {
-    /// Connects and runs pending migrations.
-    pub async fn connect(url: &str) -> anyhow::Result<Self> {
-        Self::connect_with(url, 10).await
+    /// Connects and runs pending migrations. `password`, when given, is the
+    /// Postgres password: it overrides one in the URL, and is ignored with a
+    /// warning for SQLite.
+    pub async fn connect(url: &str, password: Option<&str>) -> anyhow::Result<Self> {
+        Self::connect_with_password(url, password, 10).await
     }
 
     pub async fn connect_with(url: &str, max_connections: u32) -> anyhow::Result<Self> {
+        Self::connect_with_password(url, None, max_connections).await
+    }
+
+    /// Like [`Db::connect`] with a pool size. Neither the URL nor the password
+    /// goes into logs or error messages.
+    pub async fn connect_with_password(
+        url: &str,
+        password: Option<&str>,
+        max_connections: u32,
+    ) -> anyhow::Result<Self> {
         let pool = if url.starts_with("sqlite:") {
+            if password.is_some() {
+                tracing::warn!("database_password is set but the database is SQLite; ignoring it");
+            }
             let options = SqliteConnectOptions::from_str(url)
                 .context("invalid SQLite URL")?
                 // WAL lets the UI read while the scanner writes (ignored for :memory:).
@@ -83,9 +98,14 @@ impl Db {
             sqlx::migrate!("./migrations/sqlite").run(&pool).await?;
             Pool::Sqlite(pool)
         } else if url.starts_with("postgres:") || url.starts_with("postgresql:") {
+            let mut options = PgConnectOptions::from_str(url).context("invalid Postgres URL")?;
+            if let Some(password) = password {
+                // Sent to the server as is, so it needs no URL escaping.
+                options = options.password(password);
+            }
             let pool = PgPoolOptions::new()
                 .max_connections(max_connections)
-                .connect(url)
+                .connect_with(options)
                 .await
                 .context("cannot connect to Postgres")?;
             sqlx::migrate!("./migrations/postgres").run(&pool).await?;

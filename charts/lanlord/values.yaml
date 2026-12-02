@@ -70,6 +70,14 @@ database:
   # Name of an existing Secret holding the database URL; overrides url.
   existingSecret: ""
   existingSecretKey: database-url
+  # Secret holding only the Postgres password, e.g. one a Postgres operator
+  # creates and rotates (CloudNativePG, Crunchy, Zalando, Bitnami). Sets
+  # LANLORD_DATABASE_PASSWORD, which overrides a password in the URL, so the
+  # URL can leave it out: postgres://lanlord@pg-rw.postgres.svc:5432/lanlord.
+  # Works with url or existingSecret. The password needs no URL escaping.
+  passwordSecret:
+    name: ""
+    key: password
 
 # Volume at /data for the SQLite database. Not needed with Postgres; when
 # disabled /data is an emptyDir and its contents are lost with the pod.

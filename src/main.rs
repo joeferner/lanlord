@@ -61,7 +61,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let oui = Arc::new(Oui::load(config.oui.path.as_deref())?);
     tracing::info!("{} MAC vendor prefixes loaded", oui.len());
 
-    let db = Db::connect(&config.database_url).await?;
+    let password = Some(config.database_password.expose()).filter(|p| !p.is_empty());
+    let db = Db::connect(&config.database_url, password).await?;
     let live = Live::new();
     let metrics = Metrics::new();
     let scanner = Scanner::start(

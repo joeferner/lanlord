@@ -52,6 +52,18 @@ kubectl label namespace lanlord pod-security.kubernetes.io/enforce=privileged
 The container drops all capabilities except `NET_RAW` and leaves `allowPrivilegeEscalation` on. The binary gets
 `NET_RAW` from a file capability, which the kernel ignores under `no_new_privs`.
 
+If a Postgres operator keeps the password in its own Secret, point `database.passwordSecret` at it and leave the
+password out of the URL. lanlord reads it from `LANLORD_DATABASE_PASSWORD` and picks up a rotated password when the pod
+restarts. For example, with a CloudNativePG cluster and a managed role whose `kubernetes.io/basic-auth` Secret is
+`pg-lanlord`:
+
+```yaml
+database:
+  url: postgres://lanlord@pg-rw.postgres.svc:5432/lanlord
+  passwordSecret:
+    name: pg-lanlord # key defaults to `password`
+```
+
 ### Login (OIDC)
 
 By default (`auth.mode = none`) there is no login and anyone who can reach lanlord can change everything; lanlord logs
@@ -215,15 +227,19 @@ LANLORD_TEST_DATABASE_URL=postgres://lanlord:lanlord@localhost:5432/lanlord_test
 Settings come from defaults, then an optional TOML file (`--config lanlord.toml` or `LANLORD_CONFIG`), then
 environment variables. Nested keys use `__` in variable names.
 
-| Setting          | Environment variable      | Default                                   |
-| ---------------- | ------------------------- | ----------------------------------------- |
-| `listen`         | `LANLORD_LISTEN`          | `0.0.0.0:8686`                            |
-| `database_url`   | `LANLORD_DATABASE_URL`    | `sqlite://lanlord.db?mode=rwc`            |
-| `auth.mode`      | `LANLORD_AUTH__MODE`      | `none` (no login); `oidc`                 |
-| `scan.enabled`   | `LANLORD_SCAN__ENABLED`   | `true`                                    |
-| `scan.interface` | `LANLORD_SCAN__INTERFACE` | interface of the default route            |
-| `scan.cidr`      | `LANLORD_SCAN__CIDR`      | the interface's IPv4 subnet (/16 at most) |
-| `oui.path`       | `LANLORD_OUI__PATH`       | none (built-in vendor list only)          |
+| Setting             | Environment variable        | Default                                                      |
+| ------------------- | --------------------------- | ------------------------------------------------------------ |
+| `listen`            | `LANLORD_LISTEN`            | `0.0.0.0:8686`                                               |
+| `database_url`      | `LANLORD_DATABASE_URL`      | `sqlite://lanlord.db?mode=rwc`                               |
+| `database_password` | `LANLORD_DATABASE_PASSWORD` | empty; Postgres password apart from the URL, overrides it    |
+| `auth.mode`         | `LANLORD_AUTH__MODE`        | `none` (no login); `oidc`                                    |
+| `scan.enabled`      | `LANLORD_SCAN__ENABLED`     | `true`                                                       |
+| `scan.interface`    | `LANLORD_SCAN__INTERFACE`   | interface of the default route                               |
+| `scan.cidr`         | `LANLORD_SCAN__CIDR`        | the interface's IPv4 subnet (/16 at most)                    |
+| `oui.path`          | `LANLORD_OUI__PATH`         | none (built-in vendor list only)                             |
+
+`database_password` needs no URL escaping, so it can hold `@`, `/`, `:` or `%`. It is ignored (with a warning) for
+SQLite.
 
 With `auth.mode = oidc` (see [Login (OIDC)](#login-oidc)), the `auth.oidc` settings, as
 `LANLORD_AUTH__OIDC__<NAME>`:
