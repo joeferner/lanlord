@@ -1,9 +1,13 @@
 import { useState } from "react";
-import { Check, Pencil, Plus, Trash2, X } from "lucide-react";
-import type { Location } from "../api/client";
-import { useCreateLocation, useDeleteLocation, useLocations, useRenameLocation } from "../api/hooks";
+import { Check, Pencil, Plus, Trash2 } from "lucide-react";
+import type { Location } from "@/api/client";
+import { useCreateLocation, useDeleteLocation, useLocations, useRenameLocation } from "@/api/hooks";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 
-export function LocationsDialog({ onClose }: { onClose: () => void }) {
+export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { data: locations = [] } = useLocations();
   const create = useCreateLocation();
   const [name, setName] = useState("");
@@ -15,40 +19,33 @@ export function LocationsDialog({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <div className="fixed inset-0 z-30 flex items-start justify-center bg-black/30 p-4 pt-24" onClick={onClose}>
-      <div
-        role="dialog"
-        aria-label="Locations"
-        className="w-full max-w-md rounded-lg border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-zinc-900"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <header className="flex items-center justify-between border-b border-zinc-200 px-5 py-3 dark:border-zinc-800">
-          <h2 className="font-semibold">Locations</h2>
-          <button type="button" onClick={onClose} className="rounded p-1 hover:bg-zinc-100 dark:hover:bg-zinc-800" aria-label="Close">
-            <X className="size-4" />
-          </button>
-        </header>
-        <ul className="max-h-96 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800">
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>Locations</DialogTitle>
+          <DialogDescription>Places you can assign devices to.</DialogDescription>
+        </DialogHeader>
+        <ul className="-mx-4 max-h-96 divide-y overflow-y-auto border-y">
           {locations.map((l) => (
             <LocationRow key={l.id} location={l} />
           ))}
-          {locations.length === 0 && <li className="px-5 py-4 text-sm text-zinc-500">No locations yet.</li>}
+          {locations.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No locations yet.</li>}
         </ul>
         <form
-          className="flex gap-2 border-t border-zinc-200 px-5 py-3 dark:border-zinc-800"
+          className="flex gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             void add();
           }}
         >
-          <input className="input" placeholder="New location" value={name} onChange={(e) => setName(e.target.value)} />
-          <button type="submit" className="btn-primary" disabled={create.isPending}>
-            <Plus className="size-4" /> Add
-          </button>
+          <Input placeholder="New location" value={name} onChange={(e) => setName(e.target.value)} />
+          <Button type="submit" disabled={create.isPending}>
+            <Plus /> Add
+          </Button>
         </form>
-        {create.error && <p className="px-5 pb-3 text-xs text-red-600">{create.error.message}</p>}
-      </div>
-    </div>
+        {create.error && <p className="text-xs text-destructive">{create.error.message}</p>}
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -57,53 +54,73 @@ function LocationRow({ location }: { location: Location }) {
   const remove = useDeleteLocation();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(location.name);
-  const error = rename.error ?? remove.error;
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const save = async () => {
     await rename.mutateAsync({ id: location.id, name });
     setEditing(false);
   };
 
-  const del = () => {
-    const devices = location.device_count === 1 ? "1 device" : `${location.device_count} devices`;
-    if (location.device_count === 0 || confirm(`Delete "${location.name}"? ${devices} will have no location.`)) {
-      remove.mutate(location.id);
-    }
-  };
+  const devices = location.device_count === 1 ? "1 device" : `${location.device_count} devices`;
 
   return (
-    <li className="px-5 py-2">
+    <li className="px-4 py-2">
       <div className="flex items-center gap-2">
         {editing ? (
           <>
-            <input
+            <Input
               autoFocus
-              className="input"
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void save();
-                if (e.key === "Escape") setEditing(false);
+                if (e.key === "Escape") {
+                  e.stopPropagation(); // cancel the edit, keep the dialog open
+                  setEditing(false);
+                  setName(location.name);
+                }
               }}
             />
-            <button type="button" className="btn-secondary" onClick={() => void save()} aria-label="Save">
-              <Check className="size-4" />
-            </button>
+            <Button variant="outline" size="icon" onClick={() => void save()} aria-label="Save">
+              <Check />
+            </Button>
           </>
         ) : (
           <>
             <span className="flex-1 text-sm">{location.name}</span>
-            <span className="text-xs text-zinc-500">{location.device_count} devices</span>
-            <button type="button" className="rounded p-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800" onClick={() => setEditing(true)} aria-label="Rename">
-              <Pencil className="size-3.5" />
-            </button>
-            <button type="button" className="rounded p-1.5 text-red-600 hover:bg-red-50 dark:hover:bg-red-950" onClick={del} aria-label="Delete">
-              <Trash2 className="size-3.5" />
-            </button>
+            <span className="text-xs text-muted-foreground">{devices}</span>
+            <Button variant="ghost" size="icon-sm" onClick={() => setEditing(true)} aria-label={`Rename ${location.name}`}>
+              <Pencil />
+            </Button>
+            <Button
+              variant="ghost"
+              size="icon-sm"
+              className="text-destructive hover:text-destructive"
+              onClick={() => setConfirmDelete(true)}
+              aria-label={`Delete ${location.name}`}
+            >
+              <Trash2 />
+            </Button>
           </>
         )}
       </div>
-      {error && <p className="mt-1 text-xs text-red-600">{error.message}</p>}
+      {rename.error && <p className="mt-1 text-xs text-destructive">{rename.error.message}</p>}
+      <ConfirmDialog
+        open={confirmDelete}
+        onOpenChange={(o) => {
+          setConfirmDelete(o);
+          if (!o) remove.reset();
+        }}
+        title={`Delete "${location.name}"?`}
+        description={
+          location.device_count > 0
+            ? `${devices} in this location will be kept, without a location.`
+            : "No devices are in this location."
+        }
+        onConfirm={() => remove.mutate(location.id, { onSuccess: () => setConfirmDelete(false) })}
+        pending={remove.isPending}
+        error={remove.error?.message}
+      />
     </li>
   );
 }

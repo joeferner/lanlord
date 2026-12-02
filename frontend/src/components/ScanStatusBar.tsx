@@ -1,6 +1,8 @@
 import { AlertTriangle, Radar, RefreshCw } from "lucide-react";
-import { useScanStatus, useStartScan } from "../api/hooks";
-import { fullDate, timeAgo } from "../format";
+import { useScanStatus, useStartScan } from "@/api/hooks";
+import { fullDate, timeAgo } from "@/format";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 
 /** Last/next sweep and a "Scan now" button; shows sweep errors as a banner. */
 export function ScanStatusBar() {
@@ -9,7 +11,7 @@ export function ScanStatusBar() {
   if (!status) return null;
 
   if (!status.enabled) {
-    return <p className="text-xs text-zinc-500">Scanning is disabled in the configuration.</p>;
+    return <p className="text-xs text-muted-foreground">Scanning is disabled in the configuration.</p>;
   }
 
   const last = status.last_scan;
@@ -17,7 +19,7 @@ export function ScanStatusBar() {
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-zinc-500">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <Radar className="size-3.5" />
           {status.interface && status.cidr ? (
@@ -42,23 +44,16 @@ export function ScanStatusBar() {
         {!status.running && status.next_scan_at && (
           <span title={fullDate(status.next_scan_at)}>Next {timeAgo(status.next_scan_at)}</span>
         )}
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 font-medium text-teal-700 hover:text-teal-900 disabled:opacity-50 dark:text-teal-400 dark:hover:text-teal-300"
-          onClick={() => start.mutate()}
-          disabled={status.running || start.isPending}
-        >
-          <RefreshCw className={`size-3.5 ${status.running ? "animate-spin" : ""}`} /> Scan now
-        </button>
+        <Button variant="ghost" size="xs" className="text-primary hover:text-primary" onClick={() => start.mutate()} disabled={status.running || start.isPending}>
+          <RefreshCw className={status.running ? "animate-spin" : ""} /> Scan now
+        </Button>
       </div>
       {error && !status.running && (
-        <p className="flex items-start gap-2 rounded-md bg-amber-50 p-2.5 text-sm text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
-          <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-          <span>
-            <span className="font-medium">Scan failed: </span>
-            {error}
-          </span>
-        </p>
+        <Alert className="border-amber-500/40 bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+          <AlertTriangle />
+          <AlertTitle>Scan failed</AlertTitle>
+          <AlertDescription className="text-amber-900/90 dark:text-amber-200/90">{error}</AlertDescription>
+        </Alert>
       )}
     </div>
   );

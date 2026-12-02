@@ -1,8 +1,12 @@
 import { useState } from "react";
 import { Plus } from "lucide-react";
-import { useCreateLocation, useLocations } from "../api/hooks";
+import { useCreateLocation, useLocations } from "@/api/hooks";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-const NEW = "__new__";
+const NONE = "none";
+const NEW = "new";
 
 /** Location drop-down with an inline "New location…" entry. */
 export function LocationSelect({
@@ -31,10 +35,9 @@ export function LocationSelect({
     return (
       <div>
         <div className="flex gap-2">
-          <input
+          <Input
             id={id}
             autoFocus
-            className="input"
             placeholder="New location name"
             value={name}
             onChange={(e) => setName(e.target.value)}
@@ -43,38 +46,51 @@ export function LocationSelect({
                 e.preventDefault();
                 void add();
               }
-              if (e.key === "Escape") setAdding(false);
+              if (e.key === "Escape") {
+                e.stopPropagation(); // don't close the surrounding sheet
+                setAdding(false);
+              }
             }}
           />
-          <button type="button" className="btn-primary" onClick={() => void add()} disabled={create.isPending}>
-            <Plus className="size-4" /> Add
-          </button>
-          <button type="button" className="btn-secondary" onClick={() => setAdding(false)}>
+          <Button type="button" onClick={() => void add()} disabled={create.isPending}>
+            <Plus /> Add
+          </Button>
+          <Button type="button" variant="outline" onClick={() => setAdding(false)}>
             Cancel
-          </button>
+          </Button>
         </div>
-        {create.error && <p className="mt-1 text-xs text-red-600">{create.error.message}</p>}
+        {create.error && <p className="mt-1 text-xs text-destructive">{create.error.message}</p>}
       </div>
     );
   }
 
+  const items: Record<string, string> = { [NONE]: "No location", [NEW]: "New location…" };
+  for (const l of locations) items[String(l.id)] = l.name;
+
   return (
-    <select
-      id={id}
-      className="input"
-      value={value ?? ""}
-      onChange={(e) => {
-        if (e.target.value === NEW) setAdding(true);
-        else onChange(e.target.value ? Number(e.target.value) : null);
+    <Select
+      items={items}
+      value={value === null ? NONE : String(value)}
+      onValueChange={(v) => {
+        if (v === NEW) setAdding(true);
+        else onChange(v === NONE || v === null ? null : Number(v));
       }}
     >
-      <option value="">No location</option>
-      {locations.map((l) => (
-        <option key={l.id} value={l.id}>
-          {l.name}
-        </option>
-      ))}
-      <option value={NEW}>+ New location…</option>
-    </select>
+      <SelectTrigger id={id} className="w-full">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value={NONE}>No location</SelectItem>
+        {locations.map((l) => (
+          <SelectItem key={l.id} value={String(l.id)}>
+            {l.name}
+          </SelectItem>
+        ))}
+        <SelectSeparator />
+        <SelectItem value={NEW}>
+          <Plus /> New location…
+        </SelectItem>
+      </SelectContent>
+    </Select>
   );
 }

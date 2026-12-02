@@ -154,9 +154,9 @@ The project is intended to be **public** so others can use it: nothing may be ha
   written once and compiled for both backends (native pools, not sqlx's `Any` driver, which cannot decode SQLite
   booleans or timestamps). Postgres uses native `BOOLEAN`/`TIMESTAMPTZ` columns.
 - **Frontend**: React + TypeScript (Vite), built to static files and embedded in the Rust binary (`rust-embed`), so the
-  image contains only one artifact. Tailwind CSS with small hand-written components, TanStack Query for data fetching,
-  `openapi-fetch` + `openapi-typescript` for the generated API client. (A table library such as TanStack Table can be
-  added when the device list needs more than sorting and filtering.)
+  image contains only one artifact. Tailwind CSS with shadcn/ui components on Base UI primitives (copied into the repo,
+  accessible dialogs/selects/menus), TanStack Query for data fetching, `openapi-fetch` + `openapi-typescript` for the
+  generated API client. (TanStack Table can be added when the device list needs more than sorting and filtering.)
 - **Packet capture / ARP**: `pnet` or raw sockets for ARP; `mdns-sd` for mDNS; a raw UDP listener for SSDP and DHCP.
 - **OUI database**: IEEE OUI list bundled at build time and refreshable.
 

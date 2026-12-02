@@ -64,6 +64,12 @@ cd frontend && npm run gen:api   # updates frontend/openapi.json and src/api/sch
 
 Commit the generated files together with the Rust change.
 
+### UI components
+
+The UI uses [shadcn/ui](https://ui.shadcn.com) on [Base UI](https://base-ui.com). shadcn components are copied into
+`frontend/src/components/ui/` and are ours to edit. Add one with `npx shadcn@latest add <component>` from `frontend/`.
+Theme colors (teal primary) are CSS variables in `src/index.css`. Dark mode follows the OS setting.
+
 ### Database
 
 SQLite is the default. Migrations live in `migrations/sqlite` and `migrations/postgres` and run at startup. Every
@@ -116,7 +122,7 @@ src/
   db/           queries, written once for SQLite and Postgres
   scan/         interface detection, ARP sweep, sweep scheduler
 migrations/     SQL migrations per database
-frontend/       React + TypeScript + Vite + Tailwind web UI
+frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI
 tests/          end-to-end API tests
 ```
 

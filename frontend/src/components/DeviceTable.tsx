@@ -1,7 +1,9 @@
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Eye, Pin } from "lucide-react";
-import type { Device } from "../api/client";
-import { displayName, fullDate, ipSortKey, timeAgo } from "../format";
+import type { Device } from "@/api/client";
+import { displayName, fullDate, ipSortKey, timeAgo } from "@/format";
+import { cn } from "@/lib/utils";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type SortKey = "status" | "name" | "ip" | "location" | "last_seen";
 
@@ -30,76 +32,87 @@ export function DeviceTable({
   }, [devices, sort]);
 
   const header = (key: SortKey, label: string, className = "") => (
-    <th className={`px-3 py-2 font-medium ${className}`}>
+    <TableHead
+      className={className}
+      aria-sort={sort.key === key ? (sort.desc ? "descending" : "ascending") : undefined}
+    >
       <button
         type="button"
-        className="inline-flex items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
+        className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:outline-none"
         onClick={() => setSort((s) => ({ key, desc: s.key === key ? !s.desc : false }))}
       >
-        {label}
-        {sort.key === key &&
-          (sort.desc ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
+        {label || <span className="sr-only">Status</span>}
+        {sort.key === key && (sort.desc ? <ArrowUp className="size-3" /> : <ArrowDown className="size-3" />)}
       </button>
-    </th>
+    </TableHead>
   );
 
   return (
-    <div className="overflow-x-auto rounded-lg border border-zinc-200 bg-white shadow-xs dark:border-zinc-800 dark:bg-zinc-900">
-      <table className="w-full text-left text-sm">
-        <thead className="border-b border-zinc-200 text-xs text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
-          <tr>
-            {header("status", "", "w-8")}
+    <div className="rounded-xl border bg-card shadow-xs">
+      <Table>
+        <TableHeader>
+          <TableRow className="text-xs hover:bg-transparent">
+            {header("status", "", "w-10 pl-4")}
             {header("name", "Name")}
             {header("ip", "IP address")}
-            <th className="px-3 py-2 font-medium">MAC</th>
+            <TableHead>MAC</TableHead>
             {header("location", "Location")}
-            {header("last_seen", "Last seen")}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {header("last_seen", "Last seen", "pr-4")}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((d) => (
-            <tr
+            <TableRow
               key={d.id}
+              tabIndex={0}
+              aria-selected={selectedId === d.id}
               onClick={() => onSelect(d)}
-              className={`cursor-pointer hover:bg-zinc-50 dark:hover:bg-zinc-800/60 ${
-                selectedId === d.id ? "bg-teal-50 dark:bg-teal-950/40" : ""
-              }`}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  onSelect(d);
+                }
+              }}
+              className={cn(
+                "cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
+                selectedId === d.id && "bg-primary/5 hover:bg-primary/10",
+              )}
             >
-              <td className="px-3 py-2">
+              <TableCell className="pl-4">
                 <span
                   title={d.online ? "Online" : "Offline"}
-                  className={`block size-2.5 rounded-full ${
-                    d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-zinc-300 dark:bg-zinc-600"
-                  }`}
+                  className={cn(
+                    "block size-2.5 rounded-full",
+                    d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
+                  )}
                 />
-              </td>
-              <td className="px-3 py-2">
+                <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
+              </TableCell>
+              <TableCell>
                 <div className="flex items-center gap-1.5">
-                  <span className={d.name ? "font-medium" : "text-zinc-400 italic"}>
-                    {d.name ?? "Unnamed"}
-                  </span>
-                  {d.watched && <Eye className="size-3.5 text-teal-600" aria-label="Watched" />}
+                  <span className={d.name ? "font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
+                  {d.watched && <Eye className="size-3.5 text-primary" aria-label="Watched" />}
                 </div>
-                {d.comments && <div className="max-w-xs truncate text-xs text-zinc-500">{d.comments}</div>}
-              </td>
-              <td className="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                {d.comments && <div className="max-w-xs truncate text-xs text-muted-foreground">{d.comments}</div>}
+              </TableCell>
+              <TableCell className="font-mono text-xs">
                 <span className="inline-flex items-center gap-1">
-                  {d.ip ?? <span className="text-zinc-400">—</span>}
-                  {d.static_ip && <Pin className="size-3 text-zinc-400" aria-label="Static IP" />}
+                  {d.ip ?? <span className="text-muted-foreground">—</span>}
+                  {d.static_ip && <Pin className="size-3 text-muted-foreground" aria-label="Static IP" />}
                 </span>
-              </td>
-              <td className="px-3 py-2 font-mono text-xs text-zinc-600 dark:text-zinc-400">
+              </TableCell>
+              <TableCell className="font-mono text-xs text-muted-foreground">
                 {d.macs[0]}
-                {d.macs.length > 1 && <span className="ml-1 text-zinc-400">+{d.macs.length - 1}</span>}
-              </td>
-              <td className="px-3 py-2">{d.location_name ?? <span className="text-zinc-400">—</span>}</td>
-              <td className="px-3 py-2 whitespace-nowrap text-zinc-600 dark:text-zinc-400" title={fullDate(d.last_seen)}>
+                {d.macs.length > 1 && <span className="ml-1">+{d.macs.length - 1}</span>}
+              </TableCell>
+              <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
+              <TableCell className="pr-4 text-muted-foreground" title={fullDate(d.last_seen)}>
                 {timeAgo(d.last_seen)}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     </div>
   );
 }
