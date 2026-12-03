@@ -36,18 +36,6 @@ enum Command {
     Serve,
     /// Print the OpenAPI spec as JSON (used to generate the frontend client).
     Openapi,
-    /// Forget mDNS and UPnP records that versions before the ARP fix stored
-    /// under the wrong device after addresses changed. Lists them unless
-    /// `--apply` is given.
-    ForgetMisattributed {
-        /// When the fixed version started, e.g. `2026-12-03T15:00:00Z`; it
-        /// must have run for an hour since.
-        #[arg(long)]
-        since: chrono::DateTime<chrono::Utc>,
-        /// Delete the records (and recompute names taken from them).
-        #[arg(long)]
-        apply: bool,
-    },
 }
 
 #[tokio::main]
@@ -59,52 +47,7 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
         Command::Serve => serve(Config::load(cli.config.as_deref())?).await,
-        Command::ForgetMisattributed { since, apply } => {
-            forget_misattributed(Config::load(cli.config.as_deref())?, since, apply).await
-        }
     }
-}
-
-async fn forget_misattributed(
-    config: Config,
-    since: chrono::DateTime<chrono::Utc>,
-    apply: bool,
-) -> anyhow::Result<()> {
-    use lanlord::db::cleanup::SETTLE;
-
-    let now = chrono::Utc::now();
-    anyhow::ensure!(
-        since <= now - SETTLE,
-        "the fixed version must have run for {} minutes since {since}: devices first need \
-         time to announce their records again",
-        SETTLE.num_minutes()
-    );
-    let password = Some(config.database_password.expose()).filter(|p| !p.is_empty());
-    let db = Db::connect(&config.database_url, password).await?;
-    let rows = db.find_misattributed(since, now).await?;
-    for m in &rows {
-        println!(
-            "{:>5}  {:<28}  {}  {}  (last seen {}; {})",
-            m.device_id,
-            m.device_name.as_deref().unwrap_or("-"),
-            m.row.mac,
-            m.row.record,
-            m.row.last_seen.format("%Y-%m-%d %H:%M"),
-            m.reason,
-        );
-    }
-    if rows.is_empty() {
-        println!("Nothing to forget.");
-    } else if apply {
-        db.forget_misattributed(&rows).await?;
-        println!("Forgot {} records.", rows.len());
-    } else {
-        println!(
-            "{} records would be forgotten; run again with --apply.",
-            rows.len()
-        );
-    }
-    Ok(())
 }
 
 async fn serve(config: Config) -> anyhow::Result<()> {
