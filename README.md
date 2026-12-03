@@ -13,6 +13,25 @@ optional.
 > names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
 > [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
+## Screenshots
+
+The devices below are made up (see [Screenshots](#screenshots-1) under Development).
+
+![Device list: name, vendor and model, address, location and what each device is connected to, tags, and when it was last seen](docs/screenshots/devices.png)
+
+<table>
+  <tr>
+    <td width="33%"><a href="docs/screenshots/device.png"><img src="docs/screenshots/device.png" alt="Device page: details, presence, IP history and timeline, then what the Deco, DHCP, SSDP/UPnP and mDNS report about it"></a></td>
+    <td width="33%"><a href="docs/screenshots/events.png"><img src="docs/screenshots/events.png" alt="Events feed: devices joining, coming online, going offline and changing address"></a></td>
+    <td width="33%"><a href="docs/screenshots/settings.png"><img src="docs/screenshots/settings.png" alt="Settings: scan interval, offline threshold, history, and the SSDP, mDNS and DHCP listeners"></a></td>
+  </tr>
+  <tr>
+    <td align="center">Device page</td>
+    <td align="center">Events</td>
+    <td align="center">Settings</td>
+  </tr>
+</table>
+
 ## Install
 
 lanlord needs to be on the network it watches: it sends ARP requests on one interface, which takes a raw socket
@@ -395,6 +414,18 @@ one file or a directory of them (e.g. a mounted ConfigMap). They are added on to
 `scripts/update-oui.sh` downloads the IEEE registry and rewrites `data/oui.tsv`, which is compiled into the binary.
 Run it before a release and commit the result.
 
+### Screenshots
+
+`scripts/screenshots.sh` retakes the README screenshots in `docs/screenshots/`. It fills a new SQLite database with a
+made-up home network (`examples/demo_seed.rs`: a week of sweeps, a Deco poll, DHCP, UPnP and mDNS data, and user
+edits, all going through the same database code as the scanner), serves it on 127.0.0.1 with scanning and the
+listeners off, and photographs it with Playwright (`frontend/scripts/screenshots.mjs`). Nothing comes from the network
+it runs on, and `LANLORD_*` variables are ignored. `--dark` takes them in the dark theme; `--keep` leaves the demo
+server running to look around.
+
+The **Screenshots** workflow (started by hand under Actions) does the same and pushes the result to the
+`update-screenshots` branch to open a pull request from. Look the pictures over before merging.
+
 ### Project layout
 
 ```
@@ -415,13 +446,13 @@ src/
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
 data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
-examples/       oui_compact: converts IEEE CSVs to data/oui.tsv
+examples/       oui_compact: converts IEEE CSVs to data/oui.tsv; demo_seed: made-up network for screenshots
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
 tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS and DHCP tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
-.github/        CI (checks, tests on SQLite and Postgres, image and chart) and release workflows
+.github/        CI (checks, tests on SQLite and Postgres, image and chart), release and screenshot workflows
 ```
 
 ### Releasing

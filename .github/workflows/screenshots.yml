@@ -1,0 +1,58 @@
+name: Screenshots
+
+# Started by hand (Actions > Screenshots > Run workflow). Takes the README
+# screenshots from a made-up network (scripts/screenshots.sh) and, if they
+# changed, pushes them to the `update-screenshots` branch to open a pull
+# request from. They are also attached to the run.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: screenshots
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  BRANCH: update-screenshots
+
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - name: Chromium and the libraries it needs
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - run: scripts/screenshots.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: docs/screenshots/
+      - name: Push to ${{ env.BRANCH }} if they changed
+        run: |
+          # Dates in the pictures follow the run's date, so this rarely skips.
+          if git diff --quiet -- docs/screenshots && [ -z "$(git ls-files --others -- docs/screenshots)" ]; then
+            echo "Screenshots unchanged." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add docs/screenshots
+          git commit -m "Update README screenshots"
+          git push --force origin "$BRANCH"
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/$GITHUB_REF_NAME...$BRANCH?expand=1"
+          echo "New screenshots on \`$BRANCH\`: [open a pull request]($url)" >> "$GITHUB_STEP_SUMMARY"
