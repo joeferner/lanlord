@@ -49,6 +49,7 @@ async fn app_with_live(live: Live) -> Router {
         metrics: Metrics::new(),
         auth: Auth::none(),
         alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+        prober: lanlord::probe::Prober::disabled(),
     })
 }
 
@@ -352,7 +353,8 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90, "forget_random_mac_days": 30,
                "alert_new_devices": true, "alert_ignore_random_mac": false,
-               "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true})
+               "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
+               "active_probing_enabled": true})
     );
 
     let (s, settings) = call(
@@ -361,7 +363,8 @@ async fn settings_api() {
         "/api/v1/settings",
         Some(
             json!({"scan_interval_secs": 120, "alert_new_devices": false,
-                    "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0}),
+                    "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0,
+                    "active_probing_enabled": false}),
         ),
     )
     .await;
@@ -370,7 +373,8 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90, "forget_random_mac_days": 30,
                "alert_new_devices": false, "alert_ignore_random_mac": true,
-               "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true})
+               "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
+               "active_probing_enabled": false})
     );
 
     for body in [
@@ -1010,6 +1014,7 @@ async fn mcp_tools() {
     }
     assert!(ev["mdns"].is_object());
     assert!(ev["router"].is_object());
+    assert_eq!(ev["probes"]["results"], json!([]));
     let (err, msg) = mcp_tool(&app, "get_device_evidence", json!({"id": 9999})).await;
     assert!(err);
     assert!(msg.as_str().unwrap().contains("not found"), "{msg}");

@@ -14,6 +14,7 @@ use lanlord::{
     mdns::Mdns,
     metrics::Metrics,
     oui::Oui,
+    probe::Prober,
     router,
     scan::{Discovery, Scanner},
     ssdp::Ssdp,
@@ -94,6 +95,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         live.clone(),
         metrics.clone(),
     );
+    // Probes go out on the network like sweeps do: off along with scanning.
+    // Probes (nmap, SNMP, ...) are added to this list as they are written.
+    let prober = if config.scan.enabled {
+        Prober::start(db.clone(), Vec::new(), live.clone(), metrics.clone())
+    } else {
+        Prober::disabled()
+    };
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
@@ -102,6 +110,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         live.clone(),
         metrics.clone(),
         alerter.clone(),
+        prober.clone(),
     );
     lanlord::retention::start(db.clone(), live.clone());
     let auth = Auth::new(&config.auth, db.clone())?;
@@ -114,6 +123,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         metrics,
         auth,
         alerter,
+        prober,
     });
 
     let listener = tokio::net::TcpListener::bind(config.listen)

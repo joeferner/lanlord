@@ -7,7 +7,8 @@
 //! - **Fetching descriptions**: the XML at an announcement's `LOCATION` names
 //!   the device (`friendlyName`), its manufacturer and model. Fetched when a
 //!   root device (location) is new, its boot/config ID changed, or the last
-//!   fetch is a day old (an hour after a failed one). One at a time.
+//!   fetch is a day old (an hour after a failed one). One at a time. A
+//!   rescan ([`refresh_device`]) fetches a device's descriptions right away.
 //!
 //! Announcements are matched to devices by IP (the sweep's last-known
 //! address); senders lanlord has not seen yet are skipped until a later
@@ -239,7 +240,7 @@ async fn record_loop(mut recorder: Recorder, db: Db, mut rx: mpsc::Receiver<Anno
 /// Matches announcements to devices, stores them and fetches descriptions.
 pub struct Recorder {
     db: Db,
-    http: reqwest::Client,
+    describer: Describer,
     live: Live,
     metrics: Metrics,
     resolver: MacResolver,
@@ -249,15 +250,9 @@ pub struct Recorder {
 
 impl Recorder {
     pub fn new(db: Db, live: Live, metrics: Metrics) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(FETCH_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(concat!("lanlord/", env!("CARGO_PKG_VERSION"), " UPnP/1.1"))
-            .build()
-            .expect("HTTP client");
         Self {
             db,
-            http,
+            describer: Describer::new(),
             live,
             metrics,
             resolver: MacResolver::stored(),
@@ -319,7 +314,7 @@ impl Recorder {
         if !due {
             return Ok(());
         }
-        let fetch = self.fetch(a).await;
+        let fetch = self.describer.fetch(a.from, &a.location).await;
         let ok = matches!(fetch, UpnpFetch::Ok { .. });
         self.metrics.record_upnp_fetch(ok);
         if let UpnpFetch::Failed(err) = &fetch {
@@ -337,16 +332,42 @@ impl Recorder {
         self.live.notify(&[Topic::Devices]);
         Ok(())
     }
+}
 
-    async fn fetch(&self, a: &Announcement) -> UpnpFetch {
-        match self.try_fetch(a).await {
+/// Fetches UPnP device descriptions; cheap to clone.
+#[derive(Clone)]
+pub struct Describer {
+    http: reqwest::Client,
+}
+
+impl Default for Describer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Describer {
+    pub fn new() -> Self {
+        let http = reqwest::Client::builder()
+            .timeout(FETCH_TIMEOUT)
+            .redirect(reqwest::redirect::Policy::none())
+            .user_agent(concat!("lanlord/", env!("CARGO_PKG_VERSION"), " UPnP/1.1"))
+            .build()
+            .expect("HTTP client");
+        Self { http }
+    }
+
+    /// Fetches and parses the description at `location`, which must be on
+    /// `from` (the device's own address).
+    pub async fn fetch(&self, from: Ipv4Addr, location: &str) -> UpnpFetch {
+        match self.try_fetch(from, location).await {
             Ok(f) => f,
             Err(err) => UpnpFetch::Failed(format!("{err:#}")),
         }
     }
 
-    async fn try_fetch(&self, a: &Announcement) -> anyhow::Result<UpnpFetch> {
-        let url = url::Url::parse(&a.location)?;
+    async fn try_fetch(&self, from: Ipv4Addr, location: &str) -> anyhow::Result<UpnpFetch> {
+        let url = url::Url::parse(location)?;
         anyhow::ensure!(
             matches!(url.scheme(), "http" | "https"),
             "not an http(s) URL"
@@ -358,9 +379,8 @@ impl Recorder {
             _ => None,
         };
         anyhow::ensure!(
-            host_ip == Some(a.from),
-            "the description is not on the announcing device ({})",
-            a.from
+            host_ip == Some(from),
+            "the description is not on the announcing device ({from})"
         );
         let mut res = self.http.get(url).send().await.map_err(|e| {
             anyhow::anyhow!(if e.is_timeout() {
@@ -387,4 +407,49 @@ impl Recorder {
             xml,
         })
     }
+}
+
+/// Fetches the descriptions of all UPnP root devices a device announced
+/// again, whether or not they are due (a rescan). Each is fetched from the
+/// device's current address; one that moved elsewhere fails and keeps what
+/// was found before. Returns how many fetches worked and failed.
+pub async fn refresh_device(
+    db: &Db,
+    describer: &Describer,
+    metrics: &Metrics,
+    device_id: i64,
+) -> anyhow::Result<(u32, u32)> {
+    let Some(ip) = db
+        .get_device(device_id)
+        .await?
+        .and_then(|d| d.ip)
+        .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
+    else {
+        return Ok((0, 0));
+    };
+    let (mut ok, mut failed) = (0, 0);
+    let mut described = Vec::new();
+    for root in db.upnp_devices(device_id).await? {
+        let fetch = describer.fetch(ip, &root.location).await;
+        let worked = matches!(fetch, UpnpFetch::Ok { .. });
+        metrics.record_upnp_fetch(worked);
+        if let UpnpFetch::Failed(err) = &fetch {
+            tracing::debug!(device_id, "UPnP: description at {}: {err}", root.location);
+        }
+        db.record_upnp_fetch(&root.mac, &root.location, &fetch, Utc::now())
+            .await?;
+        if worked {
+            ok += 1;
+            if !described.contains(&root.mac) {
+                described.push(root.mac);
+            }
+        } else {
+            failed += 1;
+        }
+    }
+    let ip = ip.to_string();
+    for mac in described {
+        db.refresh_ssdp_name(&mac, Some(&ip)).await?;
+    }
+    Ok((ok, failed))
 }

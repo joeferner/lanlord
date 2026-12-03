@@ -43,6 +43,7 @@ use crate::{
     live::{Live, Topic},
     metrics::Metrics,
     oui::Oui,
+    probe::Prober,
     scan::Scanner,
 };
 
@@ -59,6 +60,7 @@ pub struct AppState {
     pub metrics: Metrics,
     pub auth: Auth,
     pub alerter: Alerter,
+    pub prober: Prober,
 }
 
 #[derive(OpenApi)]

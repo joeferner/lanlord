@@ -88,6 +88,27 @@ export function useDeviceMdns(id: number) {
   });
 }
 
+/**
+ * A device's active probes: queue state and latest results. Polls while the
+ * device waits or is being probed, so the end shows up without live updates.
+ */
+export function useDeviceProbes(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "probes"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/probes", { params: { path: { id } } })),
+    refetchInterval: (q) => (q.state.data && q.state.data.state !== "idle" ? 2_000 : false),
+  });
+}
+
+/** Queues a device for its probes and a fresh UPnP description fetch. */
+export function useRescanDevice() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: number) => unwrap(api.POST("/api/v1/devices/{id}/rescan", { params: { path: { id } } })),
+    onSuccess: (probes, id) => qc.setQueryData([...keys.devices, id, "probes"], probes),
+  });
+}
+
 const PAGE_SIZE = 50;
 
 /** The events feed, newest first, a page at a time. */

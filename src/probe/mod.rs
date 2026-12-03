@@ -1,0 +1,407 @@
+//! Active probes: asking a device directly what it is (nmap, SNMP, ...).
+//!
+//! Everything else lanlord learns comes from listening or from the router.
+//! Probes go to the device itself, can take minutes and put load on the
+//! network, so they run from their own queue, one device at a time with a
+//! pause between devices, and never hold up the presence sweep.
+//!
+//! A device is probed once when the sweep first sees it, and again when
+//! someone asks for a rescan (`POST /devices/{id}/rescan`). Rescans go to the
+//! front of the queue and also fetch the device's UPnP descriptions again.
+//! A device is queued at most once. The latest result of each probe is
+//! stored per device with its raw output. The `active_probing_enabled`
+//! setting turns probes off; rescans then only refetch UPnP descriptions.
+//!
+//! A probe implements [`Probe`] and is passed to [`Prober::start`].
+
+use std::{
+    collections::VecDeque,
+    net::Ipv4Addr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use chrono::Utc;
+use futures_util::future::BoxFuture;
+use serde::Serialize;
+use tokio::sync::Notify;
+use utoipa::ToSchema;
+
+use crate::{
+    db::{Db, ProbeFields},
+    live::{Live, Topic},
+    metrics::Metrics,
+    ssdp::{self, Describer},
+};
+
+/// How long one probe may run against one device.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// Pause after each device that was probed, so probes never flood the network.
+const GAP: Duration = Duration::from_secs(2);
+/// New devices beyond this many waiting are not queued (a first sweep of a
+/// large subnet); they can still be rescanned.
+const MAX_QUEUE: usize = 4096;
+
+/// One way of asking a device about itself.
+pub trait Probe: Send + Sync {
+    /// Short name for results, logs and metrics, e.g. `nmap`.
+    fn name(&self) -> &'static str;
+    /// Probes `target`. An `Err` is stored as the run's error (keeping what an
+    /// earlier run found), so make its message useful to a person.
+    fn run<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>>;
+}
+
+/// The device a probe runs against.
+#[derive(Debug, Clone)]
+pub struct Target {
+    pub device_id: i64,
+    /// Its address as of the last sweep.
+    pub ip: Ipv4Addr,
+    pub macs: Vec<String>,
+}
+
+/// What a probe run found.
+#[derive(Debug, Clone, Default)]
+pub struct ProbeOutput {
+    /// The tool's output as it came (e.g. nmap's XML), shown for inspection.
+    /// Cut off after 256 KiB.
+    pub raw: String,
+    /// What was parsed out of it.
+    pub fields: ProbeFields,
+}
+
+/// Where a device is in the probe queue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeState {
+    /// Not queued.
+    Idle,
+    /// Waiting for its turn.
+    Queued,
+    /// Being probed now.
+    Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Trigger {
+    /// First seen by the sweep: probes only.
+    NewDevice,
+    /// Asked for: probes and a fresh UPnP description fetch.
+    Rescan,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Job {
+    device_id: i64,
+    trigger: Trigger,
+}
+
+/// Why a rescan could not be queued.
+#[derive(Debug, thiserror::Error)]
+pub enum RescanError {
+    #[error("scanning is disabled in the configuration (scan.enabled = false)")]
+    Disabled,
+}
+
+/// Timing of the queue; the defaults suit real networks, tests go faster.
+#[derive(Debug, Clone, Copy)]
+pub struct Options {
+    /// Pause after each device that was probed.
+    pub gap: Duration,
+    /// How long one probe may run against one device.
+    pub timeout: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            gap: GAP,
+            timeout: PROBE_TIMEOUT,
+        }
+    }
+}
+
+/// Handle to the probe queue; cheap to clone.
+#[derive(Clone)]
+pub struct Prober {
+    shared: Option<Arc<Shared>>,
+    probes: Arc<[Arc<dyn Probe>]>,
+}
+
+struct Shared {
+    queue: Mutex<Queue>,
+    wake: Notify,
+    metrics: Metrics,
+}
+
+#[derive(Default)]
+struct Queue {
+    jobs: VecDeque<Job>,
+    running: Option<i64>,
+}
+
+impl Prober {
+    /// A prober that never probes (scanning disabled, or tests).
+    pub fn disabled() -> Self {
+        Self {
+            shared: None,
+            probes: Arc::new([]),
+        }
+    }
+
+    /// Starts the worker with these probes.
+    pub fn start(db: Db, probes: Vec<Arc<dyn Probe>>, live: Live, metrics: Metrics) -> Self {
+        Self::start_with(db, probes, live, metrics, Options::default())
+    }
+
+    pub fn start_with(
+        db: Db,
+        probes: Vec<Arc<dyn Probe>>,
+        live: Live,
+        metrics: Metrics,
+        options: Options,
+    ) -> Self {
+        let shared = Arc::new(Shared {
+            queue: Mutex::default(),
+            wake: Notify::new(),
+            metrics: metrics.clone(),
+        });
+        let prober = Self {
+            shared: Some(shared.clone()),
+            probes: probes.into(),
+        };
+        let worker = Worker {
+            db,
+            probes: prober.probes.clone(),
+            live,
+            metrics,
+            describer: Describer::new(),
+            options,
+        };
+        tokio::spawn(worker.run(shared));
+        if !prober.probes.is_empty() {
+            let names: Vec<&str> = prober.probes.iter().map(|p| p.name()).collect();
+            tracing::info!("active probes: {}", names.join(", "));
+        }
+        prober
+    }
+
+    /// Names of the probes this server runs.
+    pub fn probe_names(&self) -> Vec<&'static str> {
+        self.probes.iter().map(|p| p.name()).collect()
+    }
+
+    /// Whether rescans can be queued at all.
+    pub fn enabled(&self) -> bool {
+        self.shared.is_some()
+    }
+
+    /// Queues devices the sweep has just found, behind what is waiting.
+    pub fn new_devices(&self, ids: &[i64]) {
+        let Some(shared) = &self.shared else { return };
+        if self.probes.is_empty() || ids.is_empty() {
+            return;
+        }
+        let mut q = shared.queue.lock().unwrap();
+        let mut dropped = 0;
+        for &device_id in ids {
+            if q.jobs.iter().any(|j| j.device_id == device_id) {
+                continue;
+            }
+            if q.jobs.len() >= MAX_QUEUE {
+                dropped += 1;
+                continue;
+            }
+            q.jobs.push_back(Job {
+                device_id,
+                trigger: Trigger::NewDevice,
+            });
+        }
+        if dropped > 0 {
+            tracing::warn!("probe queue is full: {dropped} new devices are not probed");
+        }
+        shared.queued(&q);
+    }
+
+    /// Queues a rescan of a device ahead of new devices. A device already
+    /// waiting moves up instead of being queued twice. One being probed
+    /// right now is queued again, since what is running may not include
+    /// everything a rescan does. Returns the device's state afterwards.
+    pub fn rescan(&self, device_id: i64) -> Result<ProbeState, RescanError> {
+        let shared = self.shared.as_ref().ok_or(RescanError::Disabled)?;
+        let mut q = shared.queue.lock().unwrap();
+        if let Some(pos) = q.jobs.iter().position(|j| j.device_id == device_id) {
+            q.jobs.remove(pos);
+        }
+        // Behind earlier rescans, ahead of new devices.
+        let pos = q
+            .jobs
+            .iter()
+            .position(|j| j.trigger == Trigger::NewDevice)
+            .unwrap_or(q.jobs.len());
+        q.jobs.insert(
+            pos,
+            Job {
+                device_id,
+                trigger: Trigger::Rescan,
+            },
+        );
+        shared.queued(&q);
+        Ok(q.state(device_id))
+    }
+
+    /// Where a device is in the queue.
+    pub fn state(&self, device_id: i64) -> ProbeState {
+        match &self.shared {
+            Some(shared) => shared.queue.lock().unwrap().state(device_id),
+            None => ProbeState::Idle,
+        }
+    }
+
+    /// Devices waiting (not counting the one being probed).
+    pub fn queue_depth(&self) -> usize {
+        self.shared
+            .as_ref()
+            .map_or(0, |s| s.queue.lock().unwrap().jobs.len())
+    }
+}
+
+impl Queue {
+    fn state(&self, device_id: i64) -> ProbeState {
+        if self.running == Some(device_id) {
+            ProbeState::Running
+        } else if self.jobs.iter().any(|j| j.device_id == device_id) {
+            ProbeState::Queued
+        } else {
+            ProbeState::Idle
+        }
+    }
+}
+
+impl Shared {
+    /// Call with the lock held after adding jobs.
+    fn queued(&self, q: &Queue) {
+        self.metrics.set_probe_queue_depth(q.jobs.len());
+        self.wake.notify_one();
+    }
+}
+
+struct Worker {
+    db: Db,
+    probes: Arc<[Arc<dyn Probe>]>,
+    live: Live,
+    metrics: Metrics,
+    describer: Describer,
+    options: Options,
+}
+
+impl Worker {
+    async fn run(self, shared: Arc<Shared>) {
+        loop {
+            let job = loop {
+                {
+                    let mut q = shared.queue.lock().unwrap();
+                    if let Some(job) = q.jobs.pop_front() {
+                        q.running = Some(job.device_id);
+                        self.metrics.set_probe_queue_depth(q.jobs.len());
+                        break job;
+                    }
+                }
+                // A permit stored by `notify_one` while we were not waiting
+                // wakes us at once, so no job is missed.
+                shared.wake.notified().await;
+            };
+            self.live.notify(&[Topic::Devices]);
+            let worked = match self.run_job(job).await {
+                Ok(worked) => worked,
+                Err(err) => {
+                    tracing::warn!(device_id = job.device_id, "probing failed: {err:#}");
+                    true
+                }
+            };
+            shared.queue.lock().unwrap().running = None;
+            self.live.notify(&[Topic::Devices]);
+            if worked {
+                tokio::time::sleep(self.options.gap).await;
+            }
+        }
+    }
+
+    /// Runs what the job asks for that is turned on. Returns whether
+    /// anything went out to the device.
+    async fn run_job(&self, job: Job) -> anyhow::Result<bool> {
+        let Some(device) = self.db.get_device(job.device_id).await? else {
+            return Ok(false); // deleted while it waited
+        };
+        let Some(ip) = device
+            .ip
+            .as_deref()
+            .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
+        else {
+            tracing::debug!(device_id = job.device_id, "no IPv4 address to probe");
+            return Ok(false);
+        };
+        let settings = self.db.settings().await?;
+        let mut worked = false;
+        if settings.active_probing_enabled {
+            let target = Target {
+                device_id: device.id,
+                ip,
+                macs: device.macs.clone(),
+            };
+            for probe in self.probes.iter() {
+                self.run_probe(probe.as_ref(), &target).await?;
+                worked = true;
+            }
+        }
+        if job.trigger == Trigger::Rescan && settings.ssdp_enabled {
+            let (ok, failed) =
+                ssdp::refresh_device(&self.db, &self.describer, &self.metrics, device.id).await?;
+            if ok + failed > 0 {
+                tracing::debug!(
+                    device_id = device.id,
+                    ok,
+                    failed,
+                    "refetched UPnP descriptions"
+                );
+                worked = true;
+                self.live.notify(&[Topic::Devices]);
+            }
+        }
+        Ok(worked)
+    }
+
+    async fn run_probe(&self, probe: &dyn Probe, target: &Target) -> anyhow::Result<()> {
+        let name = probe.name();
+        let result = match tokio::time::timeout(self.options.timeout, probe.run(target)).await {
+            Ok(Ok(out)) => Ok((out.raw, out.fields)),
+            Ok(Err(err)) => Err(format!("{err:#}")),
+            Err(_) => Err(format!(
+                "no result within {} s",
+                self.options.timeout.as_secs()
+            )),
+        };
+        self.metrics.record_probe_run(name, result.is_ok());
+        match &result {
+            Ok(_) => tracing::debug!(device_id = target.device_id, "{name}: probed {}", target.ip),
+            Err(err) => {
+                tracing::debug!(
+                    device_id = target.device_id,
+                    "{name}: {} failed: {err}",
+                    target.ip
+                )
+            }
+        }
+        self.db
+            .record_probe_result(
+                target.device_id,
+                name,
+                &target.ip.to_string(),
+                &result,
+                Utc::now(),
+            )
+            .await?;
+        self.live.notify(&[Topic::Devices]);
+        Ok(())
+    }
+}

@@ -184,6 +184,7 @@ async fn app(viewer_group: &str) -> TestApp {
         metrics: Metrics::new(),
         auth,
         alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+        prober: lanlord::probe::Prober::disabled(),
     });
     TestApp { app, provider, db }
 }
@@ -512,6 +513,7 @@ async fn mode_none_is_admin() {
         metrics: Metrics::new(),
         auth: Auth::none(),
         alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+        prober: lanlord::probe::Prober::disabled(),
     });
     let res = call(&app, "GET", "/api/v1/me", None, None).await;
     assert_eq!(

@@ -40,6 +40,10 @@ pub struct Settings {
     /// Watch the DHCP messages clients broadcast: host names and operating
     /// systems (fingerprints).
     pub dhcp_enabled: bool,
+    /// Probe devices actively (nmap, SNMP, ...): once when a device is first
+    /// seen, and when someone asks for a rescan. Off: no probes run, and
+    /// rescans only read UPnP descriptions again.
+    pub active_probing_enabled: bool,
 }
 
 impl Default for Settings {
@@ -55,6 +59,7 @@ impl Default for Settings {
             ssdp_enabled: true,
             mdns_enabled: true,
             dhcp_enabled: true,
+            active_probing_enabled: true,
         }
     }
 }

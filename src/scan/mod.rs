@@ -29,6 +29,7 @@ use crate::{
     live::{Live, Topic},
     mdns::Mdns,
     metrics::{Metrics, SweepCounts},
+    probe::Prober,
     router::{RouterIntegration, RouterSnapshot},
     ssdp::Ssdp,
 };
@@ -123,6 +124,7 @@ impl Scanner {
     }
 
     /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled` is off.
+    #[allow(clippy::too_many_arguments)]
     pub fn start(
         db: Db,
         cfg: ScanConfig,
@@ -131,6 +133,7 @@ impl Scanner {
         live: Live,
         metrics: Metrics,
         alerter: Alerter,
+        prober: Prober,
     ) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
@@ -166,6 +169,7 @@ impl Scanner {
             live,
             metrics,
             alerter,
+            prober,
         };
         tokio::spawn(run(ctx, rx));
         scanner
@@ -229,6 +233,7 @@ struct Ctx {
     live: Live,
     metrics: Metrics,
     alerter: Alerter,
+    prober: Prober,
 }
 
 async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
@@ -298,6 +303,7 @@ async fn sweep_once(ctx: &Ctx) {
                 offline = outcome.went_offline,
                 "sweep finished in {duration_ms} ms"
             );
+            ctx.prober.new_devices(&outcome.new_device_ids);
             alerter.new_devices(outcome.new_device_ids.clone());
             alerter.check();
             ctx.discovery.after_sweep();

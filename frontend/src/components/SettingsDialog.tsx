@@ -36,6 +36,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [ssdp, setSsdp] = useState(settings.ssdp_enabled);
   const [mdns, setMdns] = useState(settings.mdns_enabled);
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
+  const [probing, setProbing] = useState(settings.active_probing_enabled);
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -47,6 +48,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       ssdp_enabled: ssdp,
       mdns_enabled: mdns,
       dhcp_enabled: dhcp,
+      active_probing_enabled: probing,
     });
     onDone();
   });
@@ -108,6 +110,16 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           <span className="block text-xs text-muted-foreground">
             Reads the host name and fingerprint devices send when they join the network, to name them and guess their operating
             system.
+          </span>
+        </span>
+      </label>
+      <label className="flex cursor-pointer items-start gap-2.5">
+        <Checkbox className="mt-0.5" checked={probing} onCheckedChange={(v) => setProbing(v)} />
+        <span>
+          <span className="block text-sm font-medium">Probe devices actively</span>
+          <span className="block text-xs text-muted-foreground">
+            Asks each device directly what it runs (open ports, operating system, model): once when it is first seen, and when you
+            press Rescan. One device at a time, but some devices and intrusion detection systems notice it.
           </span>
         </span>
       </label>

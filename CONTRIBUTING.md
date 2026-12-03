@@ -1,7 +1,7 @@
 # Contributing to lanlord
 
-Thanks for helping. This file covers setting up for development, running the checks CI runs, and the two most common
-extensions: a new router integration and a new alert channel (notifier). The [README](README.md#development) has more
+Thanks for helping. This file covers setting up for development, running the checks CI runs, and the most common
+extensions: a new router integration, a new alert channel (notifier) and a new active probe. The [README](README.md#development) has more
 on running the app, the database, the dev login and the project layout.
 
 ## Development setup
@@ -218,6 +218,48 @@ Add header names to `Received` if your service authenticates another way.
 ### 5. Document it
 
 Mention the service in the README (the status note lists the supported channels).
+
+## Adding an active probe
+
+An active probe asks a device directly what it is: nmap for open ports and an OS guess, SNMP for a model and
+firmware, and so on. Probes run from the queue in [`src/probe/mod.rs`](src/probe/mod.rs), which handles when they
+run (once for each new device, and on Rescan), pacing, the timeout, storing results, metrics and the
+`active_probing_enabled` setting. A probe only has to look at one device and say what it found.
+
+### 1. Implement `Probe`
+
+```rust
+pub trait Probe: Send + Sync {
+    /// Short name for results, logs and metrics, e.g. `nmap`.
+    fn name(&self) -> &'static str;
+    fn run<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>>;
+}
+```
+
+Put it in `src/probe/<name>.rs`. `Target` has the device's ID, its IPv4 address and its MACs. Return a `ProbeOutput`
+with:
+
+- `raw`: the tool's output as it came (e.g. nmap's XML), shown on the device page. It is cut off after 256 KiB.
+- `fields`: what you parsed out of it (`os`, `hostname`, `model`, `manufacturer`, `ports`). Leave out what you don't
+  know; empty fields are not shown or serialized.
+
+Return `Err` when the device could not be probed. The message is shown on the device page as the run's error, and
+the previous run's output and fields are kept. Don't add your own overall timeout (the queue cuts a probe off after 5
+minutes), but do keep the probe light: one device at a time is the only pacing there is, so don't scan every port at
+full speed. If the probe runs an external program, report a missing program as a clear error rather than a panic,
+and kill the child process when the future is dropped (`tokio::process::Command::kill_on_drop`).
+
+### 2. Register it
+
+Add it to the list passed to `Prober::start` in [`src/main.rs`](src/main.rs). If it needs settings (an SNMP community,
+say), add them to the configuration as described for routers above. To show a nicer name than the probe's own, add it
+to `probeNames` in [`frontend/src/pages/DevicePage.tsx`](frontend/src/pages/DevicePage.tsx).
+
+### 3. Test it
+
+Test the parsing with unit tests on captured output (with addresses and names changed). The queue itself is tested in
+[`tests/probe.rs`](tests/probe.rs) with a fake probe; if your probe talks to a network service, test it against a fake
+on `127.0.0.1` the way `tests/ssdp.rs` and `tests/router.rs` do.
 
 ## Pull requests
 
