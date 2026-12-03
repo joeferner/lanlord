@@ -259,7 +259,11 @@ to `probeNames` in [`frontend/src/pages/DevicePage.tsx`](frontend/src/pages/Devi
 
 Test the parsing with unit tests on captured output (with addresses and names changed). The queue itself is tested in
 [`tests/probe.rs`](tests/probe.rs) with a fake probe; if your probe talks to a network service, test it against a fake
-on `127.0.0.1` the way `tests/ssdp.rs` and `tests/router.rs` do.
+on `127.0.0.1` the way [`tests/snmp.rs`](tests/snmp.rs) (a fake SNMP agent) and `tests/router.rs` do.
+
+The SNMP probe in [`src/probe/snmp/`](src/probe/snmp/) is the example to follow. A probe that reports `hostname`
+names devices only if its name is in `NAME_SOURCES` ([`src/db/router.rs`](src/db/router.rs)), at that rank; its
+`model`, `manufacturer`, `os` and `type_hint` fill in what UPnP, mDNS and DHCP did not report.
 
 ## Pull requests
 

@@ -40,9 +40,11 @@ pub struct Device {
     /// Manufacturer of the first MAC with a known one (IEEE OUI registry).
     /// `null` if unknown, e.g. for random/private MACs.
     pub vendor: Option<String>,
-    /// Manufacturer the device reports over UPnP or mDNS.
+    /// Manufacturer the device reports over UPnP or mDNS, or an active
+    /// probe found (e.g. from its SNMP object ID).
     pub manufacturer: Option<String>,
-    /// Model the device reports over UPnP (model name and number) or mDNS.
+    /// Model the device reports over UPnP (model name and number) or mDNS,
+    /// or an active probe found (e.g. over SNMP).
     pub model: Option<String>,
     /// UPnP device type of its first root device; feeds the type guess.
     #[serde(skip)]
@@ -51,11 +53,14 @@ pub struct Device {
     #[serde(skip)]
     pub mdns_type_hint: Option<DeviceType>,
     /// Operating system guessed from its DHCP fingerprint, e.g. `Windows`,
-    /// `Android 14`, `iOS`.
+    /// `Android 14`, `iOS`, or else found by an active probe.
     pub os: Option<String>,
     /// The kind of device its operating system suggests; feeds the type guess.
     #[serde(skip)]
     pub os_type_hint: Option<DeviceType>,
+    /// The kind of device its active probes suggest; feeds the type guess.
+    #[serde(skip)]
+    pub probe_type_hint: Option<DeviceType>,
     /// At least one MAC is random/private (locally administered): the device
     /// may show up again under a new MAC, as a new device.
     pub random_mac: bool,
@@ -198,6 +203,7 @@ impl DeviceRow {
             mdns_type_hint: None,
             os: None,
             os_type_hint: None,
+            probe_type_hint: None,
             random_mac: false,
             device_type: None,
             device_type_user: self.device_type.as_deref().and_then(DeviceType::parse),
@@ -218,12 +224,14 @@ impl DeviceRow {
 }
 
 impl Device {
-    /// Adds what the device reports about itself; UPnP first, then mDNS.
+    /// Adds what the device reports about itself; UPnP first, then mDNS,
+    /// then active probes.
     fn with_reported(
         mut self,
         upnp: Option<super::upnp::UpnpSummary>,
         mdns: Option<crate::mdns::info::Summary>,
         dhcp: Option<crate::dhcp::fingerprint::OsGuess>,
+        probes: Option<super::probes::ProbeSummary>,
     ) -> Self {
         if let Some(u) = upnp {
             self.manufacturer = u.manufacturer;
@@ -238,6 +246,12 @@ impl Device {
         if let Some(g) = dhcp {
             self.os = Some(g.os);
             self.os_type_hint = g.type_hint;
+        }
+        if let Some(p) = probes {
+            self.manufacturer = self.manufacturer.or(p.manufacturer);
+            self.model = self.model.or(p.model);
+            self.os = self.os.or(p.os);
+            self.probe_type_hint = p.type_hint;
         }
         self
     }
@@ -292,13 +306,15 @@ impl Db {
         let mut upnp = self.upnp_summaries(None).await?;
         let mut mdns = self.mdns_summaries(None).await?;
         let mut dhcp = self.dhcp_summaries(None).await?;
+        let mut probes = self.probe_summaries(None).await?;
         Ok(rows
             .into_iter()
             .map(|r| {
                 let m = macs.remove(&r.id).unwrap_or_default();
                 let t = tags.remove(&r.id).unwrap_or_default();
                 let (u, md, dh) = (upnp.remove(&r.id), mdns.remove(&r.id), dhcp.remove(&r.id));
-                r.into_device(m, t).with_reported(u, md, dh)
+                let pr = probes.remove(&r.id);
+                r.into_device(m, t).with_reported(u, md, dh, pr)
             })
             .collect())
     }
@@ -310,10 +326,12 @@ impl Db {
         let mut upnp = self.upnp_summaries(Some(id)).await?;
         let mut mdns = self.mdns_summaries(Some(id)).await?;
         let mut dhcp = self.dhcp_summaries(Some(id)).await?;
+        let mut probes = self.probe_summaries(Some(id)).await?;
         Ok(Some(device.with_reported(
             upnp.remove(&id),
             mdns.remove(&id),
             dhcp.remove(&id),
+            probes.remove(&id),
         )))
     }
 

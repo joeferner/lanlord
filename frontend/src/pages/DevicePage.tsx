@@ -729,6 +729,12 @@ function ProbeResultInfo({ result: r }: { result: ProbeResult }) {
         {f.hostname && <Item label="Host name">{f.hostname}</Item>}
         {f.manufacturer && <Item label="Manufacturer">{f.manufacturer}</Item>}
         {f.model && <Item label="Model">{f.model}</Item>}
+        {f.type_hint && <Item label="Kind">{deviceTypes[f.type_hint].label}</Item>}
+        {f.details?.map((d, i) => (
+          <Item key={i} label={d.label}>
+            <span className="break-words whitespace-pre-wrap">{d.value}</span>
+          </Item>
+        ))}
         <Item label="Address">
           <span className="font-mono text-xs">{r.ip}</span>
         </Item>

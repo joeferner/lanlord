@@ -2230,14 +2230,14 @@
               "string",
               "null"
             ],
-            "description": "Manufacturer the device reports over UPnP or mDNS."
+            "description": "Manufacturer the device reports over UPnP or mDNS, or an active\nprobe found (e.g. from its SNMP object ID)."
           },
           "model": {
             "type": [
               "string",
               "null"
             ],
-            "description": "Model the device reports over UPnP (model name and number) or mDNS."
+            "description": "Model the device reports over UPnP (model name and number) or mDNS,\nor an active probe found (e.g. over SNMP)."
           },
           "name": {
             "type": [
@@ -2261,7 +2261,7 @@
               "string",
               "null"
             ],
-            "description": "Operating system guessed from its DHCP fingerprint, e.g. `Windows`,\n`Android 14`, `iOS`."
+            "description": "Operating system guessed from its DHCP fingerprint, e.g. `Windows`,\n`Android 14`, `iOS`, or else found by an active probe."
           },
           "random_mac": {
             "type": "boolean",
@@ -2769,10 +2769,35 @@
           }
         }
       },
+      "ProbeDetail": {
+        "type": "object",
+        "description": "One labeled value a probe read.",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string",
+            "example": "Location"
+          },
+          "value": {
+            "type": "string",
+            "example": "Office closet"
+          }
+        }
+      },
       "ProbeFields": {
         "type": "object",
         "description": "What a probe found out about a device. Every field is optional: a probe\nfills in what it can.",
         "properties": {
+          "details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProbeDetail"
+            },
+            "description": "Other things the probe read, in its order, e.g. an SNMP location."
+          },
           "hostname": {
             "type": [
               "string",
@@ -2805,6 +2830,17 @@
               "$ref": "#/components/schemas/OpenPort"
             },
             "description": "Open ports and the services on them."
+          },
+          "type_hint": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "The kind of device the answers suggest, e.g. `printer`; feeds the\ntype guess."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },

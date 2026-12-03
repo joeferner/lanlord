@@ -194,7 +194,7 @@ TVs, streaming sticks, speakers, receivers, printers and routers announce themse
 port 1900 (shared with other UPnP software on the host) and asks once at startup and after every sweep. For each
 device it reads the UPnP description once (and again when the device reboots or after a day) and shows its
 manufacturer, model and the raw description on the device page. The device's own name (`friendlyName`) names devices
-you have not named, after the router's and mDNS names. The manufacturer stands in for the vendor in the devices list when the MAC registry has none
+you have not named, after the router's, mDNS and SNMP names. The manufacturer stands in for the vendor in the devices list when the MAC registry has none
 (random MACs), and both help guess the device type. Descriptions are fetched only from the announcing device's own
 address. Turn it off in Settings (`ssdp_enabled`).
 
@@ -232,14 +232,34 @@ Everything above comes from listening or from the router. Active probes ask a de
 ports and services, operating system, model). They run from their own queue, one device at a time with a short pause
 between devices and a 5-minute limit per probe, so they never hold up the presence sweep. A device is probed once when
 the sweep first sees it, and again when you press **Rescan** on its page (`POST /api/v1/devices/{id}/rescan`).
+After each sweep, online devices that a probe has never run against (devices from before probing existed, or from
+before a probe was added) are queued too; a failed run counts, so they are not retried every sweep.
 Rescans go ahead of newly found devices and also read the device's UPnP descriptions again, whether or not they are
 due. The device page shows the latest result of each probe with its raw output; a failed run keeps what the run
 before found. `lanlord_probe_queue_depth` shows how many devices are waiting. Probes are off when scanning is
 (`scan.enabled = false`); turn them off alone in Settings (`active_probing_enabled`), and Rescan then only rereads
 UPnP descriptions.
 
-No probes ship yet: nmap and SNMP are planned. To write one, see
+SNMP is the probe so far (nmap is planned). To write another, see
 [CONTRIBUTING.md](CONTRIBUTING.md#adding-an-active-probe).
+
+#### SNMP
+
+Printers, NAS boxes, managed switches, access points and some routers answer SNMP. lanlord asks each device over SNMP
+v2c (UDP port 161) with the read community `snmp.community` (default `public`), in two requests: the system group
+(`sysDescr`, `sysObjectID`, `sysName`, `sysLocation`, `sysContact`, `sysUpTime`) and the Printer MIB (model from
+`hrDeviceDescr`, printer name, serial number). From the answers:
+
+- `sysName` names devices you have not named, after the router's, DHCP and mDNS names and before UPnP, unless it looks
+  generated (`BRN3C2AF4AABBCC`).
+- The enterprise number in `sysObjectID` gives the manufacturer (Brother, Synology, Cisco, ...), and for makers of one
+  kind of device (printers, NAS boxes) the device type.
+- `sysDescr` gives the operating system (`Linux 5.15`, `Cisco IOS`, `RouterOS`, ...) and, when it is a short product
+  name as on many switches, the model. A printer's model comes from the Printer MIB, which also marks it as a printer.
+
+These fill in the manufacturer, model and OS where UPnP, mDNS and DHCP said nothing. Devices without SNMP fail quickly
+(the port is refused) or after a few seconds (no answer, also what a wrong community looks like); the device page
+shows that as the run's error. v3 is not supported. Turn the probe off with `snmp.enabled = false`.
 
 ### Connected to
 
@@ -398,6 +418,8 @@ environment variables. Nested keys use `__` in variable names.
 | `router.username`   | `LANLORD_ROUTER__USERNAME`  | `admin`                                                      |
 | `router.password`   | `LANLORD_ROUTER__PASSWORD`  | required with a router                                       |
 | `router.tls_verify` | `LANLORD_ROUTER__TLS_VERIFY`| `false` (routers use self-signed certificates)               |
+| `snmp.enabled`      | `LANLORD_SNMP__ENABLED`     | `true` (see [SNMP](#snmp))                                   |
+| `snmp.community`    | `LANLORD_SNMP__COMMUNITY`   | `public`                                                     |
 
 `database_password` needs no URL escaping, so it can hold `@`, `/`, `:` or `%`. It is ignored (with a warning) for
 SQLite.
@@ -461,7 +483,7 @@ src/
   ssdp/         SSDP listener and search, UPnP device descriptions
   mdns/         mDNS listener and queries, names and models from DNS-SD records
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
-  probe/        active probe queue (Probe trait), rescans
+  probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe
   retention.rs  hourly pruning of old history and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -469,7 +491,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv; demo_seed: made-up network for screenshots
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP and probe-queue tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP, probe-queue and SNMP (against a fake agent) tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart), release and screenshot workflows
