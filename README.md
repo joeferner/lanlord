@@ -175,7 +175,7 @@ TVs, streaming sticks, speakers, receivers, printers and routers announce themse
 port 1900 (shared with other UPnP software on the host) and asks once at startup and after every sweep. For each
 device it reads the UPnP description once (and again when the device reboots or after a day) and shows its
 manufacturer, model and the raw description on the device page. The device's own name (`friendlyName`) names devices
-you have not named, after the router's and mDNS names. The manufacturer fills the vendor column when the MAC registry has none
+you have not named, after the router's and mDNS names. The manufacturer stands in for the vendor in the devices list when the MAC registry has none
 (random MACs), and both help guess the device type. Descriptions are fetched only from the announcing device's own
 address. Turn it off in Settings (`ssdp_enabled`).
 
