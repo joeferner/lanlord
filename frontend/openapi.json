@@ -3376,6 +3376,7 @@
           "ssdp_enabled",
           "mdns_enabled",
           "dhcp_enabled",
+          "passive_presence_enabled",
           "disabled_probes"
         ],
         "properties": {
@@ -3428,6 +3429,10 @@
             "example": 3,
             "maximum": 100,
             "minimum": 1
+          },
+          "passive_presence_enabled": {
+            "type": "boolean",
+            "description": "Count traffic between sweeps as a sign that a device is there: ARP\npackets, DHCP messages, mDNS and SSDP announcements. A sighting resets\nthe device's missed sweeps and brings it back online at once; ARP also\nadds new devices before the next sweep. DHCP, mDNS and SSDP sightings\nalso need their own setting on."
           },
           "retention_days": {
             "type": "integer",
@@ -3764,6 +3769,12 @@
             "format": "int32",
             "maximum": 100,
             "minimum": 1
+          },
+          "passive_presence_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "retention_days": {
             "type": [

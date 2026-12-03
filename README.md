@@ -188,6 +188,24 @@ reservations in its local API still provides names and presence. The scan bar sh
 
 To add another router, see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-router-integration).
 
+### Between sweeps (passive presence)
+
+Sweeps run every few minutes, and a phone that sleeps through one counts as missing it. Between sweeps lanlord keeps
+listening and counts the traffic devices send anyway as a sighting:
+
+- **ARP**: the sweep's raw socket stays open, so every ARP request or reply from the subnet (a device asking for the
+  gateway, say) is seen. It gives the MAC and the address, and it is the only source that adds new devices before the
+  next sweep.
+- **DHCP**: a DISCOVER, REQUEST or INFORM, matched by MAC. A REQUEST also gives the device's address.
+- **mDNS and SSDP**: any announcement or answer, matched by the sender's address (resolved with an ARP request). They
+  never change a device's address.
+
+A sighting does what a sweep finding the device does: it resets the missed-sweep count, updates last seen and brings
+an offline device back online at once. New devices and devices coming back are recorded as events and trigger the
+same alerts and probes as a sweep. Repeat sightings of a device that is already online are written at most once a
+minute. `lanlord_sightings_total{source}` counts the sightings that were applied. Turn it off in Settings
+(`passive_presence_enabled`); DHCP, mDNS and SSDP sightings also stop when those listeners are turned off.
+
 ### UPnP devices (SSDP)
 
 TVs, streaming sticks, speakers, receivers, printers and routers announce themselves over SSDP. lanlord listens on UDP
@@ -319,7 +337,7 @@ any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
   `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total`, `lanlord_mdns_responses_total`, `lanlord_dhcp_messages_total`,
-  `lanlord_probe_queue_depth` and `lanlord_probe_runs_total{probe,result}`. The chart can create a Prometheus
+  `lanlord_sightings_total{source}`, `lanlord_probe_queue_depth` and `lanlord_probe_runs_total{probe,result}`. The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -357,7 +375,9 @@ work on the API or UI. To turn scanning off instead, set `LANLORD_SCAN__ENABLED=
 By default lanlord sweeps the subnet of the interface with the default route (lowest metric) once at startup and then
 every 5 minutes. Each sweep records history events (new device, online, offline, IP change), shown on the **Events**
 page and on each device's page. The interval, the number of missed sweeps before a device counts as offline
-(default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI.
+(default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI. Traffic
+between sweeps (ARP, DHCP, mDNS, SSDP) also counts as seeing a device; see
+[Between sweeps](#between-sweeps-passive-presence).
 
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>
@@ -507,7 +527,8 @@ src/
   mcp.rs        MCP endpoint (/mcp): tools that call the REST API as the caller
   auth/         auth modes, sessions, roles; OIDC login (/auth/*)
   db/           queries, written once for SQLite and Postgres
-  scan/         interface detection, ARP sweep, sweep scheduler (also polls the router)
+  scan/         interface detection, ARP sweep and listener, sweep scheduler (also polls the router)
+  presence.rs   passive sightings between sweeps (ARP, DHCP, mDNS, SSDP)
   router/       router integrations (RouterIntegration trait; deco/: TP-Link Deco client)
   ssdp/         SSDP listener and search, UPnP device descriptions
   mdns/         mDNS listener and queries, names and models from DNS-SD records

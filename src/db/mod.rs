@@ -38,7 +38,7 @@ pub use dhcp::DhcpClient;
 pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
-pub use presence::{SeenHost, SweepOutcome};
+pub use presence::{SeenHost, SightingOutcome, SweepOutcome};
 pub use probes::{OpenPort, ProbeDetail, ProbeFields, ProbeResult};
 pub use router::{NAME_SOURCES, RouterOutcome};
 pub use router_details::{RouterClientInfo, RouterDetails, RouterNodeInfo};
@@ -70,6 +70,30 @@ macro_rules! with_pool {
     };
 }
 use with_pool;
+
+/// Begins a transaction that writes. On SQLite it takes the write lock at
+/// once (`BEGIN IMMEDIATE`), waiting for other writers (busy timeout). A
+/// plain `BEGIN` takes it at the first write, and if another connection wrote
+/// after this transaction's first read, that write fails at once with
+/// "database is locked" instead of waiting. Postgres locks rows as it goes.
+trait BeginWrite {
+    type Db: sqlx::Database;
+    async fn begin_write(&self) -> sqlx::Result<sqlx::Transaction<'static, Self::Db>>;
+}
+
+impl BeginWrite for SqlitePool {
+    type Db = sqlx::Sqlite;
+    async fn begin_write(&self) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Sqlite>> {
+        self.begin_with("BEGIN IMMEDIATE").await
+    }
+}
+
+impl BeginWrite for PgPool {
+    type Db = sqlx::Postgres;
+    async fn begin_write(&self) -> sqlx::Result<sqlx::Transaction<'static, sqlx::Postgres>> {
+        self.begin().await
+    }
+}
 
 #[derive(Clone)]
 pub struct Db {

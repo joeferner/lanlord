@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 
 /// A free-form label for devices (e.g. "IoT", "family", "work").
 ///
@@ -112,7 +112,7 @@ impl Db {
     /// does not exist.
     pub async fn rename_tag(&self, id: i64, name: &str) -> sqlx::Result<Option<Tag>> {
         let affected = with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             let affected = sqlx::query("UPDATE tags SET name = $1 WHERE id = $2")
                 .bind(name)
                 .bind(id)
@@ -132,7 +132,7 @@ impl Db {
     /// Removes a tag from all devices. Returns `false` if it did not exist.
     pub async fn delete_tag(&self, id: i64) -> sqlx::Result<bool> {
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             touch_tagged_devices!(tx, id);
             let res = sqlx::query("DELETE FROM tags WHERE id = $1").bind(id).execute(&mut *tx).await?;
             tx.commit().await?;

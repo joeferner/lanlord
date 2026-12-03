@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod mdns;
 pub mod metrics;
 pub mod oui;
+pub mod presence;
 pub mod probe;
 pub mod retention;
 pub mod router;

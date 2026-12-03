@@ -1330,6 +1330,14 @@ export interface components {
              */
             offline_after_sweeps: number;
             /**
+             * @description Count traffic between sweeps as a sign that a device is there: ARP
+             *     packets, DHCP messages, mDNS and SSDP announcements. A sighting resets
+             *     the device's missed sweeps and brings it back online at once; ARP also
+             *     adds new devices before the next sweep. DHCP, mDNS and SSDP sightings
+             *     also need their own setting on.
+             */
+            passive_presence_enabled: boolean;
+            /**
              * Format: int32
              * @description Days of device history (events) to keep.
              * @example 90
@@ -1472,6 +1480,7 @@ export interface components {
             mdns_enabled?: boolean | null;
             /** Format: int32 */
             offline_after_sweeps?: number | null;
+            passive_presence_enabled?: boolean | null;
             /** Format: int32 */
             retention_days?: number | null;
             /** Format: int32 */

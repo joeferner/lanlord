@@ -1,8 +1,14 @@
-//! ARP sweep over raw Ethernet frames (needs `CAP_NET_RAW`).
+//! ARP over raw Ethernet frames (needs `CAP_NET_RAW`): the sweep and the
+//! passive listener.
 //!
-//! Sends a who-has request to every address in the subnet and collects the
-//! replies. Any other ARP packet seen during the sweep (e.g. a device asking
-//! for the gateway) also counts as that device being present.
+//! A [`Listener`] reads every ARP packet on the interface for as long as it
+//! is open. Each sender in the subnet (a device asking for the gateway, an
+//! answer to anyone's request, a gratuitous announcement) is passed to its
+//! callback as a passive sighting. A sweep sends a who-has request to every
+//! address in the subnet through the listener and collects the senders the
+//! listener sees while it runs, so replies and other ARP traffic during the
+//! sweep both count. While a sweep runs, senders go to the sweep only: its
+//! results are written moments later anyway.
 
 use std::{
     collections::HashMap,
@@ -12,7 +18,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    thread,
+    thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
 
@@ -50,88 +56,140 @@ impl Default for SweepOptions {
 /// Hosts found by a sweep: MAC → IPv4. Includes this machine itself.
 pub type SweepHosts = HashMap<MacAddr, Ipv4Addr>;
 
-/// Runs one blocking sweep of `target`.
-pub fn sweep(target: &Target, opts: &SweepOptions) -> anyhow::Result<SweepHosts> {
-    let (mut tx, mut rx) = match open(target) {
-        Ok(channel) => channel,
-        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => bail!(
-            "no permission to open a raw socket on {}: run as root or grant CAP_NET_RAW \
-             (e.g. `sudo setcap cap_net_raw,cap_net_admin+eip <lanlord binary>`)",
-            target.interface.name
-        ),
-        Err(err) => {
-            return Err(err)
-                .with_context(|| format!("cannot open a raw socket on {}", target.interface.name));
-        }
-    };
+/// Called for every ARP sender in the subnet but this machine, except while
+/// a sweep runs, from the listener's thread: (MAC, IPv4). Must not block.
+pub type OnSighting = Box<dyn Fn(MacAddr, Ipv4Addr) + Send + Sync>;
 
-    let found: Arc<Mutex<SweepHosts>> = Arc::default();
-    let stop = Arc::new(AtomicBool::new(false));
+/// Reads ARP packets on one interface from its own thread until dropped.
+pub struct Listener {
+    target: Target,
+    tx: Mutex<Box<dyn DataLinkSender>>,
+    shared: Arc<Shared>,
+    thread: Option<JoinHandle<()>>,
+}
 
-    let receiver = {
-        let found = Arc::clone(&found);
-        let stop = Arc::clone(&stop);
-        let (own_mac, cidr) = (target.mac, target.cidr);
-        thread::Builder::new()
-            .name("arp-rx".into())
-            .spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    match rx.next() {
-                        Ok(frame) => {
-                            if let Some((mac, ip)) = parse_arp_sender(frame)
-                                && mac != own_mac
-                                && cidr.contains(ip)
-                            {
-                                found.lock().unwrap().insert(mac, ip);
+struct Shared {
+    stop: AtomicBool,
+    /// The hosts of the sweep in progress; `None` between sweeps.
+    sweep: Mutex<Option<SweepHosts>>,
+}
+
+impl Listener {
+    /// Opens a raw socket on `target`'s interface and starts listening.
+    pub fn open(target: &Target, on_sighting: OnSighting) -> anyhow::Result<Self> {
+        let (tx, mut rx) = match open(target) {
+            Ok(channel) => channel,
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => bail!(
+                "no permission to open a raw socket on {}: run as root or grant CAP_NET_RAW \
+                 (e.g. `sudo setcap cap_net_raw,cap_net_admin+eip <lanlord binary>`)",
+                target.interface.name
+            ),
+            Err(err) => {
+                return Err(err).with_context(|| {
+                    format!("cannot open a raw socket on {}", target.interface.name)
+                });
+            }
+        };
+        let shared = Arc::new(Shared {
+            stop: AtomicBool::new(false),
+            sweep: Mutex::new(None),
+        });
+        let thread = {
+            let shared = Arc::clone(&shared);
+            let (own_mac, cidr) = (target.mac, target.cidr);
+            thread::Builder::new()
+                .name("arp-rx".into())
+                .spawn(move || {
+                    while !shared.stop.load(Ordering::Relaxed) {
+                        match rx.next() {
+                            Ok(frame) => {
+                                if let Some((mac, ip)) = parse_arp_sender(frame)
+                                    && mac != own_mac
+                                    && cidr.contains(ip)
+                                {
+                                    let mut sweep = shared.sweep.lock().unwrap();
+                                    match sweep.as_mut() {
+                                        Some(hosts) => {
+                                            hosts.insert(mac, ip);
+                                        }
+                                        None => {
+                                            drop(sweep);
+                                            on_sighting(mac, ip);
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) if err.kind() == io::ErrorKind::TimedOut => {}
+                            Err(err) => {
+                                tracing::warn!("ARP receive error: {err}");
+                                thread::sleep(Duration::from_millis(50));
                             }
                         }
-                        Err(err) if err.kind() == io::ErrorKind::TimedOut => {}
-                        Err(err) => {
-                            tracing::warn!("ARP receive error: {err}");
-                            thread::sleep(Duration::from_millis(50));
+                    }
+                })?
+        };
+        Ok(Self {
+            target: target.clone(),
+            tx: Mutex::new(tx),
+            shared,
+            thread: Some(thread),
+        })
+    }
+
+    /// The interface, address and subnet it listens on.
+    pub fn target(&self) -> &Target {
+        &self.target
+    }
+
+    /// Runs one blocking sweep of the subnet. One at a time: a second sweep
+    /// started while one runs would share its hosts.
+    pub fn sweep(&self, opts: &SweepOptions) -> anyhow::Result<SweepHosts> {
+        let target = &self.target;
+        *self.shared.sweep.lock().unwrap() = Some(SweepHosts::new());
+        let mut frame = [0u8; 42];
+        let mut send_error = None;
+        {
+            let mut tx = self.tx.lock().unwrap();
+            'rounds: for _ in 0..opts.rounds {
+                for ip in hosts(target.cidr).filter(|ip| *ip != target.ip) {
+                    build_request(&mut frame, target.mac, target.ip, ip);
+                    match tx.send_to(&frame, None) {
+                        Some(Ok(())) => {}
+                        Some(Err(err)) => {
+                            send_error = Some(err);
+                            break 'rounds;
+                        }
+                        None => {
+                            send_error = Some(io::Error::other("send buffer full"));
+                            break 'rounds;
                         }
                     }
-                }
-            })?
-    };
-
-    let mut frame = [0u8; 42];
-    let mut send_error = None;
-    'rounds: for _ in 0..opts.rounds {
-        for ip in hosts(target.cidr).filter(|ip| *ip != target.ip) {
-            build_request(&mut frame, target.mac, target.ip, ip);
-            match tx.send_to(&frame, None) {
-                Some(Ok(())) => {}
-                Some(Err(err)) => {
-                    send_error = Some(err);
-                    break 'rounds;
-                }
-                None => {
-                    send_error = Some(io::Error::other("send buffer full"));
-                    break 'rounds;
+                    thread::sleep(opts.packet_interval);
                 }
             }
-            thread::sleep(opts.packet_interval);
+        }
+        if send_error.is_none() {
+            thread::sleep(opts.reply_wait);
+        }
+        let found = self.shared.sweep.lock().unwrap().take();
+        if let Some(err) = send_error {
+            return Err(err).context("sending ARP requests failed");
+        }
+        let mut found = found.unwrap_or_default();
+        // We never answer our own requests, but this machine is on the network too.
+        found.insert(target.mac, target.ip);
+        Ok(found)
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            // Reads time out every 100 ms, so this is quick.
+            let _ = thread.join();
         }
     }
-
-    let deadline = Instant::now()
-        + if send_error.is_some() {
-            Duration::ZERO
-        } else {
-            opts.reply_wait
-        };
-    thread::sleep(deadline.saturating_duration_since(Instant::now()));
-    stop.store(true, Ordering::Relaxed);
-    let _ = receiver.join();
-
-    if let Some(err) = send_error {
-        return Err(err).context("sending ARP requests failed");
-    }
-    let mut found = std::mem::take(&mut *found.lock().unwrap());
-    // We never answer our own requests, but this machine is on the network too.
-    found.insert(target.mac, target.ip);
-    Ok(found)
 }
 
 /// Opens a raw Ethernet channel on the target interface; reads time out

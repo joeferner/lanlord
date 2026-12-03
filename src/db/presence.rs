@@ -1,8 +1,8 @@
-//! Applying scan results to device presence.
+//! Applying scan results and passive sightings to device presence.
 
 use chrono::{DateTime, Utc};
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 
 /// A host that answered (or otherwise showed up) during a sweep.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,137 @@ pub struct SweepOutcome {
     pub went_offline: u32,
 }
 
+/// What one passive sighting changed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SightingOutcome {
+    /// The device the MAC belongs to; `None` if it is unknown and the
+    /// sighting was not allowed to create it.
+    pub device_id: Option<i64>,
+    /// The sighting created the device.
+    pub new: bool,
+    /// The device was offline (or never seen) and is online now.
+    pub came_online: bool,
+    /// The device's address changed.
+    pub ip_changed: bool,
+}
+
+/// What [`see_host!`] did to one host.
+#[derive(Debug, Clone, Copy, Default)]
+struct HostChange {
+    device_id: Option<i64>,
+    new: bool,
+    came_online: bool,
+    ip_changed: bool,
+}
+
+/// Marks one host seen at `$at` inside transaction `$tx`, recording `new`,
+/// `online` and `ip_change` events. `$ip` is an `Option<&str>`: without one
+/// the stored address is kept. Unknown MACs become new devices only if
+/// `$create` (and there is an address). Evaluates to
+/// `sqlx::Result<HostChange>`.
+///
+/// A macro, not a function, because the transaction type differs per backend
+/// (see [`with_pool!`]).
+macro_rules! see_host {
+    ($tx:expr, $mac:expr, $ip:expr, $at:expr, $create:expr) => {
+        async {
+            let (mac, ip, at, create): (&str, Option<&str>, DateTime<Utc>, bool) =
+                ($mac, $ip, $at, $create);
+            let mut change = HostChange::default();
+            // A MAC that is not known yet matches nothing.
+            sqlx::query(
+                "UPDATE device_macs SET first_seen = COALESCE(first_seen, $1), last_seen = $1 \
+                 WHERE mac = $2",
+            )
+            .bind(at)
+            .bind(mac)
+            .execute(&mut *$tx)
+            .await?;
+            let device_id: Option<i64> =
+                sqlx::query_scalar("SELECT device_id FROM device_macs WHERE mac = $1")
+                    .bind(mac)
+                    .fetch_optional(&mut *$tx)
+                    .await?;
+            match (device_id, ip) {
+                (Some(id), _) => {
+                    change.device_id = Some(id);
+                    let (was_online, old_ip): (bool, Option<String>) =
+                        sqlx::query_as("SELECT online, ip FROM devices WHERE id = $1")
+                            .bind(id)
+                            .fetch_one(&mut *$tx)
+                            .await?;
+                    let event_ip = ip.map(str::to_string).or_else(|| old_ip.clone());
+                    if !was_online {
+                        change.came_online = true;
+                        sqlx::query(
+                            "INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'online', $2, $3)",
+                        )
+                        .bind(id)
+                        .bind(at)
+                        .bind(&event_ip)
+                        .execute(&mut *$tx)
+                        .await?;
+                    }
+                    if let (Some(ip), Some(old_ip)) = (ip, old_ip.as_deref())
+                        && ip != old_ip
+                    {
+                        change.ip_changed = true;
+                        sqlx::query(
+                            "INSERT INTO device_events (device_id, kind, at, ip, previous_ip) \
+                             VALUES ($1, 'ip_change', $2, $3, $4)",
+                        )
+                        .bind(id)
+                        .bind(at)
+                        .bind(ip)
+                        .bind(old_ip)
+                        .execute(&mut *$tx)
+                        .await?;
+                    }
+                    sqlx::query(
+                        "UPDATE devices SET ip = COALESCE($1, ip), online = TRUE, missed_sweeps = 0, \
+                         first_seen = COALESCE(first_seen, $2), last_seen = $2 WHERE id = $3",
+                    )
+                    .bind(ip)
+                    .bind(at)
+                    .bind(id)
+                    .execute(&mut *$tx)
+                    .await?;
+                }
+                (None, Some(ip)) if create => {
+                    let id: i64 = sqlx::query_scalar(
+                        "INSERT INTO devices (ip, online, missed_sweeps, first_seen, last_seen, \
+                         created_at, updated_at) VALUES ($1, TRUE, 0, $2, $2, $2, $2) RETURNING id",
+                    )
+                    .bind(ip)
+                    .bind(at)
+                    .fetch_one(&mut *$tx)
+                    .await?;
+                    sqlx::query(
+                        "INSERT INTO device_macs (mac, device_id, first_seen, last_seen) VALUES ($1, $2, $3, $3)",
+                    )
+                    .bind(mac)
+                    .bind(id)
+                    .bind(at)
+                    .execute(&mut *$tx)
+                    .await?;
+                    sqlx::query(
+                        "INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'new', $2, $3)",
+                    )
+                    .bind(id)
+                    .bind(at)
+                    .bind(ip)
+                    .execute(&mut *$tx)
+                    .await?;
+                    change.device_id = Some(id);
+                    change.new = true;
+                }
+                (None, _) => {}
+            }
+            Ok::<_, sqlx::Error>(change)
+        }
+    };
+}
+
 impl Db {
     /// Records the hosts seen by a sweep at `at`:
     /// - known MACs: device online, `last_seen`/IP updated, missed count reset
@@ -40,7 +171,7 @@ impl Db {
     ) -> sqlx::Result<SweepOutcome> {
         let mut out = SweepOutcome::default();
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
 
             // Count a miss for every device the scanner has seen before; the
             // ones seen now are reset to 0 below.
@@ -49,87 +180,12 @@ impl Db {
                 .await?;
 
             for host in hosts {
-                let device_id: Option<i64> =
-                    sqlx::query_scalar("SELECT device_id FROM device_macs WHERE mac = $1")
-                        .bind(&host.mac)
-                        .fetch_optional(&mut *tx)
-                        .await?;
-                match device_id {
-                    Some(id) => {
-                        let (was_online, old_ip): (bool, Option<String>) =
-                            sqlx::query_as("SELECT online, ip FROM devices WHERE id = $1")
-                                .bind(id)
-                                .fetch_one(&mut *tx)
-                                .await?;
-                        if !was_online {
-                            out.came_online += 1;
-                            sqlx::query(
-                                "INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'online', $2, $3)",
-                            )
-                            .bind(id)
-                            .bind(at)
-                            .bind(&host.ip)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                        if let Some(old_ip) = old_ip.filter(|old| *old != host.ip) {
-                            sqlx::query(
-                                "INSERT INTO device_events (device_id, kind, at, ip, previous_ip) \
-                                 VALUES ($1, 'ip_change', $2, $3, $4)",
-                            )
-                            .bind(id)
-                            .bind(at)
-                            .bind(&host.ip)
-                            .bind(old_ip)
-                            .execute(&mut *tx)
-                            .await?;
-                        }
-                        sqlx::query(
-                            "UPDATE devices SET ip = $1, online = TRUE, missed_sweeps = 0, \
-                             first_seen = COALESCE(first_seen, $2), last_seen = $2 WHERE id = $3",
-                        )
-                        .bind(&host.ip)
-                        .bind(at)
-                        .bind(id)
-                        .execute(&mut *tx)
-                        .await?;
-                        sqlx::query(
-                            "UPDATE device_macs SET first_seen = COALESCE(first_seen, $1), last_seen = $1 \
-                             WHERE mac = $2",
-                        )
-                        .bind(at)
-                        .bind(&host.mac)
-                        .execute(&mut *tx)
-                        .await?;
-                    }
-                    None => {
-                        let id: i64 = sqlx::query_scalar(
-                            "INSERT INTO devices (ip, online, missed_sweeps, first_seen, last_seen, \
-                             created_at, updated_at) VALUES ($1, TRUE, 0, $2, $2, $2, $2) RETURNING id",
-                        )
-                        .bind(&host.ip)
-                        .bind(at)
-                        .fetch_one(&mut *tx)
-                        .await?;
-                        sqlx::query(
-                            "INSERT INTO device_macs (mac, device_id, first_seen, last_seen) VALUES ($1, $2, $3, $3)",
-                        )
-                        .bind(&host.mac)
-                        .bind(id)
-                        .bind(at)
-                        .execute(&mut *tx)
-                        .await?;
-                        sqlx::query(
-                            "INSERT INTO device_events (device_id, kind, at, ip) VALUES ($1, 'new', $2, $3)",
-                        )
-                        .bind(id)
-                        .bind(at)
-                        .bind(&host.ip)
-                        .execute(&mut *tx)
-                        .await?;
-                        out.new_devices += 1;
-                        out.new_device_ids.push(id);
-                    }
+                let change = see_host!(tx, &host.mac, Some(host.ip.as_str()), at, true).await?;
+                if change.new {
+                    out.new_devices += 1;
+                    out.new_device_ids.extend(change.device_id);
+                } else if change.came_online {
+                    out.came_online += 1;
                 }
                 out.seen += 1;
             }
@@ -158,5 +214,31 @@ impl Db {
             Ok::<_, sqlx::Error>(())
         })?;
         Ok(out)
+    }
+
+    /// Records a passive sighting of `mac` at `at` (between sweeps): the
+    /// device is online, its missed-sweep count is reset and `last_seen` is
+    /// updated, the same as if a sweep had found it. `ip`, if known, becomes
+    /// its address. An unknown MAC becomes a new device only if `create` and
+    /// `ip` is given; otherwise it is left for the next sweep.
+    pub async fn apply_sighting(
+        &self,
+        mac: &str,
+        ip: Option<&str>,
+        at: DateTime<Utc>,
+        create: bool,
+    ) -> sqlx::Result<SightingOutcome> {
+        let change = with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            let change = see_host!(tx, mac, ip, at, create).await?;
+            tx.commit().await?;
+            change
+        });
+        Ok(SightingOutcome {
+            device_id: change.device_id,
+            new: change.new,
+            came_online: change.came_online,
+            ip_changed: change.ip_changed,
+        })
     }
 }

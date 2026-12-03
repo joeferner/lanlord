@@ -5,7 +5,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 use crate::router::RouterSnapshot;
 
 /// Units not reported for this long are forgotten.
@@ -78,7 +78,7 @@ impl Db {
         at: DateTime<Utc>,
     ) -> sqlx::Result<()> {
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             if let Some(clients) = &snap.clients {
                 for c in clients {
                     sqlx::query(
