@@ -710,3 +710,87 @@ async fn router_details_per_device() {
             .online
     );
 }
+
+#[tokio::test]
+async fn wifi_links_from_the_router() {
+    let db = db().await;
+    let now = Utc::now();
+    let dev = |mac: &str| NewDevice {
+        macs: vec![mac.into()],
+        ..Default::default()
+    };
+    let deco_a = db.create_device(dev("50:d4:f7:00:00:01")).await.unwrap();
+    let deco_b = db.create_device(dev("50:d4:f7:00:00:02")).await.unwrap();
+    let phone = db.create_device(dev("aa:00:00:00:00:01")).await.unwrap();
+    let nas = db.create_device(dev("aa:00:00:00:00:02")).await.unwrap();
+    let laptop = db.create_device(dev("aa:00:00:00:00:03")).await.unwrap();
+    let pinned = db
+        .create_device(NewDevice {
+            connected_to_id: Some(deco_b.id),
+            connected_port: Some("2".into()),
+            connected_source: Some("user".into()),
+            ..dev("aa:00:00:00:00:04")
+        })
+        .await
+        .unwrap();
+    let wifi = |ap: &str| Some(ap.to_string());
+    let link = |id: i64| {
+        let db = db.clone();
+        async move {
+            let d = db.get_device(id).await.unwrap().unwrap();
+            (d.connected_to_id, d.connected_port, d.connected_source)
+        }
+    };
+
+    let links = vec![
+        ("aa:00:00:00:00:01".to_string(), wifi("50:d4:f7:00:00:01")),
+        ("aa:00:00:00:00:02".to_string(), None),
+        ("aa:00:00:00:00:03".to_string(), wifi("50:d4:f7:00:00:02")),
+        ("aa:00:00:00:00:04".to_string(), wifi("50:d4:f7:00:00:01")),
+        // An access point that is no device yet, and an unknown client.
+        ("aa:00:00:00:00:05".to_string(), wifi("50:d4:f7:00:00:09")),
+        ("ff:ff:ff:ff:ff:ff".to_string(), wifi("50:d4:f7:00:00:01")),
+    ];
+    assert_eq!(db.apply_router_links(&links, now).await.unwrap(), 2);
+    assert_eq!(
+        link(phone.id).await,
+        (Some(deco_a.id), None, Some("router".into()))
+    );
+    assert_eq!(link(nas.id).await, (None, None, None), "wired: left alone");
+    assert_eq!(
+        link(laptop.id).await,
+        (Some(deco_b.id), None, Some("router".into()))
+    );
+    assert_eq!(
+        link(pinned.id).await,
+        (Some(deco_b.id), Some("2".into()), Some("user".into())),
+        "set by the user"
+    );
+
+    // Same report: nothing to write.
+    assert_eq!(db.apply_router_links(&links, now).await.unwrap(), 0);
+
+    // The phone roams, the laptop is plugged in, the rest are offline (not listed).
+    let links = vec![
+        ("aa:00:00:00:00:01".to_string(), wifi("50:d4:f7:00:00:02")),
+        ("aa:00:00:00:00:03".to_string(), None),
+    ];
+    assert_eq!(db.apply_router_links(&links, now).await.unwrap(), 2);
+    assert_eq!(link(phone.id).await.0, Some(deco_b.id));
+    assert_eq!(
+        link(laptop.id).await,
+        (None, None, None),
+        "router-set link cleared"
+    );
+    assert_eq!(db.apply_router_links(&[], now).await.unwrap(), 0);
+    assert_eq!(
+        link(phone.id).await.0,
+        Some(deco_b.id),
+        "offline keeps its link"
+    );
+
+    // Retention never forgets a device others are connected to, and
+    // deleting one is the API's to refuse; the database names the children.
+    let children = db.connected_device_names(deco_b.id).await.unwrap();
+    assert_eq!(children.len(), 2);
+}

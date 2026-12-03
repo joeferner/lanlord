@@ -106,6 +106,24 @@ impl RouterSnapshot {
         out
     }
 
+    /// How online clients are connected, for filling in "connected to":
+    /// (normalized client MAC, `Some(access point MAC)` for a Wi-Fi client,
+    /// `None` for a wired one). Wired clients carry no access point: the
+    /// router names its own unit even when a switch sits in between.
+    /// Clients with an unknown connection, or Wi-Fi without an access point,
+    /// are left out.
+    pub fn links(&self) -> Vec<(String, Option<String>)> {
+        self.clients
+            .iter()
+            .flatten()
+            .filter(|c| c.online)
+            .filter_map(|c| match c.connection.as_deref()? {
+                "wired" => Some((c.mac.clone(), None)),
+                _ => Some((c.mac.clone(), Some(c.access_point.clone()?))),
+            })
+            .collect()
+    }
+
     /// MACs with a reservation.
     pub fn reserved_macs(&self) -> Option<Vec<String>> {
         self.reservations
@@ -138,6 +156,63 @@ pub fn from_config(cfg: &RouterConfig) -> anyhow::Result<Option<Arc<dyn RouterIn
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn links_of_online_clients() {
+        let client =
+            |mac: &str, online: bool, connection: Option<&str>, ap: Option<&str>| RouterClient {
+                mac: mac.into(),
+                online,
+                connection: connection.map(Into::into),
+                access_point: ap.map(Into::into),
+                ..Default::default()
+            };
+        let snap = RouterSnapshot {
+            clients: Some(vec![
+                client(
+                    "aa:00:00:00:00:01",
+                    true,
+                    Some("2.4 GHz"),
+                    Some("50:d4:f7:00:00:01"),
+                ),
+                client(
+                    "aa:00:00:00:00:02",
+                    true,
+                    Some("wired"),
+                    Some("50:d4:f7:00:00:01"),
+                ),
+                client(
+                    "aa:00:00:00:00:03",
+                    false,
+                    Some("5 GHz"),
+                    Some("50:d4:f7:00:00:01"),
+                ),
+                client("aa:00:00:00:00:04", true, None, Some("50:d4:f7:00:00:01")),
+                client("aa:00:00:00:00:05", true, Some("5 GHz"), None),
+                client(
+                    "aa:00:00:00:00:06",
+                    true,
+                    Some("wireless"),
+                    Some("50:d4:f7:00:00:02"),
+                ),
+            ]),
+            ..Default::default()
+        };
+        assert_eq!(
+            snap.links(),
+            vec![
+                (
+                    "aa:00:00:00:00:01".to_string(),
+                    Some("50:d4:f7:00:00:01".to_string())
+                ),
+                ("aa:00:00:00:00:02".to_string(), None),
+                (
+                    "aa:00:00:00:00:06".to_string(),
+                    Some("50:d4:f7:00:00:02".to_string())
+                ),
+            ]
+        );
+    }
 
     #[test]
     fn names_of_clients_and_units() {

@@ -266,7 +266,9 @@ impl Metrics {
         let _guard = m.scrape.lock().await;
         let devices = db.list_devices().await?;
         m.devices.clear();
-        for d in &devices {
+        // Devices without a MAC (added by hand, e.g. an unmanaged switch) are
+        // never online or offline: not counted.
+        for d in devices.iter().filter(|d| !d.macs.is_empty()) {
             m.devices
                 .get_or_create(&DeviceLabels {
                     status: if d.online { "online" } else { "offline" },

@@ -404,14 +404,16 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
             _ => "Router",
         };
         let names = snapshot.names(unit_prefix);
-        let changed = db
+        let mut changed = db
             .apply_router(&names, snapshot.reserved_macs().as_deref(), now)
             .await?;
+        changed.links_changed = db.apply_router_links(&snapshot.links(), now).await?;
         db.record_router_details(&snapshot, now).await?;
-        if changed.renamed > 0 || changed.static_ip_changed > 0 {
+        if changed.renamed > 0 || changed.static_ip_changed > 0 || changed.links_changed > 0 {
             tracing::info!(
                 renamed = changed.renamed,
                 static_ip_changed = changed.static_ip_changed,
+                links_changed = changed.links_changed,
                 "applied router data"
             );
         }

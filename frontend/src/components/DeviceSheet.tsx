@@ -2,11 +2,20 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { History, Trash2 } from "lucide-react";
 import type { Device, DeviceType } from "@/api/client";
-import { useCreateDevice, useDeleteDevice, useScanStatus, useSettings, useUpdateDevice, handled } from "@/api/hooks";
+import {
+  useConnectedDevices,
+  useCreateDevice,
+  useDeleteDevice,
+  useScanStatus,
+  useSettings,
+  useUpdateDevice,
+  handled,
+} from "@/api/hooks";
 import { displayName, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
 import { CopyButton } from "@/components/CopyButton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
+import { ConnectedToSelect } from "@/components/ConnectedToSelect";
 import { TagInput } from "@/components/TagInput";
 import { DeviceTypeSelect } from "@/components/DeviceTypeSelect";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -64,6 +73,10 @@ function DeviceForm({
   const isNew = device === null;
   const [name, setName] = useState(device?.name ?? "");
   const [locationId, setLocationId] = useState<number | null>(device?.location_id ?? null);
+  const [connectedTo, setConnectedTo] = useState<number | null>(device?.connected_to_id ?? null);
+  const [port, setPort] = useState(device?.connected_port ?? "");
+  // Untouched: left out of the update, so a link the router set stays the router's.
+  const [linkDirty, setLinkDirty] = useState(false);
   const [comments, setComments] = useState(device?.comments ?? "");
   const [staticIp, setStaticIp] = useState(device?.static_ip ?? false);
   // Automatic: the router's DHCP reservations decide; any click makes it the user's choice.
@@ -81,6 +94,10 @@ function DeviceForm({
   const [macs, setMacs] = useState("");
   const [ip, setIp] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // Never seen on the network (e.g. an unmanaged switch): no IP, status or alerts.
+  const noMac = isNew ? macs.trim() === "" : device.macs.length === 0;
+  // Asked for when the delete dialog opens: a device others are connected to cannot be deleted.
+  const { data: connected = [] } = useConnectedDevices(confirmDelete && device ? device.id : null);
 
   const create = useCreateDevice();
   const update = useUpdateDevice();
@@ -94,7 +111,7 @@ function DeviceForm({
       name: name.trim() || null,
       location_id: locationId,
       comments: comments.trim() || null,
-      watched,
+      watched: watched && !noMac,
       alert_grace_minutes: grace.trim() === "" ? null : Number(grace),
       known,
       tags,
@@ -106,12 +123,14 @@ function DeviceForm({
         // Unchecked leaves it to the router.
         static_ip: !staticIpAuto && staticIp,
         macs: macs.split(/[\s,]+/).filter(Boolean),
-        ip: ip.trim() || null,
+        ip: noMac ? null : ip.trim() || null,
+        ...(connectedTo !== null ? { connected_to_id: connectedTo, connected_port: port.trim() || null } : {}),
       });
     } else {
       // Automatic and unchanged: leave it out, so a router-set value stays the router's.
       const staticIpField = !staticIpAuto ? { static_ip: staticIp } : device.static_ip_source === "user" ? { static_ip: null } : {};
-      await update.mutateAsync({ id: device.id, body: { ...fields, ...staticIpField } });
+      const linkFields = linkDirty ? { connected_to_id: connectedTo, connected_port: connectedTo === null ? null : port.trim() || null } : {};
+      await update.mutateAsync({ id: device.id, body: { ...fields, ...staticIpField, ...linkFields } });
     }
     onDone();
   });
@@ -130,9 +149,15 @@ function DeviceForm({
         {device && (
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg bg-muted/60 p-3 text-xs">
             <Info label="Status">
-              <span className={device.online ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
-                {device.online ? "Online" : "Offline"}
-              </span>
+              {noMac ? (
+                <span className="text-muted-foreground" title="No MAC address: never seen on the network">
+                  —
+                </span>
+              ) : (
+                <span className={device.online ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
+                  {device.online ? "Online" : "Offline"}
+                </span>
+              )}
             </Info>
             <Info label="IP address">
               <span className="inline-flex items-center gap-1">
@@ -171,12 +196,18 @@ function DeviceForm({
 
         {isNew && (
           <>
-            <Field label="MAC address(es)" htmlFor="macs" hint="Separate several with spaces or commas.">
-              <Input id="macs" className="font-mono" required value={macs} onChange={(e) => setMacs(e.target.value)} placeholder="aa:bb:cc:dd:ee:ff" />
+            <Field
+              label="MAC address(es)"
+              htmlFor="macs"
+              hint="Separate several with spaces or commas. Leave empty for a device that is never on the network, such as an unmanaged switch; it then needs a name."
+            >
+              <Input id="macs" className="font-mono" value={macs} onChange={(e) => setMacs(e.target.value)} placeholder="aa:bb:cc:dd:ee:ff" />
             </Field>
-            <Field label="IP address" htmlFor="ip">
-              <Input id="ip" className="font-mono" value={ip} onChange={(e) => setIp(e.target.value)} placeholder="192.168.1.20" />
-            </Field>
+            {!noMac && (
+              <Field label="IP address" htmlFor="ip">
+                <Input id="ip" className="font-mono" value={ip} onChange={(e) => setIp(e.target.value)} placeholder="192.168.1.20" />
+              </Field>
+            )}
           </>
         )}
 
@@ -189,7 +220,7 @@ function DeviceForm({
               : "Leave empty to let automatic sources (router, mDNS, …) fill it in."
           }
         >
-          <Input id="name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Living room speaker" />
+          <Input id="name" required={noMac} value={name} onChange={(e) => setName(e.target.value)} placeholder="Living room speaker" />
         </Field>
 
         <Field label="Type" htmlFor="device-type">
@@ -203,6 +234,43 @@ function DeviceForm({
 
         <Field label="Location" htmlFor="location">
           <LocationSelect id="location" value={locationId} onChange={setLocationId} />
+        </Field>
+
+        <Field
+          label="Connected to"
+          htmlFor="connected-to"
+          hint={
+            !linkDirty && device?.connected_source === "router"
+              ? `Filled in from the router (${router?.kind ?? "router"}) for Wi-Fi. Choosing a device here keeps your choice.`
+              : !linkDirty && device?.connected_source === "user" && router
+                ? "Set by you. Choose “Not set” to let the router fill in Wi-Fi again."
+                : "The switch, router or access point it is plugged into. Add an unmanaged switch as a device without a MAC."
+          }
+        >
+          <div className="flex gap-2">
+            <ConnectedToSelect
+              id="connected-to"
+              value={connectedTo}
+              exclude={device?.id}
+              onChange={(v) => {
+                setConnectedTo(v);
+                if (v === null) setPort("");
+                setLinkDirty(true);
+              }}
+            />
+            <Input
+              aria-label="Port"
+              className="w-24"
+              placeholder="Port"
+              maxLength={50}
+              disabled={connectedTo === null}
+              value={port}
+              onChange={(e) => {
+                setPort(e.target.value);
+                setLinkDirty(true);
+              }}
+            />
+          </div>
         </Field>
 
         <Field label="Tags" htmlFor="tags" hint="Type to pick a tag or add a new one.">
@@ -246,8 +314,10 @@ function DeviceForm({
               )
             }
           />
-          <CheckboxField checked={watched} onChange={setWatched} label="Watched" hint="Send alerts when this device goes down or comes back." />
-          {watched && (
+          {!noMac && (
+            <CheckboxField checked={watched} onChange={setWatched} label="Watched" hint="Send alerts when this device goes down or comes back." />
+          )}
+          {watched && !noMac && (
             <div className="space-y-1.5 pl-6.5">
               <Label htmlFor="grace">Alert after offline for (minutes)</Label>
               <Input
@@ -292,8 +362,27 @@ function DeviceForm({
             setConfirmDelete(o);
             if (!o) remove.reset();
           }}
-          title={`Delete ${displayName(device)}?`}
-          description="Its MAC addresses and history are deleted too. If it is still on the network, the next scan adds it again as a new device."
+          title={connected.length > 0 ? `${displayName(device)} cannot be deleted` : `Delete ${displayName(device)}?`}
+          blocked={connected.length > 0}
+          description={
+            connected.length > 0 ? (
+              <>
+                {connected.length === 1 ? "A device is" : `${connected.length} devices are`} connected to it. Move{" "}
+                {connected.length === 1 ? "it" : "them"} to another device first:{" "}
+                {connected.map((c, i) => (
+                  <span key={c.id}>
+                    {i > 0 && ", "}
+                    <Link to={`/devices/${c.id}`} className="text-primary underline-offset-2 hover:underline">
+                      {displayName(c)}
+                    </Link>
+                  </span>
+                ))}
+                .
+              </>
+            ) : (
+              "Its MAC addresses and history are deleted too. If it is still on the network, the next scan adds it again as a new device."
+            )
+          }
           onConfirm={() => del()}
           pending={remove.isPending}
           error={remove.error?.message}

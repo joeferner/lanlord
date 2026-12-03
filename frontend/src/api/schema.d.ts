@@ -139,13 +139,35 @@ export interface paths {
         /**
          * Delete a device
          * @description Removes the device, its MACs and its history. If it is still on the
-         *     network it shows up again as a new device.
+         *     network it shows up again as a new device. Refused while other devices
+         *     are connected to it: move them first.
          */
         delete: operations["delete_device"];
         options?: never;
         head?: never;
         /** Update a device */
         patch: operations["update_device"];
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/connected": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the devices connected to a device
+         * @description The devices whose `connected_to_id` is this device, by port (numbers in
+         *     numeric order) and then name.
+         */
+        get: operations["get_connected_devices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/devices/{id}/dhcp": {
@@ -626,6 +648,17 @@ export interface components {
              */
             alert_grace_minutes?: number | null;
             comments?: string | null;
+            /**
+             * @description Port on that device, free text, e.g. `3`. Needs `connected_to_id`.
+             * @example 3
+             */
+            connected_port?: string | null;
+            /**
+             * Format: int64
+             * @description The device this one is plugged into or connected to (a switch,
+             *     router or access point). Marks the link as set by you.
+             */
+            connected_to_id?: number | null;
             device_type?: components["schemas"]["DeviceType"] | null;
             /** @example 192.168.1.20 */
             ip?: string | null;
@@ -634,12 +667,14 @@ export interface components {
             /** Format: int64 */
             location_id?: number | null;
             /**
-             * @description One or more MAC addresses (any common notation).
+             * @description MAC addresses (any common notation). May be empty for a device that
+             *     is never seen on the network, e.g. an unmanaged switch: it then needs
+             *     a name, has no IP, is never online or offline and cannot be watched.
              * @example [
              *       "aa:bb:cc:dd:ee:ff"
              *     ]
              */
-            macs: string[];
+            macs?: string[];
             /** @example Living room speaker */
             name?: string | null;
             /**
@@ -676,6 +711,21 @@ export interface components {
              */
             alert_grace_minutes?: number | null;
             comments?: string | null;
+            /** @description Port on that device, free text, e.g. `3`. */
+            connected_port?: string | null;
+            /**
+             * @description Where the link came from: `user` (kept as is) or `router` (a Wi-Fi
+             *     client of a mesh unit); `null`: nothing has set it.
+             */
+            connected_source?: string | null;
+            /**
+             * Format: int64
+             * @description The device this one is plugged into or connected to over Wi-Fi (a
+             *     switch, router or access point).
+             */
+            connected_to_id?: number | null;
+            /** @description That device's name. */
+            connected_to_name?: string | null;
             /** Format: date-time */
             created_at: string;
             device_type?: components["schemas"]["DeviceType"] | null;
@@ -1159,6 +1209,22 @@ export interface components {
              */
             alert_grace_minutes?: number | null;
             comments?: string | null;
+            /**
+             * @description Port on the device it is connected to, free text, e.g. `3`; `null`
+             *     or `""` clears it. Needs a link; setting it marks the link as set by you.
+             * @example 3
+             */
+            connected_port?: string | null;
+            /**
+             * Format: int64
+             * @description The device this one is plugged into or connected to (a switch,
+             *     router or access point). Setting it marks the link as set by you, so
+             *     the router integration never changes it, and clears the port unless
+             *     `connected_port` is given too. `null` clears the link and its port
+             *     and hands it back to the router integration, which fills in Wi-Fi
+             *     clients at its next poll.
+             */
+            connected_to_id?: number | null;
             device_type?: components["schemas"]["DeviceType"] | null;
             /** @description Mark the device as recognized (or not). */
             known?: boolean | null;
@@ -1454,7 +1520,11 @@ export interface operations {
     list_devices: {
         parameters: {
             query?: {
-                /** @description Only online or only offline devices. */
+                /**
+                 * @description Only online or only offline devices. Devices without a MAC (added by
+                 *     hand, e.g. an unmanaged switch) are never online or offline: they are
+                 *     left out of both.
+                 */
                 status?: "online" | "offline";
                 /** @description Only devices in this location. */
                 location_id?: number;
@@ -1539,7 +1609,11 @@ export interface operations {
     export_devices_csv: {
         parameters: {
             query?: {
-                /** @description Only online or only offline devices. */
+                /**
+                 * @description Only online or only offline devices. Devices without a MAC (added by
+                 *     hand, e.g. an unmanaged switch) are never online or offline: they are
+                 *     left out of both.
+                 */
                 status?: "online" | "offline";
                 /** @description Only devices in this location. */
                 location_id?: number;
@@ -1638,6 +1712,15 @@ export interface operations {
                     "application/json": components["schemas"]["ErrorBody"];
                 };
             };
+            /** @description Other devices are connected to it */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
         };
     };
     update_device: {
@@ -1670,6 +1753,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_connected_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"][];
                 };
             };
             404: {

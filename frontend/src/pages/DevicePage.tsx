@@ -5,6 +5,7 @@ import { ApiError, type Device, type DeviceEvent, type DhcpClient, type MdnsServ
 import {
   useAllDeviceEvents,
   useCanEdit,
+  useConnectedDevices,
   useDevice,
   useDeviceDhcp,
   useDeviceEvents,
@@ -61,6 +62,8 @@ function DeviceDetail({ device }: { device: Device }) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const canEdit = useCanEdit();
+  // Added by hand without a MAC (e.g. an unmanaged switch): never seen on the network.
+  const noMac = device.macs.length === 0;
 
   return (
     <div className="space-y-4">
@@ -69,20 +72,22 @@ function DeviceDetail({ device }: { device: Device }) {
       <div className="flex flex-wrap items-center gap-3">
         <span className="relative grid size-11 place-items-center rounded-xl bg-muted">
           <DeviceTypeIcon type={device.device_type ?? "other"} className="size-5 text-foreground" />
-          <span
-            title={device.online ? "Online" : "Offline"}
-            className={cn(
-              "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-background",
-              device.online ? "bg-emerald-500" : "bg-muted-foreground/40",
-            )}
-          />
+          {!noMac && (
+            <span
+              title={device.online ? "Online" : "Offline"}
+              className={cn(
+                "absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-2 ring-background",
+                device.online ? "bg-emerald-500" : "bg-muted-foreground/40",
+              )}
+            />
+          )}
         </span>
         <div className="min-w-0">
           <h1 className={cn("text-xl font-semibold tracking-tight", !device.name && "text-muted-foreground italic")}>
             {device.name ?? "Unnamed device"}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {device.online ? "Online" : `Offline · last seen ${timeAgo(device.last_seen)}`}
+            {noMac ? "Not on the network (no MAC)" : device.online ? "Online" : `Offline · last seen ${timeAgo(device.last_seen)}`}
             {device.location_name && <> · {device.location_name}</>}
           </p>
         </div>
@@ -93,16 +98,25 @@ function DeviceDetail({ device }: { device: Device }) {
         )}
       </div>
 
-      <div className="grid items-start gap-4 lg:grid-cols-3">
-        <DetailsCard device={device} />
-        <PresenceCard device={device} className="lg:col-span-2" />
-        <IpHistoryCard device={device} />
-        <TimelineCard device={device} className="lg:col-span-2" />
-        <RouterCard device={device} className="lg:col-span-3" />
-        <DhcpCard device={device} className="lg:col-span-3" />
-        <UpnpCard device={device} className="lg:col-span-3" />
-        <MdnsCard device={device} className="lg:col-span-3" />
-      </div>
+      {noMac ? (
+        // Nothing was ever seen of it: only what the user set, and what is connected to it.
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <DetailsCard device={device} />
+          <ConnectedDevicesCard device={device} className="lg:col-span-2" />
+        </div>
+      ) : (
+        <div className="grid items-start gap-4 lg:grid-cols-3">
+          <DetailsCard device={device} />
+          <PresenceCard device={device} className="lg:col-span-2" />
+          <IpHistoryCard device={device} />
+          <TimelineCard device={device} className="lg:col-span-2" />
+          <ConnectedDevicesCard device={device} className="lg:col-span-3" />
+          <RouterCard device={device} className="lg:col-span-3" />
+          <DhcpCard device={device} className="lg:col-span-3" />
+          <UpnpCard device={device} className="lg:col-span-3" />
+          <MdnsCard device={device} className="lg:col-span-3" />
+        </div>
+      )}
 
       <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} historyLink={false} />
     </div>
@@ -129,6 +143,7 @@ function DetailsCard({ device }: { device: Device }) {
             </span>
           </Item>
           <Item label={device.macs.length > 1 ? "MACs" : "MAC"}>
+            {device.macs.length === 0 && "—"}
             {device.macs.map((m) => (
               <div key={m} className="flex flex-wrap items-center gap-x-2">
                 <span className="inline-flex items-center gap-1">
@@ -158,6 +173,9 @@ function DetailsCard({ device }: { device: Device }) {
           {device.model && <Item label="Model">{device.model}</Item>}
           {device.os && <Item label="OS">{device.os}</Item>}
           <Item label="Location">{device.location_name ?? "—"}</Item>
+          <Item label="Connected to">
+            <ConnectedTo device={device} />
+          </Item>
           {device.tags.length > 0 && (
             <Item label="Tags">
               <div className="flex flex-wrap gap-1">
@@ -169,12 +187,16 @@ function DetailsCard({ device }: { device: Device }) {
               </div>
             </Item>
           )}
-          <Item label="First seen">
-            <span title={fullDate(device.first_seen)}>{timeAgo(device.first_seen)}</span>
-          </Item>
-          <Item label="Last seen">
-            <span title={fullDate(device.last_seen)}>{timeAgo(device.last_seen)}</span>
-          </Item>
+          {device.macs.length > 0 && (
+            <>
+              <Item label="First seen">
+                <span title={fullDate(device.first_seen)}>{timeAgo(device.first_seen)}</span>
+              </Item>
+              <Item label="Last seen">
+                <span title={fullDate(device.last_seen)}>{timeAgo(device.last_seen)}</span>
+              </Item>
+            </>
+          )}
           {device.name && device.name_source && device.name_source !== "user" && <Item label="Name from">{device.name_source}</Item>}
           {flags.length > 0 && (
             <Item label="Flags">
@@ -189,6 +211,79 @@ function DetailsCard({ device }: { device: Device }) {
           )}
         </dl>
         {device.comments && <p className="mt-4 text-sm whitespace-pre-wrap text-muted-foreground">{device.comments}</p>}
+      </CardContent>
+    </Card>
+  );
+}
+
+/** "Closet switch · port 3", or "Deco Family room · Wi-Fi 2.4 GHz" for a link the router set. */
+function ConnectedTo({ device }: { device: Device }) {
+  const { data: router } = useDeviceRouter(device.id);
+  if (device.connected_to_id == null) return <>—</>;
+  const band = router?.client?.connection;
+  const wifi = device.connected_source === "router" ? (band && band !== "wired" && band !== "wireless" ? `Wi-Fi ${band}` : "Wi-Fi") : null;
+  return (
+    <>
+      <Link to={`/devices/${device.connected_to_id}`} className="text-primary underline-offset-2 hover:underline">
+        {device.connected_to_name ?? `Device ${device.connected_to_id}`}
+      </Link>
+      {device.connected_port && <> · port {device.connected_port}</>}
+      {wifi && <> · {wifi}</>}
+    </>
+  );
+}
+
+/** The devices plugged into or connected over Wi-Fi to this one; hidden when there are none. */
+function ConnectedDevicesCard({ device, className }: { device: Device; className?: string }) {
+  const { data = [], error } = useConnectedDevices(device.id);
+  if (data.length === 0 && !error) return null;
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>Connected devices</CardTitle>
+        <CardDescription>
+          {data.length} device{data.length === 1 ? "" : "s"} plugged into or connected to it over Wi-Fi
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {error && <p className="text-sm text-destructive">{error.message}</p>}
+        {data.length > 0 && (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Port</TableHead>
+                <TableHead>Device</TableHead>
+                <TableHead>IP address</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Set by</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.map((d) => (
+                <TableRow key={d.id}>
+                  <TableCell>{d.connected_port ?? "—"}</TableCell>
+                  <TableCell>
+                    <Link to={`/devices/${d.id}`} className="inline-flex items-center gap-2 hover:underline">
+                      <DeviceTypeIcon type={d.device_type ?? "other"} className="size-4 text-muted-foreground" />
+                      <span className={cn(!d.name && "text-muted-foreground italic")}>{d.name ?? "Unnamed device"}</span>
+                    </Link>
+                  </TableCell>
+                  <TableCell className="font-mono">{d.ip ?? "—"}</TableCell>
+                  <TableCell>
+                    {d.macs.length === 0 ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : (
+                      <span className={d.online ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground"}>
+                        {d.online ? "Online" : "Offline"}
+                      </span>
+                    )}
+                  </TableCell>
+                  <TableCell className="text-muted-foreground">{d.connected_source === "router" ? "Router (Wi-Fi)" : "You"}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
       </CardContent>
     </Card>
   );

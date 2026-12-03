@@ -201,6 +201,8 @@ fn tools(role: Role) -> Vec<Value> {
                     "name": { "type": ["string", "null"] },
                     "device_type": { "enum": device_types },
                     "location_id": { "type": ["integer", "null"], "description": "From list_locations." },
+                    "connected_to_id": { "type": ["integer", "null"], "description": "ID of the switch, router or access point (from list_devices) this device is plugged into or connected to over Wi-Fi. Changing it clears the port unless connected_port is given too; null clears the link so the router fills in Wi-Fi again." },
+                    "connected_port": { "type": ["string", "null"], "description": "Port on that device, free text, e.g. \"3\"." },
                     "comments": { "type": ["string", "null"] },
                     "known": { "type": "boolean", "description": "Mark the device as recognized." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all of the device's tags." },

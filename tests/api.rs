@@ -183,7 +183,7 @@ async fn device_lifecycle() {
 async fn device_validation() {
     let app = app().await;
     for body in [
-        json!({"macs": []}),
+        json!({}),
         json!({"macs": ["nope"]}),
         json!({"macs": ["aa:bb:cc:dd:ee:01"], "ip": "999.1.1.1"}),
         json!({"macs": ["aa:bb:cc:dd:ee:01"], "location_id": 999}),
@@ -1128,6 +1128,8 @@ async fn export_devices_csv() {
             "type",
             "os",
             "location",
+            "connected_to",
+            "connected_port",
             "tags",
             "comments",
             "static_ip",
@@ -1147,13 +1149,14 @@ async fn export_devices_csv() {
     assert_eq!(&r[0], "'=cmd, \"quoted\"", "formula prefixed, quotes kept");
     assert_eq!(&r[1], "aa:bb:cc:00:00:01; aa:bb:cc:00:00:02");
     assert_eq!(&r[6], "Office");
-    assert_eq!(&r[7], "a; b");
-    assert_eq!(&r[8], "line one\nline two");
+    assert_eq!((&r[7], &r[8]), ("", ""), "not connected");
+    assert_eq!(&r[9], "a; b");
+    assert_eq!(&r[10], "line one\nline two");
     assert_eq!(
-        (&r[9], &r[10], &r[11], &r[12]),
+        (&r[11], &r[12], &r[13], &r[14]),
         ("true", "true", "true", "false")
     );
-    assert_eq!(&r[13], "", "never seen");
+    assert_eq!(&r[15], "", "never seen");
 
     // The list filters apply.
     let (_, csv) = call(&app, "GET", "/api/v1/devices.csv?q=printer", None).await;
@@ -1166,4 +1169,212 @@ async fn export_devices_csv() {
     assert_eq!(list.as_array().unwrap().len(), 1);
     let (s, _) = call(&app, "GET", "/api/v1/devices.csv?status=maybe", None).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn devices_without_macs() {
+    let app = app().await;
+    let (_, loc) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Closet"})),
+    )
+    .await;
+    let (s, sw) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Closet switch", "device_type": "switch", "location_id": loc["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{sw}");
+    assert_eq!(sw["macs"], json!([]));
+    assert_eq!(sw["location_name"], "Closet");
+    assert_eq!(sw["online"], false);
+
+    for body in [
+        json!({"name": "x", "ip": "192.168.1.5"}),
+        json!({"name": "x", "watched": true}),
+        json!({"name": "  "}),
+    ] {
+        let (s, err) = call(&app, "POST", "/api/v1/devices", Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
+    }
+    let path = format!("/api/v1/devices/{}", sw["id"]);
+    let (s, _) = call(&app, "PATCH", &path, Some(json!({"watched": true}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&app, "PATCH", &path, Some(json!({"name": null}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _) = call(&app, "PATCH", &path, Some(json!({"watched": false}))).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Never online or offline: only listed without a status filter.
+    call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Printer", "macs": ["aa:bb:cc:00:00:09"]})),
+    )
+    .await;
+    let (_, all) = call(&app, "GET", "/api/v1/devices", None).await;
+    assert_eq!(all.as_array().unwrap().len(), 2);
+    let (_, offline) = call(&app, "GET", "/api/v1/devices?status=offline", None).await;
+    assert_eq!(offline.as_array().unwrap().len(), 1);
+    assert_eq!(offline[0]["name"], "Printer");
+    let (_, online) = call(&app, "GET", "/api/v1/devices?status=online", None).await;
+    assert_eq!(online, json!([]));
+}
+
+#[tokio::test]
+async fn connected_to() {
+    let app = app().await;
+    let create = |body: Value| {
+        let app = app.clone();
+        async move {
+            let (s, d) = call(&app, "POST", "/api/v1/devices", Some(body)).await;
+            assert_eq!(s, StatusCode::CREATED, "{d}");
+            d
+        }
+    };
+    let router =
+        create(json!({"name": "Router", "macs": ["aa:00:00:00:00:01"], "device_type": "router"}))
+            .await;
+    let switch = create(json!({
+        "name": "Closet switch", "device_type": "switch", "connected_to_id": router["id"], "connected_port": " 1 ",
+    }))
+    .await;
+    assert_eq!(switch["connected_to_id"], router["id"]);
+    assert_eq!(switch["connected_to_name"], "Router");
+    assert_eq!(switch["connected_port"], "1");
+    assert_eq!(switch["connected_source"], "user");
+
+    let nas = create(json!({"name": "nas", "macs": ["aa:00:00:00:00:02"]})).await;
+    let tv = create(json!({"name": "TV", "macs": ["aa:00:00:00:00:03"]})).await;
+    let pi = create(json!({"name": "pi", "macs": ["aa:00:00:00:00:04"]})).await;
+    let nas_path = format!("/api/v1/devices/{}", nas["id"]);
+    let (s, d) = call(
+        &app,
+        "PATCH",
+        &nas_path,
+        Some(json!({"connected_to_id": switch["id"], "connected_port": "10"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{d}");
+    assert_eq!(
+        (&d["connected_port"], &d["connected_source"]),
+        (&json!("10"), &json!("user"))
+    );
+    // The port alone; then a new parent clears the port.
+    let (_, d) = call(
+        &app,
+        "PATCH",
+        &nas_path,
+        Some(json!({"connected_port": "port 10"})),
+    )
+    .await;
+    assert_eq!(d["connected_port"], "port 10");
+    let (_, d) = call(
+        &app,
+        "PATCH",
+        &nas_path,
+        Some(json!({"connected_to_id": router["id"]})),
+    )
+    .await;
+    assert_eq!(
+        (&d["connected_to_id"], &d["connected_port"]),
+        (&router["id"], &Value::Null)
+    );
+    call(
+        &app,
+        "PATCH",
+        &nas_path,
+        Some(json!({"connected_to_id": switch["id"], "connected_port": "10"})),
+    )
+    .await;
+    for (dev, port) in [(&tv, "2"), (&pi, "a")] {
+        let path = format!("/api/v1/devices/{}", dev["id"]);
+        call(
+            &app,
+            "PATCH",
+            &path,
+            Some(json!({"connected_to_id": switch["id"], "connected_port": port})),
+        )
+        .await;
+    }
+
+    // Connected devices, ports in numeric order.
+    let (s, list) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/connected", switch["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let names: Vec<&str> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["TV", "nas", "pi"]);
+    let (s, _) = call(&app, "GET", "/api/v1/devices/999/connected", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Invalid links.
+    let switch_path = format!("/api/v1/devices/{}", switch["id"]);
+    let router_path = format!("/api/v1/devices/{}", router["id"]);
+    for (path, body) in [
+        (&switch_path, json!({"connected_to_id": switch["id"]})),
+        (&switch_path, json!({"connected_to_id": 999})),
+        (&router_path, json!({"connected_to_id": nas["id"]})),
+        (&router_path, json!({"connected_port": "1"})),
+        (&nas_path, json!({"connected_port": "x".repeat(51)})),
+    ] {
+        let (s, err) = call(&app, "PATCH", path, Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
+    }
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "x", "connected_port": "1"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Deleting a device others are connected to is refused.
+    let (s, err) = call(&app, "DELETE", &switch_path, None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert!(err["message"].as_str().unwrap().contains("nas"), "{err}");
+
+    // Clearing the link clears the port and the source.
+    for dev in [&nas, &tv, &pi] {
+        let path = format!("/api/v1/devices/{}", dev["id"]);
+        let (_, d) = call(&app, "PATCH", &path, Some(json!({"connected_to_id": null}))).await;
+        assert_eq!(
+            (
+                &d["connected_to_id"],
+                &d["connected_port"],
+                &d["connected_source"]
+            ),
+            (&Value::Null, &Value::Null, &Value::Null)
+        );
+    }
+    let (s, _) = call(&app, "DELETE", &switch_path, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+
+    // Through MCP.
+    let (is_error, d) = mcp_tool(
+        &app,
+        "update_device",
+        json!({"id": nas["id"], "connected_to_id": router["id"], "connected_port": "4"}),
+    )
+    .await;
+    assert!(!is_error, "{d}");
+    assert_eq!(
+        (&d["connected_to_id"], &d["connected_port"]),
+        (&router["id"], &json!("4"))
+    );
 }
