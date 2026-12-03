@@ -430,6 +430,15 @@ Set the version in `Cargo.toml`, commit, and push a matching tag (`git tag v0.2.
 release workflow publishes the image (`X.Y.Z`, `X.Y` and `latest`) and the Helm chart to GHCR and creates a GitHub
 release.
 
+## Alternatives
+
+Other self-hosted tools that watch the devices on a network:
+
+- [NetAlertX](https://github.com/netalertx/NetAlertX) (formerly Pi.Alert): network scanner and presence detector
+  with a large plugin system for scan methods, imports and notifications.
+- [WatchYourLAN](https://github.com/aceberg/WatchYourLAN): lightweight ARP scanner with a web UI that lists hosts and
+  notifies about new ones.
+
 ## License
 
 [MIT](LICENSE)
