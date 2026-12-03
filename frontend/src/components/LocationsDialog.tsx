@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import type { Location } from "@/api/client";
 import { useCreateLocation, useDeleteLocation, useLocations, useRenameLocation, handled } from "@/api/hooks";
@@ -27,7 +28,7 @@ export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenC
         </DialogHeader>
         <ul className="-mx-4 max-h-96 divide-y overflow-y-auto border-y">
           {locations.map((l) => (
-            <LocationRow key={l.id} location={l} />
+            <LocationRow key={l.id} location={l} onNavigate={() => onOpenChange(false)} />
           ))}
           {locations.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No locations yet.</li>}
         </ul>
@@ -49,7 +50,8 @@ export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenC
   );
 }
 
-function LocationRow({ location }: { location: Location }) {
+/** `onNavigate`: the device count was clicked, which shows those devices; close the dialog. */
+function LocationRow({ location, onNavigate }: { location: Location; onNavigate: () => void }) {
   const rename = useRenameLocation();
   const remove = useDeleteLocation();
   const [editing, setEditing] = useState(false);
@@ -88,7 +90,18 @@ function LocationRow({ location }: { location: Location }) {
         ) : (
           <>
             <span className="flex-1 text-sm">{location.name}</span>
-            <span className="text-xs text-muted-foreground">{devices}</span>
+            {location.device_count > 0 ? (
+              <Link
+                to={`/?location=${encodeURIComponent(String(location.id))}`}
+                onClick={onNavigate}
+                className="text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline"
+                title="Show these devices"
+              >
+                {devices}
+              </Link>
+            ) : (
+              <span className="text-xs text-muted-foreground">{devices}</span>
+            )}
             <Button variant="ghost" size="icon-sm" onClick={() => setEditing(true)} aria-label={`Rename ${location.name}`}>
               <Pencil />
             </Button>
