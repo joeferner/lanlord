@@ -38,6 +38,7 @@ socket2 = { version = "0.6.5", features = ["all"] }
 sqlx = { version = "0.9", default-features = false, features = ["chrono", "macros", "migrate", "postgres", "runtime-tokio", "sqlite", "tls-rustls"] }
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.7", features = ["trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
@@ -50,7 +51,6 @@ utoipa-scalar = { version = "0.4", features = ["axum"] }
 figment = { version = "0.10", features = ["env", "test", "toml"] }
 http-body-util = "0.1"
 jsonwebtoken = { version = "10", features = ["rust_crypto"] }
-tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 # Smaller binary and image; panics still show a message and location.

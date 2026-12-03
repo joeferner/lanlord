@@ -7,6 +7,7 @@ pub mod device_type;
 pub mod dhcp;
 pub mod live;
 pub mod mac;
+pub mod mcp;
 pub mod mdns;
 pub mod metrics;
 pub mod oui;

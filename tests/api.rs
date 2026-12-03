@@ -897,3 +897,170 @@ async fn upnp_details_and_setting() {
     .await;
     assert_eq!(settings["mdns_enabled"], false);
 }
+
+/// One JSON-RPC request to the MCP endpoint; returns its `result`.
+async fn mcp(app: &Router, method: &str, params: Value) -> Value {
+    let (s, res) = call(
+        app,
+        "POST",
+        "/mcp",
+        Some(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{res}");
+    assert_eq!(res["id"], 1);
+    res["result"].clone()
+}
+
+/// Calls an MCP tool; returns `(is_error, text)`, the text parsed as JSON if it is.
+async fn mcp_tool(app: &Router, name: &str, args: Value) -> (bool, Value) {
+    let res = mcp(app, "tools/call", json!({"name": name, "arguments": args})).await;
+    let text = res["content"][0]["text"].as_str().unwrap();
+    let value = serde_json::from_str(text).unwrap_or_else(|_| Value::String(text.into()));
+    (res["isError"] == true, value)
+}
+
+#[tokio::test]
+async fn mcp_tools() {
+    let app = app().await;
+
+    let init = mcp(&app, "initialize", json!({"protocolVersion": "2025-06-18"})).await;
+    assert_eq!(init["protocolVersion"], "2025-06-18");
+    assert_eq!(init["serverInfo"]["name"], "lanlord");
+    let init = mcp(&app, "initialize", json!({"protocolVersion": "1999-01-01"})).await;
+    assert_eq!(
+        init["protocolVersion"], "2025-11-25",
+        "unknown version: the newest"
+    );
+
+    // Notifications get no answer.
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/mcp",
+        Some(json!({"jsonrpc": "2.0", "method": "notifications/initialized"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+    // No event stream.
+    let (s, _) = call(&app, "GET", "/mcp", None).await;
+    assert_eq!(s, StatusCode::METHOD_NOT_ALLOWED);
+
+    let tools = mcp(&app, "tools/list", json!({})).await;
+    let names: Vec<&str> = tools["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "list_devices",
+            "get_device_evidence",
+            "list_events",
+            "list_locations",
+            "update_device"
+        ]
+    );
+
+    let (s, loc) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Office"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (_, named) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Printer", "macs": ["aa:bb:cc:dd:ee:01"]})),
+    )
+    .await;
+    let (_, unnamed) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:02"], "ip": "192.168.1.20"})),
+    )
+    .await;
+    let id = unnamed["id"].as_i64().unwrap();
+
+    let (err, list) = mcp_tool(&app, "list_devices", json!({})).await;
+    assert!(!err, "{list}");
+    assert_eq!(list["devices"].as_array().unwrap().len(), 2);
+    let (_, list) = mcp_tool(&app, "list_devices", json!({"unnamed": true})).await;
+    let ids: Vec<i64> = list["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|d| d["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [id]);
+    let (err, msg) = mcp_tool(&app, "list_devices", json!({"status": "sideways"})).await;
+    assert!(err, "the API's validation applies: {msg}");
+
+    let (err, ev) = mcp_tool(&app, "get_device_evidence", json!({"id": id})).await;
+    assert!(!err, "{ev}");
+    assert_eq!(ev["device"]["ip"], "192.168.1.20");
+    for part in ["dhcp", "upnp"] {
+        assert_eq!(ev[part], json!([]), "{part}");
+    }
+    assert!(ev["mdns"].is_object());
+    assert!(ev["router"].is_object());
+    let (err, msg) = mcp_tool(&app, "get_device_evidence", json!({"id": 9999})).await;
+    assert!(err);
+    assert!(msg.as_str().unwrap().contains("not found"), "{msg}");
+
+    let (_, locs) = mcp_tool(&app, "list_locations", json!({})).await;
+    assert_eq!(locs["locations"][0]["id"], loc["id"]);
+
+    let (err, dev) = mcp_tool(
+        &app,
+        "update_device",
+        json!({"id": id, "name": "Scanner", "device_type": "printer", "location_id": loc["id"]}),
+    )
+    .await;
+    assert!(!err, "{dev}");
+    assert_eq!(dev["name"], "Scanner");
+    assert_eq!(dev["name_source"], "user");
+    assert_eq!(dev["device_type"], "printer");
+    assert_eq!(dev["location_name"], "Office");
+    let (err, _) = mcp_tool(&app, "update_device", json!({"id": id, "watched": "yes"})).await;
+    assert!(err);
+    let (err, dev) = mcp_tool(
+        &app,
+        "update_device",
+        json!({"id": id, "device_type": null}),
+    )
+    .await;
+    assert!(!err);
+    assert_eq!(dev["device_type_user"], Value::Null);
+    assert_eq!(dev["name"], "Scanner", "omitted fields stay");
+
+    let (err, page) = mcp_tool(&app, "list_events", json!({"device_id": named["id"]})).await;
+    assert!(!err, "{page}");
+    assert!(page["events"].is_array());
+
+    // Unknown tools and methods are protocol errors.
+    let (_, res) = call(
+        &app,
+        "POST",
+        "/mcp",
+        Some(
+            json!({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {"name": "nope"}}),
+        ),
+    )
+    .await;
+    assert_eq!(res["error"]["code"], -32602);
+    let (_, res) = call(
+        &app,
+        "POST",
+        "/mcp",
+        Some(json!({"jsonrpc": "2.0", "id": 8, "method": "resources/list"})),
+    )
+    .await;
+    assert_eq!(res["error"]["code"], -32601);
+}

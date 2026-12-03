@@ -719,3 +719,78 @@ async fn api_token_validation_and_expiry() {
     .await;
     assert_eq!(res.status, StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn mcp_needs_a_token_and_follows_its_role() {
+    let t = app("lanlord-viewers").await;
+    let session = admin_session(&t).await;
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+
+    let res = send(&t.app, "POST", "/mcp", &[], Some(list.clone())).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    // Not with the login cookie: other sites' pages could use it.
+    let res = send(
+        &t.app,
+        "POST",
+        "/mcp",
+        &[("cookie", &session)],
+        Some(list.clone()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+
+    let res = create_token(&t, &session, json!({"name": "claude", "role": "viewer"})).await;
+    let auth = format!("Bearer {}", res.json()["token"].as_str().unwrap());
+    let viewer = [("authorization", auth.as_str())];
+    let res = send(&t.app, "POST", "/mcp", &viewer, Some(list)).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    let tools = res.json()["result"]["tools"].clone();
+    assert!(
+        tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["name"] != "update_device"),
+        "viewers are not offered writes"
+    );
+
+    let res = send(
+        &t.app,
+        "POST",
+        "/api/v1/devices",
+        &[("cookie", &session), ("origin", PUBLIC_URL)],
+        Some(json!({"macs": ["aa:bb:cc:dd:ee:01"]})),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let id = res.json()["id"].clone();
+    let call = |name: &str, args: Value| {
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+               "params": {"name": name, "arguments": args}})
+    };
+    let res = send(
+        &t.app,
+        "POST",
+        "/mcp",
+        &viewer,
+        Some(call("list_devices", json!({}))),
+    )
+    .await;
+    assert_eq!(res.json()["result"]["isError"], false, "{}", res.body);
+    let res = send(
+        &t.app,
+        "POST",
+        "/mcp",
+        &viewer,
+        Some(call("update_device", json!({"id": id, "name": "x"}))),
+    )
+    .await;
+    let result = &res.json()["result"];
+    assert_eq!(result["isError"], true);
+    assert!(
+        result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("admin")
+    );
+}

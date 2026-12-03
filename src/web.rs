@@ -1,4 +1,4 @@
-//! Top-level HTTP router: API, API docs, health probes and the embedded web UI.
+//! Top-level HTTP router: API, API docs, MCP, health probes and the embedded web UI.
 
 use axum::{
     Extension, Router,
@@ -16,6 +16,7 @@ use crate::{
     api::{self, ApiError, AppState},
     auth::{self, Principal},
     db::Db,
+    mcp,
     metrics::Metrics,
 };
 
@@ -33,6 +34,7 @@ pub fn router(state: AppState) -> Router {
     let spec = openapi.clone();
 
     Router::new()
+        .merge(mcp::router(api.clone()))
         .merge(api)
         .route(
             "/api/openapi.json",

@@ -117,6 +117,27 @@ In `/api/docs`, enter the token under authentication to try the endpoints with i
 immediately. Tokens cannot list or create tokens (that needs an admin logged in with a browser), so a leaked token
 cannot be used to make new ones. Tokens are checked only with `auth.mode = oidc`; with `none` the API is open anyway.
 
+### MCP (AI assistants)
+
+lanlord serves an [MCP](https://modelcontextprotocol.io) endpoint at `/mcp` (Streamable HTTP, stateless), so AI
+assistants can help identify devices and label them. Its tools:
+
+| Tool | What it does | Role |
+|---|---|---|
+| `list_devices` | Devices, filtered by status, known, random MAC, tag, location, or `unnamed` (no name set by a person) | viewer |
+| `get_device_evidence` | One device with its DHCP, mDNS, UPnP and router details, to work out what it is | viewer |
+| `list_events` | New devices, online/offline and IP changes, for all devices or one | viewer |
+| `list_locations` | Locations and their IDs | viewer |
+| `update_device` | Name, device type, location, comments, known, tags | admin |
+
+It needs an API token (not a login cookie), and the token's role applies: a read-only token is not offered
+`update_device`. For example, with Claude Code:
+
+```sh
+claude mcp add --transport http lanlord https://lanlord.example.com/mcp \
+  --header "Authorization: Bearer lanlord_..."
+```
+
 ### Router integration (TP-Link Deco)
 
 lanlord can read your router's client list and DHCP reservations on every sweep (read-only). It then:
@@ -366,6 +387,7 @@ src/
   config.rs     configuration loading
   web.rs        top-level router: API, docs, health probes, embedded UI
   api/          REST handlers (/api/v1) and OpenAPI definitions
+  mcp.rs        MCP endpoint (/mcp): tools that call the REST API as the caller
   auth/         auth modes, sessions, roles; OIDC login (/auth/*)
   db/           queries, written once for SQLite and Postgres
   scan/         interface detection, ARP sweep, sweep scheduler (also polls the router)
