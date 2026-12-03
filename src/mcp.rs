@@ -139,6 +139,8 @@ fn tools(role: Role) -> Vec<Value> {
                     "random_mac": { "type": "boolean", "description": "Only devices with (true) or without (false) a random/private MAC." },
                     "tag": { "type": "string" },
                     "location_id": { "type": "integer" },
+                    "has_location": { "type": "boolean", "description": "Only devices with (true) or without (false) a location." },
+                    "q": { "type": "string", "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model, location, tags or comments contain this text (ignoring case)." },
                     "unnamed": { "type": "boolean", "description": "true: only devices whose name no person has set (name_source is not \"user\")." },
                 },
                 "additionalProperties": false,

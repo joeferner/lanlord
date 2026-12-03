@@ -102,6 +102,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export devices as CSV
+         * @description The devices that match the same filters as the device list, one per row
+         *     with a header row. Lists (MACs, tags) are joined with `; `; times are
+         *     RFC 3339 in UTC. Text that a spreadsheet would read as a formula is
+         *     prefixed with `'`.
+         */
+        get: operations["export_devices_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}": {
         parameters: {
             query?: never;
@@ -1441,6 +1464,13 @@ export interface operations {
                 tag?: string;
                 /** @description Only devices with (`true`) or without (`false`) a random/private MAC. */
                 random_mac?: boolean;
+                /** @description Only devices with (`true`) or without (`false`) a location. */
+                has_location?: boolean;
+                /**
+                 * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
+                 *     location, tags or comments contain this text (ignoring case).
+                 */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -1497,6 +1527,51 @@ export interface operations {
             };
             /** @description A MAC already belongs to another device */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    export_devices_csv: {
+        parameters: {
+            query?: {
+                /** @description Only online or only offline devices. */
+                status?: "online" | "offline";
+                /** @description Only devices in this location. */
+                location_id?: number;
+                /** @description Only known (`true`) or only unknown (`false`) devices. */
+                known?: boolean;
+                /** @description Only devices with this tag (ignoring case). */
+                tag?: string;
+                /** @description Only devices with (`true`) or without (`false`) a random/private MAC. */
+                random_mac?: boolean;
+                /** @description Only devices with (`true`) or without (`false`) a location. */
+                has_location?: boolean;
+                /**
+                 * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
+                 *     location, tags or comments contain this text (ignoring case).
+                 */
+                q?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

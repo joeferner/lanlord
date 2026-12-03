@@ -320,6 +320,24 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "has_location",
+            "in": "query",
+            "description": "Only devices with (`true`) or without (`false`) a location.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -383,6 +401,106 @@
           },
           "409": {
             "description": "A MAC already belongs to another device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices.csv": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Export devices as CSV",
+        "description": "The devices that match the same filters as the device list, one per row\nwith a header row. Lists (MACs, tags) are joined with `; `; times are\nRFC 3339 in UTC. Text that a spreadsheet would read as a formula is\nprefixed with `'`.",
+        "operationId": "export_devices_csv",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Only online or only offline devices.",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "online",
+                "offline"
+              ]
+            }
+          },
+          {
+            "name": "location_id",
+            "in": "query",
+            "description": "Only devices in this location.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "known",
+            "in": "query",
+            "description": "Only known (`true`) or only unknown (`false`) devices.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "description": "Only devices with this tag (ignoring case).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "random_mac",
+            "in": "query",
+            "description": "Only devices with (`true`) or without (`false`) a random/private MAC.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "has_location",
+            "in": "query",
+            "description": "Only devices with (`true`) or without (`false`) a location.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case).",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
             "content": {
               "application/json": {
                 "schema": {

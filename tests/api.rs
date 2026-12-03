@@ -1064,3 +1064,106 @@ async fn mcp_tools() {
     .await;
     assert_eq!(res["error"]["code"], -32601);
 }
+
+#[tokio::test]
+async fn export_devices_csv() {
+    let app = app().await;
+    let (_, loc) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Office"})),
+    )
+    .await;
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({
+            "name": "=cmd, \"quoted\"",
+            "macs": ["aa:bb:cc:00:00:01", "aa:bb:cc:00:00:02"],
+            "ip": "192.168.1.10",
+            "location_id": loc["id"],
+            "tags": ["b", "a"],
+            "comments": "line one\nline two",
+            "static_ip": true,
+            "watched": true,
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Printer", "macs": ["aa:bb:cc:00:00:03"]})),
+    )
+    .await;
+
+    let req = Request::builder()
+        .uri("/api/v1/devices.csv")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    assert_eq!(
+        res.headers()[header::CONTENT_TYPE],
+        "text/csv; charset=utf-8"
+    );
+    assert!(
+        res.headers()[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .contains("devices.csv")
+    );
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let mut rows = csv::Reader::from_reader(&bytes[..]);
+    assert_eq!(
+        rows.headers().unwrap(),
+        vec![
+            "name",
+            "macs",
+            "ip",
+            "vendor",
+            "type",
+            "os",
+            "location",
+            "tags",
+            "comments",
+            "static_ip",
+            "watched",
+            "known",
+            "online",
+            "first_seen",
+            "last_seen",
+        ]
+    );
+    let rows: Vec<csv::StringRecord> = rows.records().map(Result::unwrap).collect();
+    assert_eq!(rows.len(), 2);
+    let r = rows
+        .iter()
+        .find(|r| r[2] == *"192.168.1.10")
+        .expect("the first device");
+    assert_eq!(&r[0], "'=cmd, \"quoted\"", "formula prefixed, quotes kept");
+    assert_eq!(&r[1], "aa:bb:cc:00:00:01; aa:bb:cc:00:00:02");
+    assert_eq!(&r[6], "Office");
+    assert_eq!(&r[7], "a; b");
+    assert_eq!(&r[8], "line one\nline two");
+    assert_eq!(
+        (&r[9], &r[10], &r[11], &r[12]),
+        ("true", "true", "true", "false")
+    );
+    assert_eq!(&r[13], "", "never seen");
+
+    // The list filters apply.
+    let (_, csv) = call(&app, "GET", "/api/v1/devices.csv?q=printer", None).await;
+    let csv = csv.as_str().unwrap();
+    assert!(csv.contains("Printer") && !csv.contains("Office"), "{csv}");
+    let (_, list) = call(&app, "GET", "/api/v1/devices?has_location=false", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_eq!(list[0]["name"], "Printer");
+    let (_, list) = call(&app, "GET", "/api/v1/devices?q=AA:BB:CC:00:00:02", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    let (s, _) = call(&app, "GET", "/api/v1/devices.csv?status=maybe", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { MapPin, Plus, Search, Tag as TagIcon } from "lucide-react";
+import { Download, MapPin, Plus, Search, Tag as TagIcon } from "lucide-react";
 import type { Device } from "@/api/client";
 import { useNavigate } from "react-router";
 import { useCanEdit, useDevices, useLocations, useTags } from "@/api/hooks";
@@ -8,7 +8,7 @@ import { DeviceTable } from "@/components/DeviceTable";
 import { LocationsDialog } from "@/components/LocationsDialog";
 import { ScanStatusBar } from "@/components/ScanStatusBar";
 import { TagsDialog } from "@/components/TagsDialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -64,6 +64,16 @@ export function DevicesPage() {
     setSheetTarget(target);
     setSheetOpen(true);
   };
+
+  // The same filters as `visible`, applied by the server.
+  const exportParams = new URLSearchParams();
+  if (presence !== "all") exportParams.set("status", presence);
+  if (locationFilter === "none") exportParams.set("has_location", "false");
+  else if (locationFilter !== "all") exportParams.set("location_id", locationFilter);
+  if (activeTag) exportParams.set("tag", activeTag);
+  if (search.trim()) exportParams.set("q", search.trim());
+  const exportQuery = exportParams.toString();
+  const exportUrl = `/api/v1/devices.csv${exportQuery ? `?${exportQuery}` : ""}`;
 
   const locationItems: Record<string, string> = { all: "All locations", none: "No location" };
   for (const l of locations) locationItems[String(l.id)] = l.name;
@@ -137,19 +147,29 @@ export function DevicesPage() {
           </Select>
         )}
 
-        {canEdit && (
-          <div className="ml-auto flex gap-2">
-            <Button variant="outline" onClick={() => setShowTags(true)}>
-              <TagIcon /> Tags
-            </Button>
-            <Button variant="outline" onClick={() => setShowLocations(true)}>
-              <MapPin /> Locations
-            </Button>
-            <Button onClick={() => openSheet({ kind: "new" })}>
-              <Plus /> Add device
-            </Button>
-          </div>
-        )}
+        <div className="ml-auto flex gap-2">
+          <a
+            href={exportUrl}
+            download
+            className={buttonVariants({ variant: "outline" })}
+            title="Download the devices shown as CSV"
+          >
+            <Download /> Export CSV
+          </a>
+          {canEdit && (
+            <>
+              <Button variant="outline" onClick={() => setShowTags(true)}>
+                <TagIcon /> Tags
+              </Button>
+              <Button variant="outline" onClick={() => setShowLocations(true)}>
+                <MapPin /> Locations
+              </Button>
+              <Button onClick={() => openSheet({ kind: "new" })}>
+                <Plus /> Add device
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       {devices.isPending && <p className="py-12 text-center text-sm text-muted-foreground">Loading devices…</p>}

@@ -1,6 +1,11 @@
 use std::net::IpAddr;
 
-use axum::{extract::State, http::StatusCode};
+use axum::{
+    extract::State,
+    http::{StatusCode, header},
+    response::IntoResponse,
+};
+use chrono::{DateTime, SecondsFormat, Utc};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
@@ -47,6 +52,7 @@ fn enrich(oui: &Oui, mut device: Device) -> Device {
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_devices, create_device))
+        .routes(routes!(export_devices_csv))
         .routes(routes!(get_device, update_device, delete_device))
         .routes(routes!(get_device_upnp))
         .routes(routes!(get_device_mdns))
@@ -75,6 +81,58 @@ pub struct DeviceQuery {
     tag: Option<String>,
     /// Only devices with (`true`) or without (`false`) a random/private MAC.
     random_mac: Option<bool>,
+    /// Only devices with (`true`) or without (`false`) a location.
+    has_location: Option<bool>,
+    /// Only devices whose name, IP, MAC, vendor, manufacturer, model,
+    /// location, tags or comments contain this text (ignoring case).
+    q: Option<String>,
+}
+
+impl DeviceQuery {
+    fn matches(&self, d: &Device) -> bool {
+        let tag = self.tag.as_deref().map(|t| t.trim().to_lowercase());
+        let q = self
+            .q
+            .as_deref()
+            .map(|q| q.trim().to_lowercase())
+            .filter(|q| !q.is_empty());
+        self.status
+            .is_none_or(|s| d.online == (s == PresenceFilter::Online))
+            && self.location_id.is_none_or(|l| d.location_id == Some(l))
+            && self
+                .has_location
+                .is_none_or(|h| d.location_id.is_some() == h)
+            && self.known.is_none_or(|k| d.known == k)
+            && self.random_mac.is_none_or(|r| d.random_mac == r)
+            && tag.is_none_or(|t| d.tags.iter().any(|dt| dt.to_lowercase() == t))
+            && q.is_none_or(|q| {
+                [
+                    &d.name,
+                    &d.ip,
+                    &d.comments,
+                    &d.location_name,
+                    &d.vendor,
+                    &d.manufacturer,
+                    &d.model,
+                ]
+                .into_iter()
+                .flatten()
+                .chain(&d.macs)
+                .chain(&d.tags)
+                .any(|v| v.to_lowercase().contains(&q))
+            })
+    }
+}
+
+/// The devices that match `q`, enriched.
+async fn filtered_devices(db: &Db, oui: &Oui, q: &DeviceQuery) -> ApiResult<Vec<Device>> {
+    Ok(db
+        .list_devices()
+        .await?
+        .into_iter()
+        .map(|d| enrich(oui, d))
+        .filter(|d| q.matches(d))
+        .collect())
 }
 
 /// List devices
@@ -93,24 +151,101 @@ async fn list_devices(
     State(oui): State<Arc<Oui>>,
     Query(q): Query<DeviceQuery>,
 ) -> ApiResult<Json<Vec<Device>>> {
-    let mut devices: Vec<Device> = db
-        .list_devices()
-        .await?
-        .into_iter()
-        .map(|d| enrich(&oui, d))
-        .collect();
-    devices.retain(|d| {
-        q.status
-            .is_none_or(|s| d.online == (s == PresenceFilter::Online))
-            && q.location_id.is_none_or(|l| d.location_id == Some(l))
-            && q.known.is_none_or(|k| d.known == k)
-            && q.random_mac.is_none_or(|r| d.random_mac == r)
-            && q.tag.as_deref().is_none_or(|t| {
-                let t = t.trim().to_lowercase();
-                d.tags.iter().any(|dt| dt.to_lowercase() == t)
-            })
-    });
-    Ok(Json(devices))
+    Ok(Json(filtered_devices(&db, &oui, &q).await?))
+}
+
+/// Export devices as CSV
+///
+/// The devices that match the same filters as the device list, one per row
+/// with a header row. Lists (MACs, tags) are joined with `; `; times are
+/// RFC 3339 in UTC. Text that a spreadsheet would read as a formula is
+/// prefixed with `'`.
+#[utoipa::path(
+    get,
+    path = "/devices.csv",
+    tag = "devices",
+    params(DeviceQuery),
+    responses(
+        (status = 200, content_type = "text/csv", body = String),
+        (status = 400, body = ErrorBody),
+    ),
+)]
+async fn export_devices_csv(
+    State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
+    Query(q): Query<DeviceQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let devices = filtered_devices(&db, &oui, &q).await?;
+    let body = devices_csv(&devices).map_err(|e| ApiError::Internal(e.into()))?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"devices.csv\"",
+            ),
+        ],
+        body,
+    ))
+}
+
+const CSV_HEADER: [&str; 15] = [
+    "name",
+    "macs",
+    "ip",
+    "vendor",
+    "type",
+    "os",
+    "location",
+    "tags",
+    "comments",
+    "static_ip",
+    "watched",
+    "known",
+    "online",
+    "first_seen",
+    "last_seen",
+];
+
+fn devices_csv(devices: &[Device]) -> Result<Vec<u8>, csv::Error> {
+    // Hostnames and names come from devices on the network: keep a cell
+    // from being run as a formula when the file is opened in a spreadsheet.
+    fn text(s: Option<&str>) -> String {
+        match s {
+            Some(s) if s.starts_with(['=', '+', '-', '@', '\t', '\r']) => format!("'{s}"),
+            Some(s) => s.to_string(),
+            None => String::new(),
+        }
+    }
+    fn time(t: Option<DateTime<Utc>>) -> String {
+        t.map(|t| t.to_rfc3339_opts(SecondsFormat::Secs, true))
+            .unwrap_or_default()
+    }
+    let mut w = csv::Writer::from_writer(Vec::new());
+    w.write_record(CSV_HEADER)?;
+    for d in devices {
+        w.write_record([
+            text(d.name.as_deref()),
+            d.macs.join("; "),
+            text(d.ip.as_deref()),
+            text(d.vendor.as_deref()),
+            d.device_type
+                .map(|t| t.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            text(d.os.as_deref()),
+            text(d.location_name.as_deref()),
+            text(Some(&d.tags.join("; "))),
+            text(d.comments.as_deref()),
+            d.static_ip.to_string(),
+            d.watched.to_string(),
+            d.known.to_string(),
+            d.online.to_string(),
+            time(d.first_seen),
+            time(d.last_seen),
+        ])?;
+    }
+    w.into_inner().map_err(|e| e.into_error().into())
 }
 
 /// Get a device
