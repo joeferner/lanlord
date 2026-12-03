@@ -186,7 +186,7 @@ out (it logs in again at the next sweep) and vice versa. The Deco app is not aff
 reservations in its local API still provides names and presence. The scan bar shows the last poll and any error;
 `lanlord_router_polls_total{router,result}` counts polls.
 
-To add another router, implement the `RouterIntegration` trait (`src/router/mod.rs` describes the steps).
+To add another router, see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-router-integration).
 
 ### UPnP devices (SSDP)
 
@@ -260,6 +260,9 @@ any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run before a pull request and how to add a router
+integration or an alert channel.
 
 ### Environment
 

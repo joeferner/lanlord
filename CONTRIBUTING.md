@@ -1,0 +1,228 @@
+# Contributing to lanlord
+
+Thanks for helping. This file covers setting up for development, running the checks CI runs, and the two most common
+extensions: a new router integration and a new alert channel (notifier). The [README](README.md#development) has more
+on running the app, the database, the dev login and the project layout.
+
+## Development setup
+
+The easiest setup is the VS Code devcontainer in [`.devcontainer/`](.devcontainer/) (**Dev Containers: Reopen in
+Container**): it has Rust, Node, sqlx-cli, Docker with Compose and network tools. Without it you need a recent stable
+Rust toolchain and Node.js 22 or newer (CI uses 24), plus Docker if you want Postgres or the dev OIDC provider.
+
+```sh
+scripts/run-dev.sh            # build, grant raw-socket rights (sudo setcap), run on :8686
+scripts/run-dev-front.sh      # Vite dev server on :5173, proxies /api to the backend
+```
+
+Settings such as the router password go in a git-ignored `.env` (copy [`.env.example`](.env.example)). Plain
+`cargo run` works too if you don't need the ARP sweep; set `LANLORD_SCAN__ENABLED=false` to turn it off.
+
+## Tests and checks
+
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs the following; run them before opening a pull
+request.
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets --locked -- -D warnings
+cargo test --locked                       # unit and integration tests on in-memory SQLite
+(cd frontend && npm run lint && npm run build)
+helm lint --strict charts/lanlord         # if you changed the chart
+```
+
+### On Postgres
+
+All database code is written once for SQLite and Postgres, so test both when you touch `src/db/` or migrations. The
+integration tests use Postgres when `LANLORD_TEST_DATABASE_URL` is set. They **delete every row** in that database and
+share it, so give them their own database (`compose.yaml` creates `lanlord_test`) and run them one at a time:
+
+```sh
+docker compose up -d postgres
+LANLORD_TEST_DATABASE_URL=postgres://lanlord:lanlord@localhost:5432/lanlord_test cargo test -- --test-threads=1
+```
+
+Without the variable, `tests/database_password.rs` skips itself; everything else runs on SQLite.
+
+New integration tests follow the same pattern: get the database from a `db()` helper like the one at the top of
+[`tests/router.rs`](tests/router.rs), which picks Postgres or in-memory SQLite.
+
+Schema changes need a new migration in **both** `migrations/sqlite` and `migrations/postgres`. Never edit a migration
+that has been merged: sqlx checks their checksums at startup.
+
+### Regenerating the OpenAPI spec and the frontend's API types
+
+The OpenAPI spec is generated from the Rust code (`utoipa` annotations on the handlers and `ToSchema` types), and the
+frontend's TypeScript types are generated from the spec. After changing an endpoint, a request or response type, or
+an enum that appears in the API (such as `ChannelKind`), run:
+
+```sh
+cd frontend && npm run gen:api   # rewrites frontend/openapi.json and frontend/src/api/schema.d.ts
+```
+
+Commit both generated files with the Rust change. CI regenerates them and fails if they differ.
+
+## Adding a router integration
+
+A router integration reads the router's view of the network on every sweep: its client list (names, online state, how
+each client is connected), DHCP reservations and, for mesh systems, its own units. Integrations are read-only: they
+never change anything on the router. The TP-Link Deco client in [`src/router/deco/`](src/router/deco/) is the example
+to follow.
+
+### 1. Implement `RouterIntegration`
+
+The trait and the types it returns are in [`src/router/mod.rs`](src/router/mod.rs):
+
+```rust
+pub trait RouterIntegration: Send + Sync {
+    /// Short name for logs, metrics and the UI, e.g. `deco`.
+    fn kind(&self) -> &'static str;
+    fn poll(&self) -> BoxFuture<'_, anyhow::Result<RouterSnapshot>>;
+}
+```
+
+Create `src/router/<name>/mod.rs` (or `<name>.rs`) with a struct that holds its HTTP client and any login session,
+and a `new(cfg: &RouterConfig) -> anyhow::Result<Self>`. Things to get right in `poll`:
+
+- **Keep the session between polls.** `poll` runs every sweep (every 5 minutes by default). Log in once, keep the
+  token behind a `tokio::sync::Mutex`, and log in again only when the router says the session expired. The Deco
+  allows one web login at a time, so logging in on every poll would keep logging the user out of the router's web
+  page.
+- **Report partial failures.** `RouterSnapshot` has `clients`, `reservations` and `nodes`, each an `Option`. Set a
+  part to `None` if the router could not list it (or does not support it) and add a line to `problems`, such as
+  `client list: timed out`. `None` means "unknown" and leaves existing data alone: for example `reservations: None`
+  leaves every Static IP flag as it is, while `Some(vec![])` clears the flags the router set. Return `Err` only when
+  nothing at all could be read (wrong password, router unreachable).
+- **Normalize MACs** to lowercase and colon-separated with `mac::normalize` ([`src/mac.rs`](src/mac.rs)). Everything is
+  matched by MAC.
+- **Fill in what you can** of `RouterClient` and `RouterNode`. `connection` is one of `wired`, `2.4 GHz`, `5 GHz`,
+  `6 GHz` or `wireless`; `access_point` is the MAC of the unit a Wi-Fi client is connected to; `raw` is the entry as
+  the router sent it (shown on the device page), with any encoded fields decoded.
+- **Time out.** Give each call a timeout (the Deco uses 20 s, longer for its slow client list) so a hung router does
+  not stall the sweep.
+- **Honor `tls_verify`.** Routers usually serve self-signed certificates, so it defaults to off; build the client
+  with `danger_accept_invalid_certs(!cfg.tls_verify)`.
+
+What lanlord does with the snapshot (naming devices without overriding user names, Static IP flags, Wi-Fi links,
+presence) is common code in `src/scan/` and `src/db/router.rs`. An integration only has to report what the router says.
+
+### 2. Wire it into the configuration
+
+- Add a variant to `RouterKind` in [`src/config.rs`](src/config.rs) and to `RouterKind::as_str`. The serde name is
+  the value of `router.kind` / `LANLORD_ROUTER__KIND`.
+- Build it in `router::from_config`.
+- If the router needs settings other than `url`, `username`, `password` and `tls_verify`, add them to
+  `RouterConfig` and check them in `RouterConfig::validate`. Keep secrets in `Secret` so they never appear in logs.
+
+### 3. Names in the UI
+
+The router's kind shows up in a few places that map `deco` to a display name. Add yours:
+
+- the unit name prefix in `src/scan/mod.rs` (`Deco Basement`; other routers get `Router <unit name>`),
+- `routerName` in [`frontend/src/components/ScanStatusBar.tsx`](frontend/src/components/ScanStatusBar.tsx),
+- `routerNames` in [`frontend/src/pages/DevicePage.tsx`](frontend/src/pages/DevicePage.tsx).
+
+The metric `lanlord_router_polls_total{router=...}` uses `kind()` automatically.
+
+### 4. Test it against a fake
+
+Don't test against a real router in CI. [`tests/router.rs`](tests/router.rs) runs the real `Deco` client against
+a fake Deco: a small axum app on `127.0.0.1:0` that implements the login handshake and the few endpoints lanlord calls,
+with state the test can change (for example a session token it can expire). The tests then check that:
+
+- a poll returns the expected clients, units and reservations,
+- the session is reused between polls, and an expired session leads to exactly one new login,
+- a missing feature (no reservations on older firmware) gives `None` and a problem, not an error,
+- a wrong password and an unreachable router are errors, and a hanging endpoint times out.
+
+Do the same for your router: use responses captured from a real device (with the MACs, names and serials changed)
+in a fake that serves them, and build the client through `router::from_config` so the configuration path is tested too.
+The tests further down in that file (`router_names_never_replace_user_names`, `static_ip_from_reservations`, ...) cover
+the common code and need no changes.
+
+### 5. Document it
+
+- README: the **Router integration** section (what is supported, quirks such as single-session logins) and the
+  `router.*` rows of the configuration table.
+- Helm chart: the `config.router` comments in [`charts/lanlord/values.yaml`](charts/lanlord/values.yaml) and, for
+  new settings, the env vars in `templates/deployment.yaml`.
+- [`.env.example`](.env.example), if it helps to show the settings.
+
+## Adding a notifier (alert channel)
+
+Alerts (new device, watched device down or up) go to channels that admins set up in the UI. Each channel has a
+kind, and each kind has a `Notifier`. ntfy and Gotify in [`src/alerts/notifiers.rs`](src/alerts/notifiers.rs) are
+the examples to follow.
+
+### 1. Implement `Notifier`
+
+```rust
+pub trait Notifier: Send + Sync {
+    fn send<'a>(
+        &'a self,
+        http: &'a reqwest::Client,
+        msg: &'a Message,
+    ) -> BoxFuture<'a, anyhow::Result<()>>;
+}
+```
+
+Add a struct with the channel's settings and implement `send`. Use the `reqwest::Client` you are given rather than
+building one. A `Message` has a `title`, a `body`, a `priority` (`Low`, `Default` or `High`) and `tags` (ntfy emoji
+short codes; other services can ignore them). Map the priority onto the service's own scale, as ntfy (2/3/4) and
+Gotify (2/5/8) do. Finish with the `check` helper, which turns an error status into an error that includes the start of
+the server's answer. That error is shown to the admin when they send a test message.
+
+### 2. Add a `ChannelKind` variant
+
+In the same file, add a variant to `ChannelKind`. Its doc comment ends up in the API docs, so say which fields it
+needs. Then extend each `match`:
+
+- `as_str` and `parse`: the name stored in the database and used in the API. The `kind` column in `alert_channels`
+  is plain text with no constraint, so no migration is needed.
+- `validate`: checks the kind-specific fields and returns a message for the user, such as "a Gotify channel needs an
+  application token".
+- `notifier`: builds your struct from the stored `url`, `topic` and `token`.
+
+A channel has one `url`, an optional `topic` and an optional `token` (stored in the database, never returned by the
+API). If your service fits into those, you need no schema change. Note that `validate` in
+[`src/api/alerts.rs`](src/api/alerts.rs) clears `topic` for every kind except ntfy; change that if your kind uses it.
+A service that needs more fields needs a migration (both databases), changes to the channel types in
+`src/api/alerts.rs` and `src/db/alerts.rs`, and to the form.
+
+The metric `lanlord_alerts_total{channel=...}` is labeled with `as_str()` automatically (update the label's doc
+comment in `src/metrics.rs`).
+
+### 3. Frontend
+
+Run `npm run gen:api` (see above) so `ChannelKind` in the TypeScript types includes the new kind; the frontend will
+not build until the next step is done. Then, in
+[`frontend/src/components/AlertsDialog.tsx`](frontend/src/components/AlertsDialog.tsx):
+
+- add the kind and its display name to `kindItems`,
+- adjust the form: which fields are shown (the topic is shown only for ntfy), the token label and hint, the URL
+  placeholder, and whether a token is required,
+- mention the service in the empty-state text if it fits.
+
+### 4. Test it
+
+[`tests/alerts.rs`](tests/alerts.rs) runs a fake notification server on localhost that records each request's path,
+`Authorization` and `X-Gotify-Key` headers and JSON body, and answers 500 for paths containing `fail`. Add a helper
+like `ntfy()` / `gotify()` that builds a channel of your kind, and check that:
+
+- an alert reaches the right path with the right authentication and body (title, message, priority),
+- a server error surfaces as a failed send,
+- the channels API rejects a channel that is missing a required field, and accepts a complete one.
+
+Add header names to `Received` if your service authenticates another way.
+
+### 5. Document it
+
+Mention the service in the README (the status note lists the supported channels).
+
+## Pull requests
+
+- Keep each pull request to one change, and say in the description what it changes and why.
+- Include tests for new behavior, and the regenerated `openapi.json` / `schema.d.ts` if the API changed.
+- Update the README and the Helm chart when you add or change a setting.
+- If your change affects what the UI looks like, a screenshot helps the review. `scripts/screenshots.sh` (see the
+  README) renders the made-up demo network.
