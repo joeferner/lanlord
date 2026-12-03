@@ -23,6 +23,7 @@ export function ConfirmDialog({
   onConfirm,
   pending = false,
   error,
+  blocked = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -32,6 +33,8 @@ export function ConfirmDialog({
   onConfirm: () => void;
   pending?: boolean;
   error?: string | null;
+  /** The action cannot be done now (the description says why): only a Close button. */
+  blocked?: boolean;
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(next) => !pending && onOpenChange(next)}>
@@ -42,14 +45,16 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         {error && <p className="text-sm text-destructive">{error}</p>}
         <AlertDialogFooter>
-          <AlertDialogCancel disabled={pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction
-            className="bg-destructive text-white hover:bg-destructive/90"
-            onClick={onConfirm}
-            disabled={pending}
-          >
-            {pending ? "Deleting…" : confirmLabel}
-          </AlertDialogAction>
+          <AlertDialogCancel disabled={pending}>{blocked ? "Close" : "Cancel"}</AlertDialogCancel>
+          {!blocked && (
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={onConfirm}
+              disabled={pending}
+            >
+              {pending ? "Deleting…" : confirmLabel}
+            </AlertDialogAction>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

@@ -36,8 +36,9 @@ export function DevicesPage() {
   const all = useMemo(() => devices.data ?? [], [devices.data]);
   const counts = {
     all: all.length,
-    online: all.filter((d) => d.online).length,
-    offline: all.filter((d) => !d.online).length,
+    // Devices without a MAC (added by hand, never seen) are neither: they only count under "all".
+    online: all.filter((d) => d.macs.length > 0 && d.online).length,
+    offline: all.filter((d) => d.macs.length > 0 && !d.online).length,
   };
 
   // A filter on a tag that was renamed or deleted no longer applies.
@@ -46,7 +47,7 @@ export function DevicesPage() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return all.filter((d) => {
-      if (presence !== "all" && d.online !== (presence === "online")) return false;
+      if (presence !== "all" && (d.macs.length === 0 || d.online !== (presence === "online"))) return false;
       if (locationFilter === "none" && d.location_id !== null) return false;
       if (locationFilter !== "all" && locationFilter !== "none" && d.location_id !== Number(locationFilter)) return false;
       if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;

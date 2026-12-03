@@ -91,14 +91,23 @@ export function DeviceTable({
               )}
             >
               <TableCell className="pl-4">
-                <span
-                  title={d.online ? "Online" : "Offline"}
-                  className={cn(
-                    "block size-2.5 rounded-full",
-                    d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
-                  )}
-                />
-                <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
+                {d.macs.length === 0 ? (
+                  // Added by hand without a MAC (e.g. an unmanaged switch): never online or offline.
+                  <span title="No MAC address: never seen on the network" className="text-muted-foreground">
+                    —
+                  </span>
+                ) : (
+                  <>
+                    <span
+                      title={d.online ? "Online" : "Offline"}
+                      className={cn(
+                        "block size-2.5 rounded-full",
+                        d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
+                      )}
+                    />
+                    <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
+                  </>
+                )}
               </TableCell>
               <TableCell>
                 <div className="flex items-center gap-2.5">

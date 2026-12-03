@@ -147,6 +147,7 @@ lanlord can read your router's client list and DHCP reservations on every sweep 
   Basement`), unless you named the device yourself (clearing your name brings the router's back),
 - ticks **Static IP** for devices with a DHCP address reservation, unless you set that box yourself (**Follow the
   router** in the edit panel hands it back),
+- fills in **Connected to** for Wi-Fi clients with the Deco unit they are on (see [Connected to](#connected-to)),
 - shows on the device page what the router reports: its name there, whether it is connected, by wire or which band,
   which Deco unit it is connected to, the Deco's own kind of device, and its reservation. A Deco unit's page shows the
   unit: model, main or satellite, backhaul, internet status, firmware and clients connected.
@@ -205,6 +206,21 @@ the list of options the client asks for (each DHCP client asks in its own order)
 macOS, iOS, Android, Linux and microcontrollers (lwIP) are recognized; other lists are shown but not guessed. The OS
 appears in the device details and helps guess the device type. Lease renewals go to the router directly and are not
 seen. Turn it off in Settings (`dhcp_enabled`).
+
+### Connected to
+
+Each device can record what it is plugged into or connected to over Wi-Fi: a device whose type is router, switch or
+access point, plus an optional port in free text (`3`, `a`, `port 3`). The device page shows it, and a switch's or
+router's page lists the devices connected to it. A device that others are connected to cannot be deleted until they are
+moved.
+
+Switches are ordinary devices. A managed switch is found by the scan like anything else; add an unmanaged switch by
+hand with no MAC address. A device without a MAC has no IP, is never online or offline (the list shows "—" and leaves it
+out of the Online and Offline filters) and cannot be watched.
+
+With the [router integration](#router-integration-tp-link-deco), Wi-Fi clients are connected to the Deco unit they are
+on, and follow it as they roam. Wired clients are left to you: the Deco names its own unit even when a switch sits in
+between. A link you choose is never changed by the router; choosing "Not set" hands Wi-Fi back to it.
 
 ### Random (private) MACs
 

@@ -22,6 +22,16 @@ pub struct Device {
     pub name_source: Option<String>,
     pub location_id: Option<i64>,
     pub location_name: Option<String>,
+    /// The device this one is plugged into or connected to over Wi-Fi (a
+    /// switch, router or access point).
+    pub connected_to_id: Option<i64>,
+    /// That device's name.
+    pub connected_to_name: Option<String>,
+    /// Port on that device, free text, e.g. `3`.
+    pub connected_port: Option<String>,
+    /// Where the link came from: `user` (kept as is) or `router` (a Wi-Fi
+    /// client of a mesh unit); `null`: nothing has set it.
+    pub connected_source: Option<String>,
     pub comments: Option<String>,
     /// MAC addresses, lowercase and colon-separated.
     pub macs: Vec<String>,
@@ -83,6 +93,9 @@ pub struct NewDevice {
     pub name: Option<String>,
     pub name_source: Option<String>,
     pub location_id: Option<i64>,
+    pub connected_to_id: Option<i64>,
+    pub connected_port: Option<String>,
+    pub connected_source: Option<String>,
     pub comments: Option<String>,
     pub macs: Vec<String>,
     /// Tag names, trimmed and without duplicates (ignoring case).
@@ -102,6 +115,9 @@ pub struct DeviceChanges {
     pub name: Option<String>,
     pub name_source: Option<String>,
     pub location_id: Option<i64>,
+    pub connected_to_id: Option<i64>,
+    pub connected_port: Option<String>,
+    pub connected_source: Option<String>,
     pub comments: Option<String>,
     pub static_ip: bool,
     pub static_ip_source: Option<String>,
@@ -119,6 +135,9 @@ impl From<&Device> for DeviceChanges {
             name: d.name.clone(),
             name_source: d.name_source.clone(),
             location_id: d.location_id,
+            connected_to_id: d.connected_to_id,
+            connected_port: d.connected_port.clone(),
+            connected_source: d.connected_source.clone(),
             comments: d.comments.clone(),
             static_ip: d.static_ip,
             static_ip_source: d.static_ip_source.clone(),
@@ -138,6 +157,10 @@ struct DeviceRow {
     name_source: Option<String>,
     location_id: Option<i64>,
     location_name: Option<String>,
+    connected_to_id: Option<i64>,
+    connected_to_name: Option<String>,
+    connected_port: Option<String>,
+    connected_source: Option<String>,
     comments: Option<String>,
     ip: Option<String>,
     static_ip: bool,
@@ -161,6 +184,10 @@ impl DeviceRow {
             name_source: self.name_source,
             location_id: self.location_id,
             location_name: self.location_name,
+            connected_to_id: self.connected_to_id,
+            connected_to_name: self.connected_to_name,
+            connected_port: self.connected_port,
+            connected_source: self.connected_source,
             comments: self.comments,
             macs,
             tags,
@@ -228,9 +255,11 @@ macro_rules! select_devices {
     ($rest:literal) => {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
+     d.connected_to_id, c.name AS connected_to_name, d.connected_port, d.connected_source, \
      d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.alert_grace_minutes, d.known, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
-     FROM devices d LEFT JOIN locations l ON l.id = d.location_id ",
+     FROM devices d LEFT JOIN locations l ON l.id = d.location_id \
+     LEFT JOIN devices c ON c.id = d.connected_to_id ",
             $rest
         )
     };
@@ -317,8 +346,9 @@ impl Db {
             let mut tx = p.begin().await?;
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
-                 known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12) RETURNING id",
+                 known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source, \
+                 connected_to_id, connected_port, connected_source) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -332,6 +362,9 @@ impl Db {
             .bind(new.alert_grace_minutes.map(grace_column))
             .bind(now)
             .bind(&new.static_ip_source)
+            .bind(new.connected_to_id)
+            .bind(&new.connected_port)
+            .bind(&new.connected_source)
             .fetch_one(&mut *tx)
             .await?;
             for mac in &new.macs {
@@ -357,7 +390,8 @@ impl Db {
             let affected = sqlx::query(
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
                  static_ip = $5, watched = $6, known = $7, device_type = $8, updated_at = $9, \
-                 alert_grace_minutes = $11, down_alerted = (down_alerted AND $6), static_ip_source = $12 \
+                 alert_grace_minutes = $11, down_alerted = (down_alerted AND $6), static_ip_source = $12, \
+                 connected_to_id = $13, connected_port = $14, connected_source = $15 \
                  WHERE id = $10",
             )
             .bind(&c.name)
@@ -372,6 +406,9 @@ impl Db {
             .bind(id)
             .bind(c.alert_grace_minutes.map(grace_column))
             .bind(&c.static_ip_source)
+            .bind(c.connected_to_id)
+            .bind(&c.connected_port)
+            .bind(&c.connected_source)
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -408,7 +445,8 @@ impl Db {
                  AND (d.name_source IS NULL OR d.name_source <> 'user') \
                  AND d.device_type IS NULL AND d.location_id IS NULL \
                  AND (d.comments IS NULL OR d.comments = '') AND d.alert_grace_minutes IS NULL \
-                 AND NOT EXISTS (SELECT 1 FROM device_tags t WHERE t.device_id = d.id)",
+                 AND NOT EXISTS (SELECT 1 FROM device_tags t WHERE t.device_id = d.id) \
+                 AND NOT EXISTS (SELECT 1 FROM devices c WHERE c.connected_to_id = d.id)",
             )
             .bind(cutoff)
             .fetch_all(p)
@@ -427,6 +465,30 @@ impl Db {
             self.delete_device(id).await?;
         }
         Ok(ids)
+    }
+
+    /// The devices connected to device `id`, by name; (id, name).
+    pub async fn connected_device_names(
+        &self,
+        id: i64,
+    ) -> sqlx::Result<Vec<(i64, Option<String>)>> {
+        with_pool!(self, p => {
+            sqlx::query_as("SELECT id, name FROM devices WHERE connected_to_id = $1 ORDER BY LOWER(name), id")
+                .bind(id)
+                .fetch_all(p)
+                .await
+        })
+    }
+
+    /// The device `id` is connected to, if any.
+    pub async fn connected_to_of(&self, id: i64) -> sqlx::Result<Option<i64>> {
+        with_pool!(self, p => {
+            Ok(sqlx::query_scalar::<_, Option<i64>>("SELECT connected_to_id FROM devices WHERE id = $1")
+                .bind(id)
+                .fetch_optional(p)
+                .await?
+                .flatten())
+        })
     }
 
     /// Deletes a device and its MACs. Returns `false` if it did not exist.

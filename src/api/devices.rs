@@ -58,6 +58,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_device_mdns))
         .routes(routes!(get_device_router))
         .routes(routes!(get_device_dhcp))
+        .routes(routes!(get_connected_devices))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -70,7 +71,9 @@ pub enum PresenceFilter {
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DeviceQuery {
-    /// Only online or only offline devices.
+    /// Only online or only offline devices. Devices without a MAC (added by
+    /// hand, e.g. an unmanaged switch) are never online or offline: they are
+    /// left out of both.
     #[param(inline)]
     status: Option<PresenceFilter>,
     /// Only devices in this location.
@@ -97,7 +100,7 @@ impl DeviceQuery {
             .map(|q| q.trim().to_lowercase())
             .filter(|q| !q.is_empty());
         self.status
-            .is_none_or(|s| d.online == (s == PresenceFilter::Online))
+            .is_none_or(|s| !d.macs.is_empty() && d.online == (s == PresenceFilter::Online))
             && self.location_id.is_none_or(|l| d.location_id == Some(l))
             && self
                 .has_location
@@ -189,7 +192,7 @@ async fn export_devices_csv(
     ))
 }
 
-const CSV_HEADER: [&str; 15] = [
+const CSV_HEADER: [&str; 17] = [
     "name",
     "macs",
     "ip",
@@ -197,6 +200,8 @@ const CSV_HEADER: [&str; 15] = [
     "type",
     "os",
     "location",
+    "connected_to",
+    "connected_port",
     "tags",
     "comments",
     "static_ip",
@@ -235,6 +240,8 @@ fn devices_csv(devices: &[Device]) -> Result<Vec<u8>, csv::Error> {
                 .to_string(),
             text(d.os.as_deref()),
             text(d.location_name.as_deref()),
+            text(d.connected_to_name.as_deref()),
+            text(d.connected_port.as_deref()),
             text(Some(&d.tags.join("; "))),
             text(d.comments.as_deref()),
             d.static_ip.to_string(),
@@ -375,12 +382,21 @@ async fn get_device_dhcp(
 pub struct CreateDevice {
     #[schema(example = "Living room speaker")]
     name: Option<String>,
-    /// One or more MAC addresses (any common notation).
+    /// MAC addresses (any common notation). May be empty for a device that
+    /// is never seen on the network, e.g. an unmanaged switch: it then needs
+    /// a name, has no IP, is never online or offline and cannot be watched.
+    #[serde(default)]
     #[schema(example = json!(["aa:bb:cc:dd:ee:ff"]))]
     macs: Vec<String>,
     #[schema(example = "192.168.1.20")]
     ip: Option<String>,
     location_id: Option<i64>,
+    /// The device this one is plugged into or connected to (a switch,
+    /// router or access point). Marks the link as set by you.
+    connected_to_id: Option<i64>,
+    /// Port on that device, free text, e.g. `3`. Needs `connected_to_id`.
+    #[schema(example = "3")]
+    connected_port: Option<String>,
     comments: Option<String>,
     /// The address is reserved for this device. `true` marks it as set by
     /// you; `false` (the default) leaves it to the router integration.
@@ -424,11 +440,6 @@ async fn create_device(
     State(oui): State<Arc<Oui>>,
     Json(req): Json<CreateDevice>,
 ) -> ApiResult<(StatusCode, Json<Device>)> {
-    if req.macs.is_empty() {
-        return Err(ApiError::BadRequest(
-            "at least one MAC address is required".into(),
-        ));
-    }
     let mut macs = req
         .macs
         .iter()
@@ -445,8 +456,30 @@ async fn create_device(
         ip.parse::<IpAddr>()
             .map_err(|_| ApiError::BadRequest(format!("invalid IP address: {ip}")))?;
     }
+    if macs.is_empty() {
+        if clean(req.name.clone()).is_none() {
+            return Err(ApiError::BadRequest(
+                "a device without a MAC address needs a name".into(),
+            ));
+        }
+        if ip.is_some() {
+            return Err(ApiError::BadRequest(
+                "a device without a MAC address cannot have an IP address".into(),
+            ));
+        }
+        if req.watched {
+            return Err(ApiError::BadRequest(NO_MAC_WATCH.into()));
+        }
+    }
     if let Some(id) = req.location_id {
         check_location(&db, id).await?;
+    }
+    let connected_port = check_port(req.connected_port)?;
+    if connected_port.is_some() && req.connected_to_id.is_none() {
+        return Err(ApiError::BadRequest(NO_PORT_WITHOUT_LINK.into()));
+    }
+    if let Some(parent) = req.connected_to_id {
+        check_connection(&db, None, parent).await?;
     }
     let name = clean(req.name);
     let tags = validate_tags(req.tags)?;
@@ -456,6 +489,9 @@ async fn create_device(
             name_source: name.as_ref().map(|_| "user".into()),
             name,
             location_id: req.location_id,
+            connected_to_id: req.connected_to_id,
+            connected_port,
+            connected_source: req.connected_to_id.map(|_| "user".into()),
             comments: clean(req.comments),
             macs,
             ip,
@@ -489,6 +525,20 @@ pub struct UpdateDevice {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<i64>)]
     location_id: Option<Option<i64>>,
+    /// The device this one is plugged into or connected to (a switch,
+    /// router or access point). Setting it marks the link as set by you, so
+    /// the router integration never changes it, and clears the port unless
+    /// `connected_port` is given too. `null` clears the link and its port
+    /// and hands it back to the router integration, which fills in Wi-Fi
+    /// clients at its next poll.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<i64>)]
+    connected_to_id: Option<Option<i64>>,
+    /// Port on the device it is connected to, free text, e.g. `3`; `null`
+    /// or `""` clears it. Needs a link; setting it marks the link as set by you.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>, example = "3")]
+    connected_port: Option<Option<String>>,
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     comments: Option<Option<String>>,
@@ -540,6 +590,11 @@ async fn update_device(
 
     if let Some(name) = req.name {
         changes.name = clean(name);
+        if changes.name.is_none() && current.macs.is_empty() {
+            return Err(ApiError::BadRequest(
+                "a device without a MAC address needs a name".into(),
+            ));
+        }
         changes.name_source = changes.name.as_ref().map(|_| "user".into());
     }
     if let Some(location_id) = req.location_id {
@@ -547,6 +602,29 @@ async fn update_device(
             check_location(&db, lid).await?;
         }
         changes.location_id = location_id;
+    }
+    if let Some(parent) = req.connected_to_id {
+        if let Some(pid) = parent {
+            if current.connected_to_id != Some(pid) {
+                check_connection(&db, Some(id), pid).await?;
+                changes.connected_port = None;
+            }
+            changes.connected_source = Some("user".into());
+        } else {
+            changes.connected_port = None;
+            changes.connected_source = None;
+        }
+        changes.connected_to_id = parent;
+    }
+    if let Some(port) = req.connected_port {
+        let port = check_port(port)?;
+        if port.is_some() && changes.connected_to_id.is_none() {
+            return Err(ApiError::BadRequest(NO_PORT_WITHOUT_LINK.into()));
+        }
+        if changes.connected_to_id.is_some() {
+            changes.connected_source = Some("user".into());
+        }
+        changes.connected_port = port;
     }
     if let Some(comments) = req.comments {
         changes.comments = clean(comments);
@@ -556,6 +634,9 @@ async fn update_device(
         changes.static_ip_source = v.map(|_| "user".into());
     }
     if let Some(v) = req.watched {
+        if v && !current.watched && current.macs.is_empty() {
+            return Err(ApiError::BadRequest(NO_MAC_WATCH.into()));
+        }
         changes.watched = v;
     }
     if let Some(v) = req.alert_grace_minutes {
@@ -581,7 +662,8 @@ async fn update_device(
 /// Delete a device
 ///
 /// Removes the device, its MACs and its history. If it is still on the
-/// network it shows up again as a new device.
+/// network it shows up again as a new device. Refused while other devices
+/// are connected to it: move them first.
 #[utoipa::path(
     delete,
     path = "/devices/{id}",
@@ -590,14 +672,137 @@ async fn update_device(
     responses(
         (status = 204, description = "Deleted"),
         (status = 404, body = ErrorBody),
+        (status = 409, description = "Other devices are connected to it", body = ErrorBody),
     ),
 )]
 async fn delete_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<StatusCode> {
+    let children = db.connected_device_names(id).await?;
+    if !children.is_empty() {
+        let names: Vec<String> = children
+            .iter()
+            .map(|(cid, name)| name.clone().unwrap_or_else(|| format!("device {cid}")))
+            .collect();
+        return Err(ApiError::Conflict(format!(
+            "{} connected to this device ({}); move {} to another device first",
+            if names.len() == 1 {
+                "1 device is".to_string()
+            } else {
+                format!("{} devices are", names.len())
+            },
+            names.join(", "),
+            if names.len() == 1 { "it" } else { "them" },
+        )));
+    }
     if db.delete_device(id).await? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(not_found(id))
     }
+}
+
+/// List the devices connected to a device
+///
+/// The devices whose `connected_to_id` is this device, by port (numbers in
+/// numeric order) and then name.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/connected",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = Vec<Device>),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_connected_devices(
+    State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<Device>>> {
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    let mut devices: Vec<Device> = db
+        .list_devices()
+        .await?
+        .into_iter()
+        .filter(|d| d.connected_to_id == Some(id))
+        .map(|d| enrich(&oui, d))
+        .collect();
+    devices.sort_by_cached_key(|d| {
+        (
+            port_sort_key(d.connected_port.as_deref()),
+            d.name.as_deref().map(str::to_lowercase),
+            d.id,
+        )
+    });
+    Ok(Json(devices))
+}
+
+/// Sorts ports with a number first, by that number (`2` before `10`), then
+/// the others as text, then devices without a port.
+fn port_sort_key(port: Option<&str>) -> (u8, u64, String) {
+    let Some(port) = port else {
+        return (2, 0, String::new());
+    };
+    let digits: String = port
+        .chars()
+        .skip_while(|c| !c.is_ascii_digit())
+        .take_while(char::is_ascii_digit)
+        .collect();
+    match digits.parse::<u64>() {
+        Ok(n) => (0, n, port.to_lowercase()),
+        Err(_) => (1, 0, port.to_lowercase()),
+    }
+}
+
+const NO_MAC_WATCH: &str = "a device without a MAC address cannot be watched";
+const NO_PORT_WITHOUT_LINK: &str = "set connected_to_id to give a port";
+const MAX_PORT_LEN: usize = 50;
+/// How far up the chain of links a loop is looked for.
+const MAX_LINK_DEPTH: usize = 32;
+
+fn check_port(port: Option<String>) -> ApiResult<Option<String>> {
+    let port = clean(port);
+    if port
+        .as_ref()
+        .is_some_and(|p| p.chars().count() > MAX_PORT_LEN)
+    {
+        return Err(ApiError::BadRequest(format!(
+            "connected_port is longer than {MAX_PORT_LEN} characters"
+        )));
+    }
+    Ok(port)
+}
+
+/// Checks that device `id` (`None`: a device being created) may be
+/// connected to `parent`: it exists, is not the device itself, and the
+/// link makes no loop.
+async fn check_connection(db: &Db, id: Option<i64>, parent: i64) -> ApiResult<()> {
+    if id == Some(parent) {
+        return Err(ApiError::BadRequest(
+            "a device cannot be connected to itself".into(),
+        ));
+    }
+    if db.get_device(parent).await?.is_none() {
+        return Err(ApiError::BadRequest(format!(
+            "device {parent} does not exist"
+        )));
+    }
+    let Some(id) = id else { return Ok(()) };
+    let mut next = db.connected_to_of(parent).await?;
+    for _ in 0..MAX_LINK_DEPTH {
+        match next {
+            Some(n) if n == id => {
+                return Err(ApiError::BadRequest(format!(
+                    "device {parent} is connected (directly or not) to this device; that would make a loop"
+                )));
+            }
+            Some(n) => next = db.connected_to_of(n).await?,
+            None => return Ok(()),
+        }
+    }
+    Ok(())
 }
 
 const MAX_TAGS: usize = 50;

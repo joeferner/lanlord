@@ -63,6 +63,15 @@ export function useDeviceRouter(id: number) {
   });
 }
 
+/** The devices connected to a device (a switch, router, …), by port. */
+export function useConnectedDevices(id: number | null) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "connected"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/connected", { params: { path: { id: id! } } })),
+    enabled: id !== null,
+  });
+}
+
 /** The DHCP messages a device's MACs broadcast (latest per MAC). */
 export function useDeviceDhcp(id: number) {
   return useQuery({

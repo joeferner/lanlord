@@ -274,7 +274,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Only online or only offline devices.",
+            "description": "Only online or only offline devices. Devices without a MAC (added by\nhand, e.g. an unmanaged switch) are never online or offline: they are\nleft out of both.",
             "required": false,
             "schema": {
               "type": "string",
@@ -424,7 +424,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Only online or only offline devices.",
+            "description": "Only online or only offline devices. Devices without a MAC (added by\nhand, e.g. an unmanaged switch) are never online or offline: they are\nleft out of both.",
             "required": false,
             "schema": {
               "type": "string",
@@ -557,7 +557,7 @@
           "devices"
         ],
         "summary": "Delete a device",
-        "description": "Removes the device, its MACs and its history. If it is still on the\nnetwork it shows up again as a new device.",
+        "description": "Removes the device, its MACs and its history. If it is still on the\nnetwork it shows up again as a new device. Refused while other devices\nare connected to it: move them first.",
         "operationId": "delete_device",
         "parameters": [
           {
@@ -576,6 +576,16 @@
             "description": "Deleted"
           },
           "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Other devices are connected to it",
             "content": {
               "application/json": {
                 "schema": {
@@ -629,6 +639,51 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/connected": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "List the devices connected to a device",
+        "description": "The devices whose `connected_to_id` is this device, by port (numbers in\nnumeric order) and then name.",
+        "operationId": "get_connected_devices",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Device"
+                  }
                 }
               }
             }
@@ -1801,9 +1856,6 @@
       "CreateDevice": {
         "type": "object",
         "description": "A device added by hand, e.g. one that is rarely online.",
-        "required": [
-          "macs"
-        ],
         "properties": {
           "alert_grace_minutes": {
             "type": [
@@ -1820,6 +1872,22 @@
               "string",
               "null"
             ]
+          },
+          "connected_port": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Port on that device, free text, e.g. `3`. Needs `connected_to_id`.",
+            "example": "3"
+          },
+          "connected_to_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The device this one is plugged into or connected to (a switch,\nrouter or access point). Marks the link as set by you."
           },
           "device_type": {
             "oneOf": [
@@ -1855,7 +1923,7 @@
             "items": {
               "type": "string"
             },
-            "description": "One or more MAC addresses (any common notation).",
+            "description": "MAC addresses (any common notation). May be empty for a device that\nis never seen on the network, e.g. an unmanaged switch: it then needs\na name, has no IP, is never online or offline and cannot be watched.",
             "example": [
               "aa:bb:cc:dd:ee:ff"
             ]
@@ -1945,6 +2013,35 @@
               "string",
               "null"
             ]
+          },
+          "connected_port": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Port on that device, free text, e.g. `3`."
+          },
+          "connected_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where the link came from: `user` (kept as is) or `router` (a Wi-Fi\nclient of a mesh unit); `null`: nothing has set it."
+          },
+          "connected_to_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The device this one is plugged into or connected to over Wi-Fi (a\nswitch, router or access point)."
+          },
+          "connected_to_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "That device's name."
           },
           "created_at": {
             "type": "string",
@@ -3153,6 +3250,22 @@
               "string",
               "null"
             ]
+          },
+          "connected_port": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Port on the device it is connected to, free text, e.g. `3`; `null`\nor `\"\"` clears it. Needs a link; setting it marks the link as set by you.",
+            "example": "3"
+          },
+          "connected_to_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The device this one is plugged into or connected to (a switch,\nrouter or access point). Setting it marks the link as set by you, so\nthe router integration never changes it, and clears the port unless\n`connected_port` is given too. `null` clears the link and its port\nand hands it back to the router integration, which fills in Wi-Fi\nclients at its next poll."
           },
           "device_type": {
             "oneOf": [

@@ -1,5 +1,5 @@
-//! Applying what automatic sources (the router) report: device names and
-//! static IP flags. A value the user set is never overwritten.
+//! Applying what automatic sources (the router) report: device names,
+//! static IP flags and Wi-Fi links. A value the user set is never overwritten.
 
 use std::collections::{HashMap, HashSet};
 
@@ -34,6 +34,8 @@ pub struct RouterOutcome {
     pub renamed: u32,
     /// Devices whose static IP flag changed.
     pub static_ip_changed: u32,
+    /// Devices whose router-set "connected to" link changed.
+    pub links_changed: u32,
 }
 
 impl Db {
@@ -103,6 +105,82 @@ impl Db {
         })?;
         out.renamed = self.refresh_auto_names(None).await?;
         Ok(out)
+    }
+
+    /// Fills in "connected to" from the router's client list (see
+    /// [`crate::router::RouterSnapshot::links`]) for devices whose link the
+    /// user did not set:
+    /// - a Wi-Fi client is connected to the device that owns the access
+    ///   point's MAC (skipped while no device owns it), with no port;
+    /// - a wired client loses a link the router set earlier (it moved to a
+    ///   cable; the router cannot tell where), and is otherwise left alone.
+    ///
+    /// Clients not listed (offline) keep their last link. Returns the number
+    /// of devices changed.
+    pub async fn apply_router_links(
+        &self,
+        links: &[(String, Option<String>)],
+        at: DateTime<Utc>,
+    ) -> sqlx::Result<u32> {
+        if links.is_empty() {
+            return Ok(0);
+        }
+        with_pool!(self, p => {
+            let mut tx = p.begin().await?;
+            let rows: Vec<(String, i64, Option<i64>, Option<String>)> = sqlx::query_as(
+                "SELECT m.mac, d.id, d.connected_to_id, d.connected_source \
+                 FROM device_macs m JOIN devices d ON d.id = m.device_id",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            let owner: HashMap<&str, i64> = rows.iter().map(|(mac, id, ..)| (mac.as_str(), *id)).collect();
+            // id -> (current link, current source)
+            let state: HashMap<i64, (Option<i64>, Option<&str>)> = rows
+                .iter()
+                .map(|(_, id, link, source)| (*id, (*link, source.as_deref())))
+                .collect();
+            // id -> wanted link (`None`: clear a router-set link)
+            let mut wanted: HashMap<i64, Option<i64>> = HashMap::new();
+            for (mac, ap) in links {
+                let Some(&id) = owner.get(mac.as_str()) else { continue };
+                match ap {
+                    Some(ap) => {
+                        let Some(&ap_id) = owner.get(ap.as_str()) else { continue };
+                        if ap_id != id {
+                            wanted.insert(id, Some(ap_id));
+                        }
+                    }
+                    None => {
+                        wanted.entry(id).or_insert(None);
+                    }
+                }
+            }
+            let mut changed = 0;
+            for (id, link) in wanted {
+                let (current, source) = state[&id];
+                let unchanged = match link {
+                    Some(_) => current == link && source == Some("router"),
+                    None => source != Some("router"),
+                };
+                if source == Some("user") || unchanged {
+                    continue;
+                }
+                sqlx::query(
+                    "UPDATE devices SET connected_to_id = $1, connected_port = NULL, \
+                     connected_source = $2, updated_at = $3 \
+                     WHERE id = $4 AND (connected_source IS NULL OR connected_source <> 'user')",
+                )
+                .bind(link)
+                .bind(link.map(|_| "router"))
+                .bind(at)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+                changed += 1;
+            }
+            tx.commit().await?;
+            Ok(changed)
+        })
     }
 
     /// Gives devices without a user-set name the best automatic name of
