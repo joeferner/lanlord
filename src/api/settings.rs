@@ -46,6 +46,7 @@ pub struct UpdateSettings {
     ssdp_enabled: Option<bool>,
     mdns_enabled: Option<bool>,
     dhcp_enabled: Option<bool>,
+    active_probing_enabled: Option<bool>,
 }
 
 /// Update settings
@@ -97,6 +98,9 @@ async fn update_settings(
     }
     if let Some(v) = req.dhcp_enabled {
         settings.dhcp_enabled = v;
+    }
+    if let Some(v) = req.active_probing_enabled {
+        settings.active_probing_enabled = v;
     }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;

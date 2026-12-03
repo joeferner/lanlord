@@ -38,7 +38,8 @@ const INVALID_PARAMS: i64 = -32602;
 
 const INSTRUCTIONS: &str = "lanlord monitors the devices on a home network. To identify a device, \
 read its evidence (get_device_evidence): the MAC vendor, DHCP hostname and vendor class, mDNS \
-services, UPnP descriptions and what the router reports. Names set by a person have \
+services, UPnP descriptions, active probe results (open ports, OS guesses) and what the \
+router reports. Names set by a person have \
 name_source \"user\"; leave those alone unless asked.";
 
 /// The `/mcp` route. `api` is the REST router (`/api/v1`) the tools call.
@@ -152,7 +153,8 @@ fn tools(role: Role) -> Vec<Value> {
             "title": "Device evidence",
             "description": "Everything known about one device, to identify it: the device, its \
                 DHCP requests (hostname, vendor class, OS fingerprint), mDNS hosts and services, \
-                UPnP descriptions and the router's view of it.",
+                UPnP descriptions, the latest active probe results (open ports, OS guess) and \
+                the router's view of it.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "id": { "type": "integer", "description": "Device ID" } },
@@ -271,7 +273,7 @@ async fn device_evidence(api: &Router, who: &Principal, args: &Map<String, Value
     let base = format!("/api/v1/devices/{id}");
     let device = get(api, who, &base).await?;
     let mut evidence = json!({ "device": device });
-    for part in ["dhcp", "mdns", "upnp", "router"] {
+    for part in ["dhcp", "mdns", "upnp", "router", "probes"] {
         evidence[part] = match get(api, who, &format!("{base}/{part}")).await {
             Ok(value) => value,
             Err(message) => json!({ "error": message }),
@@ -281,6 +283,12 @@ async fn device_evidence(api: &Router, who: &Principal, args: &Map<String, Value
     if let Some(roots) = evidence["upnp"].as_array_mut() {
         for root in roots.iter_mut().filter_map(Value::as_object_mut) {
             root.remove("description");
+        }
+    }
+    // Same for the probes' raw output.
+    if let Some(results) = evidence["probes"]["results"].as_array_mut() {
+        for result in results.iter_mut().filter_map(Value::as_object_mut) {
+            result.remove("raw");
         }
     }
     Ok(evidence)

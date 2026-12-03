@@ -226,6 +226,21 @@ macOS, iOS, Android, Linux and microcontrollers (lwIP) are recognized; other lis
 appears in the device details and helps guess the device type. Lease renewals go to the router directly and are not
 seen. Turn it off in Settings (`dhcp_enabled`).
 
+### Active probes and Rescan
+
+Everything above comes from listening or from the router. Active probes ask a device directly what it runs (open
+ports and services, operating system, model). They run from their own queue, one device at a time with a short pause
+between devices and a 5-minute limit per probe, so they never hold up the presence sweep. A device is probed once when
+the sweep first sees it, and again when you press **Rescan** on its page (`POST /api/v1/devices/{id}/rescan`).
+Rescans go ahead of newly found devices and also read the device's UPnP descriptions again, whether or not they are
+due. The device page shows the latest result of each probe with its raw output; a failed run keeps what the run
+before found. `lanlord_probe_queue_depth` shows how many devices are waiting. Probes are off when scanning is
+(`scan.enabled = false`); turn them off alone in Settings (`active_probing_enabled`), and Rescan then only rereads
+UPnP descriptions.
+
+No probes ship yet: nmap and SNMP are planned. To write one, see
+[CONTRIBUTING.md](CONTRIBUTING.md#adding-an-active-probe).
+
 ### Connected to
 
 Each device can record what it is plugged into or connected to over Wi-Fi: a device whose type is router, switch or
@@ -256,7 +271,8 @@ any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
-  `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total`, `lanlord_mdns_responses_total` and `lanlord_dhcp_messages_total`. The chart can create a Prometheus
+  `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total`, `lanlord_mdns_responses_total`, `lanlord_dhcp_messages_total`,
+  `lanlord_probe_queue_depth` and `lanlord_probe_runs_total{probe,result}`. The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -445,6 +461,7 @@ src/
   ssdp/         SSDP listener and search, UPnP device descriptions
   mdns/         mDNS listener and queries, names and models from DNS-SD records
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
+  probe/        active probe queue (Probe trait), rescans
   retention.rs  hourly pruning of old history and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -452,7 +469,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv; demo_seed: made-up network for screenshots
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS and DHCP tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP and probe-queue tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart), release and screenshot workflows

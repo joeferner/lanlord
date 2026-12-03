@@ -58,6 +58,14 @@ struct AlertLabels {
     result: &'static str,
 }
 
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct ProbeLabels {
+    /// Probe: `nmap`, `snmp`, ...
+    probe: &'static str,
+    /// `ok` or `error`.
+    result: &'static str,
+}
+
 fn flag(v: bool) -> &'static str {
     if v { "true" } else { "false" }
 }
@@ -83,6 +91,8 @@ struct Inner {
     upnp_fetches: Family<ScanLabels, Counter>,
     mdns_responses: Counter,
     dhcp_messages: Counter,
+    probe_queue_depth: Gauge,
+    probe_runs: Family<ProbeLabels, Counter>,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -110,6 +120,8 @@ impl Metrics {
         let upnp_fetches = Family::<ScanLabels, Counter>::default();
         let mdns_responses = Counter::default();
         let dhcp_messages = Counter::default();
+        let probe_queue_depth = Gauge::default();
+        let probe_runs = Family::<ProbeLabels, Counter>::default();
 
         registry.register(
             "build",
@@ -177,6 +189,16 @@ impl Metrics {
             "DHCP client messages (DISCOVER, REQUEST, ...) seen on the subnet",
             dhcp_messages.clone(),
         );
+        registry.register(
+            "probe_queue_depth",
+            "Devices waiting for active probes (not counting the one being probed)",
+            probe_queue_depth.clone(),
+        );
+        registry.register(
+            "probe_runs",
+            "Active probe runs, by probe and result",
+            probe_runs.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -194,6 +216,8 @@ impl Metrics {
                 upnp_fetches,
                 mdns_responses,
                 dhcp_messages,
+                probe_queue_depth,
+                probe_runs,
                 scrape: Mutex::new(()),
             }),
         }
@@ -260,6 +284,20 @@ impl Metrics {
             .inc();
     }
 
+    /// Sets how many devices wait for active probes.
+    pub fn set_probe_queue_depth(&self, depth: usize) {
+        self.inner.probe_queue_depth.set(depth as i64);
+    }
+
+    /// Counts one run of the active probe `probe`.
+    pub fn record_probe_run(&self, probe: &'static str, ok: bool) {
+        let result = if ok { "ok" } else { "error" };
+        self.inner
+            .probe_runs
+            .get_or_create(&ProbeLabels { probe, result })
+            .inc();
+    }
+
     /// The metrics in OpenMetrics text format, with device counts read now.
     pub async fn render(&self, db: &Db) -> anyhow::Result<String> {
         let m = &self.inner;
@@ -311,6 +349,8 @@ mod tests {
         );
         metrics.record_sweep(0.1, None);
         metrics.record_router_poll("deco", true);
+        metrics.set_probe_queue_depth(3);
+        metrics.record_probe_run("nmap", false);
         let text = metrics.render(&db).await.unwrap();
         for line in [
             r#"lanlord_scans_total{result="ok"} 1"#,
@@ -321,6 +361,8 @@ mod tests {
             r#"lanlord_presence_changes_total{change="offline"} 1"#,
             "lanlord_scan_duration_seconds_count 2",
             r#"lanlord_router_polls_total{router="deco",result="ok"} 1"#,
+            "lanlord_probe_queue_depth 3",
+            r#"lanlord_probe_runs_total{probe="nmap",result="error"} 1"#,
         ] {
             assert!(text.contains(line), "missing {line:?} in:\n{text}");
         }

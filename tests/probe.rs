@@ -1,0 +1,517 @@
+//! Active probes: the job queue with fake probes, rescans (including the
+//! forced UPnP refetch from a fake UPnP device) and the API.
+
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+
+use axum::{
+    Router,
+    body::Body,
+    http::{Request, StatusCode},
+    routing::get,
+};
+use chrono::Utc;
+use futures_util::future::BoxFuture;
+use http_body_util::BodyExt;
+use serde_json::Value;
+use tokio::sync::Semaphore;
+use tower::ServiceExt;
+
+use lanlord::{
+    alerts::Alerter,
+    api::AppState,
+    auth::Auth,
+    db::{Db, OpenPort, ProbeFields, SeenHost, Settings},
+    live::Live,
+    metrics::Metrics,
+    oui::Oui,
+    probe::{Options, Probe, ProbeOutput, ProbeState, Prober, Target},
+    scan::Scanner,
+    ssdp::{Announcement, Recorder},
+    web,
+};
+
+async fn db() -> Db {
+    match std::env::var("LANLORD_TEST_DATABASE_URL") {
+        Ok(url) => {
+            let db = Db::connect_with(&url, 2).await.unwrap();
+            db.reset_for_tests().await.unwrap();
+            db
+        }
+        Err(_) => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
+    }
+}
+
+/// What the fake probe does on each run.
+#[derive(Clone, Copy)]
+enum Behavior {
+    Succeed,
+    Fail,
+    Hang,
+}
+
+/// Records which devices it probed, in order. With a gate, each run waits
+/// for a permit first.
+struct FakeProbe {
+    calls: Mutex<Vec<i64>>,
+    behavior: Mutex<Behavior>,
+    gate: Option<Arc<Semaphore>>,
+}
+
+impl FakeProbe {
+    fn new(gate: Option<Arc<Semaphore>>) -> Arc<Self> {
+        Arc::new(Self {
+            calls: Mutex::default(),
+            behavior: Mutex::new(Behavior::Succeed),
+            gate,
+        })
+    }
+
+    fn calls(&self) -> Vec<i64> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn set(&self, b: Behavior) {
+        *self.behavior.lock().unwrap() = b;
+    }
+}
+
+impl Probe for FakeProbe {
+    fn name(&self) -> &'static str {
+        "fake"
+    }
+
+    fn run<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>> {
+        Box::pin(async move {
+            if let Some(gate) = &self.gate {
+                gate.acquire().await.unwrap().forget();
+            }
+            self.calls.lock().unwrap().push(target.device_id);
+            let behavior = *self.behavior.lock().unwrap();
+            match behavior {
+                Behavior::Succeed => Ok(ProbeOutput {
+                    raw: format!("<host addr=\"{}\"/>", target.ip),
+                    fields: ProbeFields {
+                        os: Some("Linux 6.x".into()),
+                        hostname: Some("box".into()),
+                        ports: vec![OpenPort {
+                            port: 22,
+                            protocol: "tcp".into(),
+                            service: Some("ssh".into()),
+                            product: None,
+                        }],
+                        ..Default::default()
+                    },
+                }),
+                Behavior::Fail => anyhow::bail!("host seems down"),
+                Behavior::Hang => std::future::pending().await,
+            }
+        })
+    }
+}
+
+fn fast() -> Options {
+    Options {
+        gap: Duration::ZERO,
+        timeout: Duration::from_millis(300),
+    }
+}
+
+fn start(db: &Db, probe: &Arc<FakeProbe>, metrics: &Metrics) -> Prober {
+    Prober::start_with(
+        db.clone(),
+        vec![probe.clone() as Arc<dyn Probe>],
+        Live::new(),
+        metrics.clone(),
+        fast(),
+    )
+}
+
+/// Devices found by a sweep at these addresses, in order.
+async fn sweep(db: &Db, hosts: &[(&str, &str)]) -> Vec<i64> {
+    let hosts: Vec<SeenHost> = hosts
+        .iter()
+        .map(|(mac, ip)| SeenHost {
+            mac: mac.to_string(),
+            ip: ip.to_string(),
+        })
+        .collect();
+    let out = db.apply_sweep(&hosts, Utc::now(), 3).await.unwrap();
+    let mut ids = Vec::new();
+    for h in &hosts {
+        ids.push(db.device_for_mac(&h.mac).await.unwrap().unwrap());
+    }
+    assert_eq!(out.new_device_ids.len(), hosts.len());
+    ids
+}
+
+async fn wait_until(what: &str, mut cond: impl FnMut() -> bool) {
+    for _ in 0..500 {
+        if cond() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    panic!("timed out waiting until {what}");
+}
+
+async fn wait_idle(prober: &Prober, ids: &[i64]) {
+    wait_until("the queue is idle", || {
+        prober.queue_depth() == 0 && ids.iter().all(|&id| prober.state(id) == ProbeState::Idle)
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn new_devices_are_probed_once_and_results_kept() {
+    let db = db().await;
+    let metrics = Metrics::new();
+    let probe = FakeProbe::new(None);
+    let prober = start(&db, &probe, &metrics);
+    let ids = sweep(&db, &[("aa:00:00:00:01:01", "192.168.1.10")]).await;
+
+    prober.new_devices(&ids);
+    let p = probe.clone();
+    wait_until("the device is probed", move || p.calls().len() == 1).await;
+    wait_idle(&prober, &ids).await;
+
+    let results = db.probe_results(ids[0]).await.unwrap();
+    assert_eq!(results.len(), 1);
+    let r = &results[0];
+    assert_eq!(r.probe, "fake");
+    assert_eq!(r.ip, "192.168.1.10");
+    assert_eq!(r.error, None);
+    assert_eq!(r.raw.as_deref(), Some("<host addr=\"192.168.1.10\"/>"));
+    assert_eq!(r.fields.os.as_deref(), Some("Linux 6.x"));
+    assert_eq!(r.fields.ports[0].port, 22);
+    let first_run = r.ran_at;
+
+    // A failure records the error and keeps what the earlier run found.
+    probe.set(Behavior::Fail);
+    prober.rescan(ids[0]).unwrap();
+    let p = probe.clone();
+    wait_until("the rescan ran", move || p.calls().len() == 2).await;
+    wait_idle(&prober, &ids).await;
+    let r = &db.probe_results(ids[0]).await.unwrap()[0];
+    assert_eq!(r.error.as_deref(), Some("host seems down"));
+    assert_eq!(r.fields.os.as_deref(), Some("Linux 6.x"));
+    assert!(r.raw.is_some());
+    assert!(r.ran_at >= first_run);
+
+    // A probe that hangs is cut off.
+    probe.set(Behavior::Hang);
+    prober.rescan(ids[0]).unwrap();
+    wait_until("the hanging probe started", || {
+        prober.state(ids[0]) == ProbeState::Running
+    })
+    .await;
+    wait_idle(&prober, &ids).await;
+    let r = &db.probe_results(ids[0]).await.unwrap()[0];
+    assert!(
+        r.error.as_deref().unwrap().starts_with("no result within"),
+        "{:?}",
+        r.error
+    );
+
+    let text = metrics.render(&db).await.unwrap();
+    assert!(
+        text.contains(r#"lanlord_probe_runs_total{probe="fake",result="ok"} 1"#),
+        "{text}"
+    );
+    assert!(
+        text.contains(r#"lanlord_probe_runs_total{probe="fake",result="error"} 2"#),
+        "{text}"
+    );
+    assert!(text.contains("lanlord_probe_queue_depth 0"), "{text}");
+
+    // Deleting the device deletes its results.
+    assert!(db.delete_device(ids[0]).await.unwrap());
+    assert!(db.probe_results(ids[0]).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn rescans_go_first_and_are_queued_once() {
+    let db = db().await;
+    let metrics = Metrics::new();
+    let gate = Arc::new(Semaphore::new(0));
+    let probe = FakeProbe::new(Some(gate.clone()));
+    let prober = start(&db, &probe, &metrics);
+    let ids = sweep(
+        &db,
+        &[
+            ("aa:00:00:00:02:01", "192.168.1.21"),
+            ("aa:00:00:00:02:02", "192.168.1.22"),
+            ("aa:00:00:00:02:03", "192.168.1.23"),
+        ],
+    )
+    .await;
+    let [a, b, c] = ids[..] else { unreachable!() };
+
+    prober.new_devices(&ids);
+    prober.new_devices(&ids); // queued once
+    wait_until("the first device is being probed", || {
+        prober.state(a) == ProbeState::Running
+    })
+    .await;
+    assert_eq!(prober.queue_depth(), 2);
+    assert!(
+        metrics
+            .render(&db)
+            .await
+            .unwrap()
+            .contains("lanlord_probe_queue_depth 2")
+    );
+
+    // c jumps ahead of b; asking twice does not queue it twice.
+    assert_eq!(prober.rescan(c).unwrap(), ProbeState::Queued);
+    assert_eq!(prober.rescan(c).unwrap(), ProbeState::Queued);
+    // a, being probed, is queued again behind c.
+    assert_eq!(prober.rescan(a).unwrap(), ProbeState::Running);
+    assert_eq!(prober.queue_depth(), 3);
+    assert_eq!(prober.state(b), ProbeState::Queued);
+
+    gate.add_permits(10);
+    wait_idle(&prober, &ids).await;
+    assert_eq!(probe.calls(), vec![a, c, a, b]);
+}
+
+#[tokio::test]
+async fn turned_off_or_without_an_address_nothing_is_probed() {
+    let db = db().await;
+    let probe = FakeProbe::new(None);
+    let prober = start(&db, &probe, &Metrics::new());
+    let ids = sweep(&db, &[("aa:00:00:00:03:01", "192.168.1.31")]).await;
+
+    db.save_settings(&Settings {
+        active_probing_enabled: false,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    prober.new_devices(&ids);
+    prober.rescan(ids[0]).unwrap();
+    wait_idle(&prober, &ids).await;
+    assert!(probe.calls().is_empty());
+    assert!(db.probe_results(ids[0]).await.unwrap().is_empty());
+
+    // Without probes, new devices are not even queued.
+    let none = Prober::start_with(db.clone(), Vec::new(), Live::new(), Metrics::new(), fast());
+    none.new_devices(&ids);
+    assert_eq!(none.state(ids[0]), ProbeState::Idle);
+    assert_eq!(Prober::disabled().state(ids[0]), ProbeState::Idle);
+    assert!(Prober::disabled().rescan(ids[0]).is_err());
+}
+
+const DESCRIPTION: &str = r#"<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+  <device>
+    <deviceType>urn:schemas-upnp-org:device:MediaRenderer:1</deviceType>
+    <friendlyName>Living Room TV</friendlyName>
+    <manufacturer>Example</manufacturer>
+    <modelName>TV 55</modelName>
+  </device>
+</root>"#;
+
+#[tokio::test]
+async fn rescans_fetch_upnp_descriptions_again() {
+    let db = db().await;
+    let hits = Arc::new(AtomicU32::new(0));
+    let h = hits.clone();
+    let app = Router::new().route(
+        "/desc.xml",
+        get(move || {
+            h.fetch_add(1, Ordering::SeqCst);
+            async { DESCRIPTION }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let ids = sweep(&db, &[("aa:00:00:00:04:01", "127.0.0.1")]).await;
+    let announcement = Announcement {
+        from: "127.0.0.1".parse().unwrap(),
+        uuid: "tv".into(),
+        location: format!("http://127.0.0.1:{port}/desc.xml"),
+        server: None,
+        boot_id: Some("1".into()),
+        config_id: None,
+    };
+    let mut rec = Recorder::new(db.clone(), Live::new(), Metrics::new());
+    rec.record(&announcement).await.unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    let first = db.upnp_devices(ids[0]).await.unwrap()[0]
+        .fetched_at
+        .unwrap();
+
+    // Not due again for a day, but a rescan fetches it now, with probing
+    // off and no probes at all.
+    db.save_settings(&Settings {
+        active_probing_enabled: false,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    let prober = Prober::start_with(db.clone(), Vec::new(), Live::new(), Metrics::new(), fast());
+    // New devices only get probes, never a UPnP fetch.
+    prober.new_devices(&ids);
+    prober.rescan(ids[0]).unwrap();
+    let h = hits.clone();
+    wait_until("the description is fetched again", move || {
+        h.load(Ordering::SeqCst) == 2
+    })
+    .await;
+    wait_idle(&prober, &ids).await;
+    let root = &db.upnp_devices(ids[0]).await.unwrap()[0];
+    assert!(root.fetched_at.unwrap() >= first);
+    assert_eq!(root.fetch_error, None);
+    let d = db.get_device(ids[0]).await.unwrap().unwrap();
+    assert_eq!(d.name.as_deref(), Some("Living Room TV"));
+
+    // With SSDP off, a rescan leaves descriptions alone.
+    db.save_settings(&Settings {
+        active_probing_enabled: false,
+        ssdp_enabled: false,
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    prober.rescan(ids[0]).unwrap();
+    wait_idle(&prober, &ids).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+async fn app(db: &Db, prober: Prober) -> Router {
+    let oui = Arc::new(Oui::bundled());
+    web::router(AppState {
+        db: db.clone(),
+        scanner: Scanner::disabled(),
+        oui: oui.clone(),
+        live: Live::new(),
+        metrics: Metrics::new(),
+        auth: Auth::none(),
+        alerter: Alerter::without_task(db.clone(), oui, Metrics::new()),
+        prober,
+    })
+}
+
+async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+    let mut req = Request::builder().method(method).uri(uri);
+    let body = match body {
+        Some(v) => {
+            req = req.header("content-type", "application/json");
+            Body::from(v.to_string())
+        }
+        None => Body::empty(),
+    };
+    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let value = if bytes.is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_slice(&bytes).unwrap()
+    };
+    (status, value)
+}
+
+#[tokio::test]
+async fn rescan_api() {
+    let db = db().await;
+    let probe = FakeProbe::new(None);
+    let prober = start(&db, &probe, &Metrics::new());
+    let app = app(&db, prober.clone()).await;
+    let ids = sweep(&db, &[("aa:00:00:00:05:01", "192.168.1.51")]).await;
+    let id = ids[0];
+
+    let (s, _) = call(&app, "POST", "/api/v1/devices/999999/rescan", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(&app, "GET", "/api/v1/devices/999999/probes", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    let (s, body) = call(&app, "GET", &format!("/api/v1/devices/{id}/probes"), None).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "idle");
+    assert_eq!(body["available"], serde_json::json!(["fake"]));
+    assert_eq!(body["rescan_enabled"], true);
+    assert_eq!(body["results"], serde_json::json!([]));
+
+    let (s, body) = call(&app, "POST", &format!("/api/v1/devices/{id}/rescan"), None).await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{body}");
+    assert!(
+        ["queued", "running", "idle"].contains(&body["state"].as_str().unwrap()),
+        "{body}"
+    );
+    wait_idle(&prober, &ids).await;
+    let (_, body) = call(&app, "GET", &format!("/api/v1/devices/{id}/probes"), None).await;
+    assert_eq!(body["state"], "idle");
+    let r = &body["results"][0];
+    assert_eq!(r["probe"], "fake");
+    assert_eq!(r["ip"], "192.168.1.51");
+    assert_eq!(r["fields"]["os"], "Linux 6.x");
+    assert_eq!(r["fields"]["ports"][0]["service"], "ssh");
+    assert!(
+        r["fields"].get("model").is_none(),
+        "unknown fields are left out"
+    );
+
+    // A device without an address cannot be probed.
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(serde_json::json!({"name": "Closet switch"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+    let (s, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/devices/{}/rescan", dev["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+
+    // Nothing to do with probing and SSDP both off.
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(serde_json::json!({"active_probing_enabled": false, "ssdp_enabled": false})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, body) = call(&app, "GET", &format!("/api/v1/devices/{id}/probes"), None).await;
+    assert_eq!(body["rescan_enabled"], false);
+    let (s, body) = call(&app, "POST", &format!("/api/v1/devices/{id}/rescan"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+    assert!(
+        body["message"].as_str().unwrap().contains("turned off"),
+        "{body}"
+    );
+
+    // Scanning disabled in the configuration: no rescans.
+    let off = app_disabled(&db).await;
+    let (s, body) = call(&off, "GET", &format!("/api/v1/devices/{id}/probes"), None).await;
+    assert_eq!(body["rescan_enabled"], false);
+    assert_eq!(s, StatusCode::OK);
+    call(
+        &off,
+        "PATCH",
+        "/api/v1/settings",
+        Some(serde_json::json!({"active_probing_enabled": true, "ssdp_enabled": true})),
+    )
+    .await;
+    let (s, _) = call(&off, "POST", &format!("/api/v1/devices/{id}/rescan"), None).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
+
+async fn app_disabled(db: &Db) -> Router {
+    app(db, Prober::disabled()).await
+}

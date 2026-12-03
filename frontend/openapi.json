@@ -884,6 +884,101 @@
         }
       }
     },
+    "/api/v1/devices/{id}/probes": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Active probes of a device",
+        "description": "Whether the device is waiting for or being probed, and the latest result\nof each probe (nmap, SNMP, ...) with its raw output.",
+        "operationId": "get_device_probes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceProbes"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/rescan": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Rescan a device",
+        "description": "Queues the device for its active probes (unless `active_probing_enabled`\nis off) and fetches its UPnP descriptions again (unless `ssdp_enabled` is\noff), ahead of newly found devices. Probes run one device at a time, so\nthis returns at once: poll `GET /devices/{id}/probes` until `state` is\n`idle`. A device already waiting is not queued twice.",
+        "operationId": "rescan_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceProbes"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The device has no IP address, there is nothing to do (probing and SSDP are off), or scanning is disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/{id}/router": {
       "get": {
         "tags": [
@@ -2255,6 +2350,43 @@
           }
         }
       },
+      "DeviceProbes": {
+        "type": "object",
+        "description": "A device's active probes: where it is in the queue and what they found.",
+        "required": [
+          "state",
+          "available",
+          "rescan_enabled",
+          "results"
+        ],
+        "properties": {
+          "available": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The probes this server runs, e.g. `nmap`. Empty if none are\ninstalled: a rescan then only reads UPnP descriptions again.",
+            "example": [
+              "nmap"
+            ]
+          },
+          "rescan_enabled": {
+            "type": "boolean",
+            "description": "Whether a rescan can be asked for: `false` if scanning is disabled in\nthe configuration, or there is nothing to do (active probing is off\nor has no probes, and SSDP is off)."
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProbeResult"
+            },
+            "description": "The latest run of each probe, by probe name."
+          },
+          "state": {
+            "$ref": "#/components/schemas/ProbeState",
+            "description": "Where the device is in the probe queue."
+          }
+        }
+      },
       "DeviceType": {
         "type": "string",
         "description": "What kind of device it is; the UI shows a matching icon.",
@@ -2599,6 +2731,135 @@
             "$ref": "#/components/schemas/Role"
           }
         }
+      },
+      "OpenPort": {
+        "type": "object",
+        "description": "An open port a probe found.",
+        "required": [
+          "port",
+          "protocol"
+        ],
+        "properties": {
+          "port": {
+            "type": "integer",
+            "format": "int32",
+            "example": 22,
+            "minimum": 0
+          },
+          "product": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Product and version, e.g. `OpenSSH 9.6`.",
+            "example": "OpenSSH 9.6"
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`tcp` or `udp`.",
+            "example": "tcp"
+          },
+          "service": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Service name, e.g. `ssh`.",
+            "example": "ssh"
+          }
+        }
+      },
+      "ProbeFields": {
+        "type": "object",
+        "description": "What a probe found out about a device. Every field is optional: a probe\nfills in what it can.",
+        "properties": {
+          "hostname": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Host name the device reports."
+          },
+          "manufacturer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "os": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Operating system guess, e.g. `Linux 5.x`."
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OpenPort"
+            },
+            "description": "Open ports and the services on them."
+          }
+        }
+      },
+      "ProbeResult": {
+        "type": "object",
+        "description": "The latest run of one probe against a device.",
+        "required": [
+          "probe",
+          "ip",
+          "ran_at",
+          "fields"
+        ],
+        "properties": {
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the run failed; `null` if it worked."
+          },
+          "fields": {
+            "$ref": "#/components/schemas/ProbeFields",
+            "description": "What was parsed out of the output; empty if the run failed."
+          },
+          "ip": {
+            "type": "string",
+            "description": "The address that was probed.",
+            "example": "192.168.1.20"
+          },
+          "probe": {
+            "type": "string",
+            "description": "Which probe, e.g. `nmap`.",
+            "example": "nmap"
+          },
+          "ran_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "raw": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The probe's output as it came, for inspection."
+          }
+        }
+      },
+      "ProbeState": {
+        "type": "string",
+        "description": "Where a device is in the probe queue.",
+        "enum": [
+          "idle",
+          "queued",
+          "running"
+        ]
       },
       "RenameTag": {
         "type": "object",
@@ -3019,9 +3280,14 @@
           "alert_down_grace_minutes",
           "ssdp_enabled",
           "mdns_enabled",
-          "dhcp_enabled"
+          "dhcp_enabled",
+          "active_probing_enabled"
         ],
         "properties": {
+          "active_probing_enabled": {
+            "type": "boolean",
+            "description": "Probe devices actively (nmap, SNMP, ...): once when a device is first\nseen, and when someone asks for a rescan. Off: no probes run, and\nrescans only read UPnP descriptions again."
+          },
           "alert_down_grace_minutes": {
             "type": "integer",
             "format": "int32",
@@ -3334,6 +3600,12 @@
         "type": "object",
         "description": "Changes to the settings; omitted fields are left as they are.",
         "properties": {
+          "active_probing_enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "alert_down_grace_minutes": {
             "type": [
               "integer",

@@ -14,6 +14,7 @@ mod events;
 mod locations;
 mod mdns;
 mod presence;
+mod probes;
 mod router;
 mod router_details;
 mod sessions;
@@ -38,6 +39,7 @@ pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
 pub use presence::{SeenHost, SweepOutcome};
+pub use probes::{OpenPort, ProbeFields, ProbeResult};
 pub use router::{NAME_SOURCES, RouterOutcome};
 pub use router_details::{RouterClientInfo, RouterDetails, RouterNodeInfo};
 pub use sessions::Session;
@@ -147,6 +149,7 @@ impl Db {
         with_pool!(self, p => {
             for sql in [
                 "DELETE FROM device_events",
+                "DELETE FROM probe_results",
                 "DELETE FROM device_tags",
                 "DELETE FROM mac_names",
                 "DELETE FROM upnp_devices",

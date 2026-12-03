@@ -233,6 +233,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Active probes of a device
+         * @description Whether the device is waiting for or being probed, and the latest result
+         *     of each probe (nmap, SNMP, ...) with its raw output.
+         */
+        get: operations["get_device_probes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/{id}/rescan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rescan a device
+         * @description Queues the device for its active probes (unless `active_probing_enabled`
+         *     is off) and fetches its UPnP descriptions again (unless `ssdp_enabled` is
+         *     off), ahead of newly found devices. Probes run one device at a time, so
+         *     this returns at once: poll `GET /devices/{id}/probes` until `state` is
+         *     `idle`. A device already waiting is not queued twice.
+         */
+        post: operations["rescan_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}/router": {
         parameters: {
             query?: never;
@@ -803,6 +848,27 @@ export interface components {
             /** @description Only for `ip_change`. */
             previous_ip?: string | null;
         };
+        /** @description A device's active probes: where it is in the queue and what they found. */
+        DeviceProbes: {
+            /**
+             * @description The probes this server runs, e.g. `nmap`. Empty if none are
+             *     installed: a rescan then only reads UPnP descriptions again.
+             * @example [
+             *       "nmap"
+             *     ]
+             */
+            available: string[];
+            /**
+             * @description Whether a rescan can be asked for: `false` if scanning is disabled in
+             *     the configuration, or there is nothing to do (active probing is off
+             *     or has no probes, and SSDP is off).
+             */
+            rescan_enabled: boolean;
+            /** @description The latest run of each probe, by probe name. */
+            results: components["schemas"]["ProbeResult"][];
+            /** @description Where the device is in the probe queue. */
+            state: components["schemas"]["ProbeState"];
+        };
         /**
          * @description What kind of device it is; the UI shows a matching icon.
          * @enum {string}
@@ -935,6 +1001,69 @@ export interface components {
             name?: string | null;
             role: components["schemas"]["Role"];
         };
+        /** @description An open port a probe found. */
+        OpenPort: {
+            /**
+             * Format: int32
+             * @example 22
+             */
+            port: number;
+            /**
+             * @description Product and version, e.g. `OpenSSH 9.6`.
+             * @example OpenSSH 9.6
+             */
+            product?: string | null;
+            /**
+             * @description `tcp` or `udp`.
+             * @example tcp
+             */
+            protocol: string;
+            /**
+             * @description Service name, e.g. `ssh`.
+             * @example ssh
+             */
+            service?: string | null;
+        };
+        /**
+         * @description What a probe found out about a device. Every field is optional: a probe
+         *     fills in what it can.
+         */
+        ProbeFields: {
+            /** @description Host name the device reports. */
+            hostname?: string | null;
+            manufacturer?: string | null;
+            model?: string | null;
+            /** @description Operating system guess, e.g. `Linux 5.x`. */
+            os?: string | null;
+            /** @description Open ports and the services on them. */
+            ports?: components["schemas"]["OpenPort"][];
+        };
+        /** @description The latest run of one probe against a device. */
+        ProbeResult: {
+            /** @description Why the run failed; `null` if it worked. */
+            error?: string | null;
+            /** @description What was parsed out of the output; empty if the run failed. */
+            fields: components["schemas"]["ProbeFields"];
+            /**
+             * @description The address that was probed.
+             * @example 192.168.1.20
+             */
+            ip: string;
+            /**
+             * @description Which probe, e.g. `nmap`.
+             * @example nmap
+             */
+            probe: string;
+            /** Format: date-time */
+            ran_at: string;
+            /** @description The probe's output as it came, for inspection. */
+            raw?: string | null;
+        };
+        /**
+         * @description Where a device is in the probe queue.
+         * @enum {string}
+         */
+        ProbeState: "idle" | "queued" | "running";
         RenameTag: {
             /** @example IoT */
             name: string;
@@ -1091,6 +1220,12 @@ export interface components {
         };
         /** @description Settings that can be changed while the app runs. */
         Settings: {
+            /**
+             * @description Probe devices actively (nmap, SNMP, ...): once when a device is first
+             *     seen, and when someone asks for a rescan. Off: no probes run, and
+             *     rescans only read UPnP descriptions again.
+             */
+            active_probing_enabled: boolean;
             /**
              * Format: int32
              * @description Minutes a watched device must be offline before a down alert. Devices
@@ -1255,6 +1390,7 @@ export interface components {
         };
         /** @description Changes to the settings; omitted fields are left as they are. */
         UpdateSettings: {
+            active_probing_enabled?: boolean | null;
             /** Format: int32 */
             alert_down_grace_minutes?: number | null;
             alert_ignore_random_mac?: boolean | null;
@@ -1893,6 +2029,76 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_device_probes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceProbes"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    rescan_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Queued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceProbes"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The device has no IP address, there is nothing to do (probing and SSDP are off), or scanning is disabled */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

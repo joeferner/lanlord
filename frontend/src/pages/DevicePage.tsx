@@ -1,7 +1,15 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Check, Eye, Pencil, Pin, Shuffle } from "lucide-react";
-import { ApiError, type Device, type DeviceEvent, type DhcpClient, type MdnsService, type UpnpDevice } from "@/api/client";
+import { ArrowLeft, Check, Eye, Pencil, Pin, RefreshCw, Shuffle } from "lucide-react";
+import {
+  ApiError,
+  type Device,
+  type DeviceEvent,
+  type DhcpClient,
+  type MdnsService,
+  type ProbeResult,
+  type UpnpDevice,
+} from "@/api/client";
 import {
   useAllDeviceEvents,
   useCanEdit,
@@ -10,8 +18,10 @@ import {
   useDeviceDhcp,
   useDeviceEvents,
   useDeviceMdns,
+  useDeviceProbes,
   useDeviceRouter,
   useDeviceUpnp,
+  useRescanDevice,
   useScanStatus,
   useSettings,
 } from "@/api/hooks";
@@ -92,9 +102,12 @@ function DeviceDetail({ device }: { device: Device }) {
           </p>
         </div>
         {canEdit && (
-          <Button variant="outline" className="ml-auto" onClick={() => setEditing(true)}>
-            <Pencil /> Edit
-          </Button>
+          <div className="ml-auto flex gap-2">
+            {device.ip && <RescanButton device={device} />}
+            <Button variant="outline" onClick={() => setEditing(true)}>
+              <Pencil /> Edit
+            </Button>
+          </div>
         )}
       </div>
 
@@ -115,11 +128,34 @@ function DeviceDetail({ device }: { device: Device }) {
           <DhcpCard device={device} className="lg:col-span-3" />
           <UpnpCard device={device} className="lg:col-span-3" />
           <MdnsCard device={device} className="lg:col-span-3" />
+          <ProbesCard device={device} className="lg:col-span-3" />
         </div>
       )}
 
       <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} historyLink={false} />
     </div>
+  );
+}
+
+/** Queues the device for its active probes and a fresh UPnP description fetch. */
+function RescanButton({ device }: { device: Device }) {
+  const { data } = useDeviceProbes(device.id);
+  const rescan = useRescanDevice();
+  // Scanning is disabled in the configuration: rescans would be refused.
+  if (data && !data.rescan_enabled) return null;
+  const state = data?.state ?? "idle";
+  const busy = state !== "idle" || rescan.isPending;
+  return (
+    <Button
+      variant="outline"
+      disabled={busy}
+      title={rescan.error ? `Rescan failed: ${rescan.error.message}` : "Probe the device again and read its UPnP descriptions again"}
+      onClick={() => rescan.mutate(device.id)}
+      className={cn(rescan.error && "border-destructive text-destructive")}
+    >
+      <RefreshCw className={cn(state === "running" && "animate-spin")} />
+      {state === "running" ? "Rescanning…" : state === "queued" ? "Queued" : "Rescan"}
+    </Button>
   );
 }
 
@@ -645,6 +681,95 @@ function MdnsServiceRow({ service: s }: { service: MdnsService }) {
         )}
       </TableCell>
     </TableRow>
+  );
+}
+
+/** Probe names as shown. */
+const probeNames: Record<string, string> = { nmap: "nmap", snmp: "SNMP" };
+
+/** Results of active probes; hidden while this server has no probes and nothing was stored. */
+function ProbesCard({ device, className }: { device: Device; className?: string }) {
+  const { data, error } = useDeviceProbes(device.id);
+  const { data: settings } = useSettings();
+  if (!data && !error) return null;
+  if (data && data.available.length === 0 && data.results.length === 0) return null;
+  const busy = data && data.state !== "idle";
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>Active probes</CardTitle>
+        <CardDescription>What the device answered when lanlord asked it directly</CardDescription>
+        {busy && (
+          <CardAction className="text-sm text-muted-foreground">{data.state === "running" ? "Probing now…" : "Waiting for its turn…"}</CardAction>
+        )}
+      </CardHeader>
+      <CardContent className="grid gap-6 md:grid-cols-2">
+        {error && <p className="text-sm text-destructive">{error.message}</p>}
+        {data?.results.length === 0 && !busy && (
+          <NothingAnnounced off={settings?.active_probing_enabled === false} setting="Probe devices actively">
+            Not probed yet. Probes run once when a device is first seen; Rescan runs them now.
+          </NothingAnnounced>
+        )}
+        {data?.results.map((r) => (
+          <ProbeResultInfo key={r.probe} result={r} />
+        ))}
+      </CardContent>
+    </Card>
+  );
+}
+
+function ProbeResultInfo({ result: r }: { result: ProbeResult }) {
+  const f = r.fields;
+  const ports = f.ports ?? [];
+  return (
+    <div className="min-w-0 space-y-2">
+      <h3 className="text-sm font-medium">{probeNames[r.probe] ?? r.probe}</h3>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+        {f.os && <Item label="OS">{f.os}</Item>}
+        {f.hostname && <Item label="Host name">{f.hostname}</Item>}
+        {f.manufacturer && <Item label="Manufacturer">{f.manufacturer}</Item>}
+        {f.model && <Item label="Model">{f.model}</Item>}
+        <Item label="Address">
+          <span className="font-mono text-xs">{r.ip}</span>
+        </Item>
+        <Item label="Ran">
+          <span title={fullDate(r.ran_at)}>{timeAgo(r.ran_at)}</span>
+        </Item>
+      </dl>
+      {r.error && (
+        <p className="text-xs text-amber-700 dark:text-amber-400">
+          {r.raw ? "The last run failed; showing an earlier one" : "Failed"}: {r.error}
+        </p>
+      )}
+      {ports.length > 0 && (
+        <Table>
+          <TableHeader>
+            <TableRow className="text-xs hover:bg-transparent">
+              <TableHead className="pl-0">Port</TableHead>
+              <TableHead>Service</TableHead>
+              <TableHead className="pr-0">Product</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {ports.map((p) => (
+              <TableRow key={`${p.protocol}/${p.port}`} className="hover:bg-transparent">
+                <TableCell className="pl-0 font-mono text-xs tabular-nums">
+                  {p.port}/{p.protocol}
+                </TableCell>
+                <TableCell>{p.service ?? <span className="text-muted-foreground">—</span>}</TableCell>
+                <TableCell className="pr-0 text-muted-foreground">{p.product ?? "—"}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+      {r.raw && (
+        <details className="text-xs">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">Raw output</summary>
+          <pre className="mt-2 max-h-80 overflow-auto rounded-md bg-muted p-3 font-mono text-[11px] leading-relaxed">{r.raw}</pre>
+        </details>
+      )}
+    </div>
   );
 }
 

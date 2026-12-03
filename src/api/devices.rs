@@ -6,7 +6,7 @@ use axum::{
     response::IntoResponse,
 };
 use chrono::{DateTime, SecondsFormat, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 use utoipa_axum::{router::OpenApiRouter, routes};
 
@@ -20,12 +20,13 @@ use super::{
 };
 use crate::{
     db::{
-        Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice, RouterDetails, Settings,
-        UpnpDevice,
+        Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice, ProbeResult, RouterDetails,
+        Settings, UpnpDevice,
     },
     device_type::{self, DeviceType},
     mac,
     oui::Oui,
+    probe::{ProbeState, Prober, RescanError},
 };
 
 /// Fills in what is derived rather than stored: the vendor from the MACs and
@@ -59,6 +60,8 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_device_router))
         .routes(routes!(get_device_dhcp))
         .routes(routes!(get_connected_devices))
+        .routes(routes!(get_device_probes))
+        .routes(routes!(rescan_device))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -374,6 +377,107 @@ async fn get_device_dhcp(
         return Err(not_found(id));
     }
     Ok(Json(db.dhcp_clients(id).await?))
+}
+
+/// A device's active probes: where it is in the queue and what they found.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceProbes {
+    /// Where the device is in the probe queue.
+    pub state: ProbeState,
+    /// The probes this server runs, e.g. `nmap`. Empty if none are
+    /// installed: a rescan then only reads UPnP descriptions again.
+    #[schema(example = json!(["nmap"]))]
+    pub available: Vec<String>,
+    /// Whether a rescan can be asked for: `false` if scanning is disabled in
+    /// the configuration, or there is nothing to do (active probing is off
+    /// or has no probes, and SSDP is off).
+    pub rescan_enabled: bool,
+    /// The latest run of each probe, by probe name.
+    pub results: Vec<ProbeResult>,
+}
+
+async fn device_probes(db: &Db, prober: &Prober, id: i64) -> ApiResult<DeviceProbes> {
+    let settings = db.settings().await?;
+    Ok(DeviceProbes {
+        state: prober.state(id),
+        available: prober.probe_names().into_iter().map(String::from).collect(),
+        rescan_enabled: prober.enabled() && rescan_has_work(prober, &settings),
+        results: db.probe_results(id).await?,
+    })
+}
+
+/// Whether a rescan would do anything: run probes or refetch UPnP descriptions.
+fn rescan_has_work(prober: &Prober, settings: &Settings) -> bool {
+    (settings.active_probing_enabled && !prober.probe_names().is_empty()) || settings.ssdp_enabled
+}
+
+/// Active probes of a device
+///
+/// Whether the device is waiting for or being probed, and the latest result
+/// of each probe (nmap, SNMP, ...) with its raw output.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/probes",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = DeviceProbes),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn get_device_probes(
+    State(db): State<Db>,
+    State(prober): State<Prober>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<DeviceProbes>> {
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    Ok(Json(device_probes(&db, &prober, id).await?))
+}
+
+/// Rescan a device
+///
+/// Queues the device for its active probes (unless `active_probing_enabled`
+/// is off) and fetches its UPnP descriptions again (unless `ssdp_enabled` is
+/// off), ahead of newly found devices. Probes run one device at a time, so
+/// this returns at once: poll `GET /devices/{id}/probes` until `state` is
+/// `idle`. A device already waiting is not queued twice.
+#[utoipa::path(
+    post,
+    path = "/devices/{id}/rescan",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 202, description = "Queued", body = DeviceProbes),
+        (status = 404, body = ErrorBody),
+        (status = 409, description = "The device has no IP address, there is nothing to do (probing and SSDP are off), or scanning is disabled", body = ErrorBody),
+    ),
+)]
+async fn rescan_device(
+    State(db): State<Db>,
+    State(prober): State<Prober>,
+    Path(id): Path<i64>,
+) -> ApiResult<(StatusCode, Json<DeviceProbes>)> {
+    let device = db.get_device(id).await?.ok_or_else(|| not_found(id))?;
+    if device.ip.is_none() {
+        return Err(ApiError::Conflict(
+            "the device has no IP address to probe".into(),
+        ));
+    }
+    if !rescan_has_work(&prober, &db.settings().await?) {
+        return Err(ApiError::Conflict(
+            "nothing to rescan: active probing and UPnP (SSDP) are turned off in the settings"
+                .into(),
+        ));
+    }
+    prober.rescan(id).map_err(|e| match e {
+        RescanError::Disabled => ApiError::Conflict(e.to_string()),
+    })?;
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(device_probes(&db, &prober, id).await?),
+    ))
 }
 
 /// A device added by hand, e.g. one that is rarely online.
