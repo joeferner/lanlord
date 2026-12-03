@@ -13,7 +13,8 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
-type Presence = "all" | "online" | "offline";
+/** The status buttons: presence, or devices not yet marked as known. */
+type Presence = "all" | "online" | "offline" | "unknown";
 /** What the side sheet shows; kept while it animates closed. */
 type SheetTarget = { kind: "new" } | { kind: "edit"; device: Device };
 
@@ -39,6 +40,7 @@ export function DevicesPage() {
     // Devices without a MAC (added by hand, never seen) are neither: they only count under "all".
     online: all.filter((d) => d.macs.length > 0 && d.online).length,
     offline: all.filter((d) => d.macs.length > 0 && !d.online).length,
+    unknown: all.filter((d) => !d.known).length,
   };
 
   // A filter on a tag that was renamed or deleted no longer applies.
@@ -47,7 +49,8 @@ export function DevicesPage() {
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return all.filter((d) => {
-      if (presence !== "all" && (d.macs.length === 0 || d.online !== (presence === "online"))) return false;
+      if (presence === "unknown" && d.known) return false;
+      if ((presence === "online" || presence === "offline") && (d.macs.length === 0 || d.online !== (presence === "online"))) return false;
       if (locationFilter === "none" && d.location_id !== null) return false;
       if (locationFilter !== "all" && locationFilter !== "none" && d.location_id !== Number(locationFilter)) return false;
       if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;
@@ -68,7 +71,8 @@ export function DevicesPage() {
 
   // The same filters as `visible`, applied by the server.
   const exportParams = new URLSearchParams();
-  if (presence !== "all") exportParams.set("status", presence);
+  if (presence === "unknown") exportParams.set("known", "false");
+  else if (presence !== "all") exportParams.set("status", presence);
   if (locationFilter === "none") exportParams.set("has_location", "false");
   else if (locationFilter !== "all") exportParams.set("location_id", locationFilter);
   if (activeTag) exportParams.set("tag", activeTag);
@@ -93,7 +97,7 @@ export function DevicesPage() {
           onValueChange={(v) => v[0] && setPresence(v[0] as Presence)}
           aria-label="Filter by status"
         >
-          {(["all", "online", "offline"] as const).map((p) => (
+          {(["all", "online", "offline", "unknown"] as const).map((p) => (
             <ToggleGroupItem
               key={p}
               value={p}
@@ -159,11 +163,12 @@ export function DevicesPage() {
           </a>
           {canEdit && (
             <>
-              <Button variant="outline" onClick={() => setShowTags(true)}>
-                <TagIcon /> Tags
+              {/* Icons only below 2xl, so the filters and buttons stay on one line on a laptop. */}
+              <Button variant="outline" onClick={() => setShowTags(true)} aria-label="Tags" title="Manage tags">
+                <TagIcon /> <span className="hidden 2xl:inline">Tags</span>
               </Button>
-              <Button variant="outline" onClick={() => setShowLocations(true)}>
-                <MapPin /> Locations
+              <Button variant="outline" onClick={() => setShowLocations(true)} aria-label="Locations" title="Manage locations">
+                <MapPin /> <span className="hidden 2xl:inline">Locations</span>
               </Button>
               <Button onClick={() => openSheet({ kind: "new" })}>
                 <Plus /> Add device

@@ -1,10 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
+import { ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "@/components/CopyButton";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
+import { useNow } from "@/hooks/useNow";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
@@ -25,6 +26,34 @@ const sorters: Record<SortKey, (a: Device, b: Device) => number> = {
   // Newest first.
   last_seen: (a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""),
 };
+
+/** An unknown device counts as new for this long after it was first seen (or added by hand). */
+const NEW_FOR_MS = 24 * 3600 * 1000;
+
+/**
+ * Whether the user has not marked the device as known: "New" while it is recent, then a quieter
+ * question mark, so a device that has been around for days does not keep claiming to be new.
+ */
+function UnknownMarker({ d, now }: { d: Device; now: number }) {
+  if (d.known) return null;
+  const since = d.first_seen ?? d.created_at;
+  if (now - new Date(since).getTime() < NEW_FOR_MS) {
+    return (
+      <Badge
+        variant="secondary"
+        className="bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300"
+        title={`First seen ${timeAgo(since, now)}; not marked as known`}
+      >
+        New
+      </Badge>
+    );
+  }
+  return (
+    <CircleHelp className="size-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Not marked as known">
+      <title>Not marked as known</title>
+    </CircleHelp>
+  );
+}
 
 function statusRank(d: Device): number {
   if (d.macs.length === 0) return 2;
@@ -69,6 +98,8 @@ export function DeviceTable({
   onSelect: (d: Device) => void;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "ip", desc: false });
+  // Ticks so "New" turns into the question mark without a reload.
+  const now = useNow();
 
   const rows = useMemo(() => {
     const sorted = [...devices].sort((a, b) => sorters[sort.key](a, b) || sorters.ip(a, b));
@@ -153,11 +184,7 @@ export function DeviceTable({
                         <>
                           <span className={d.name ? "truncate font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
                           {d.watched && <Eye className="size-3.5 shrink-0 text-primary" aria-label="Watched" />}
-                          {!d.known && (
-                            <Badge variant="secondary" className="bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300" title="Not marked as known">
-                              New
-                            </Badge>
-                          )}
+                          <UnknownMarker d={d} now={now} />
                         </>
                       }
                       bottom={
