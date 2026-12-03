@@ -224,7 +224,7 @@ Mention the service in the README (the status note lists the supported channels)
 An active probe asks a device directly what it is: nmap for open ports and an OS guess, SNMP for a model and
 firmware, and so on. Probes run from the queue in [`src/probe/mod.rs`](src/probe/mod.rs), which handles when they
 run (once for each new device, and on Rescan), pacing, the timeout, storing results, metrics and the
-`active_probing_enabled` setting. A probe only has to look at one device and say what it found.
+`disabled_probes` setting. A probe only has to look at one device and say what it found.
 
 ### 1. Implement `Probe`
 
@@ -233,6 +233,8 @@ pub trait Probe: Send + Sync {
     /// Short name for results, logs and metrics, e.g. `nmap`.
     fn name(&self) -> &'static str;
     fn run<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>>;
+    /// Whether it can run on this server (default: `Ready`).
+    fn readiness(&self) -> Readiness { Readiness::Ready }
 }
 ```
 
@@ -246,14 +248,19 @@ with:
 Return `Err` when the device could not be probed. The message is shown on the device page as the run's error, and
 the previous run's output and fields are kept. Don't add your own overall timeout (the queue cuts a probe off after 5
 minutes), but do keep the probe light: one device at a time is the only pacing there is, so don't scan every port at
-full speed. If the probe runs an external program, report a missing program as a clear error rather than a panic,
-and kill the child process when the future is dropped (`tokio::process::Command::kill_on_drop`).
+full speed. If the probe runs an external program, kill the child process when the future is dropped
+(`tokio::process::Command::kill_on_drop`), and check for the program once at startup rather than on every run: the
+nmap probe's `NmapProbe::detect` is the example. `readiness` reports what the check found: `Limited` with a reason if
+the probe runs but finds less than it could (nmap without raw sockets), and Settings shows the reason.
 
 ### 2. Register it
 
-Add it to the list passed to `Prober::start` in [`src/main.rs`](src/main.rs). If it needs settings (an SNMP community,
-say), add them to the configuration as described for routers above. To show a nicer name than the probe's own, add it
-to `probeNames` in [`frontend/src/pages/DevicePage.tsx`](frontend/src/pages/DevicePage.tsx).
+Add it to the list `probes()` builds in [`src/main.rs`](src/main.rs). If it cannot run here (its program is missing,
+or the configuration turns it off), add an `Unavailable` with its name and the reason instead: the queue never runs it,
+and Settings lists it with the reason. If it needs settings (an SNMP community, say), add them to the configuration as
+described for routers above, along with an `enabled` switch. Settings turns each probe on and off by name
+(`disabled_probes`), with no code of yours. Give it a name and a description for Settings and the device page in
+`probeInfo` in [`frontend/src/lib/probes.ts`](frontend/src/lib/probes.ts).
 
 ### 3. Test it
 
@@ -261,9 +268,13 @@ Test the parsing with unit tests on captured output (with addresses and names ch
 [`tests/probe.rs`](tests/probe.rs) with a fake probe; if your probe talks to a network service, test it against a fake
 on `127.0.0.1` the way [`tests/snmp.rs`](tests/snmp.rs) (a fake SNMP agent) and `tests/router.rs` do.
 
-The SNMP probe in [`src/probe/snmp/`](src/probe/snmp/) is the example to follow. A probe that reports `hostname`
-names devices only if its name is in `NAME_SOURCES` ([`src/db/router.rs`](src/db/router.rs)), at that rank; its
-`model`, `manufacturer`, `os` and `type_hint` fill in what UPnP, mDNS and DHCP did not report.
+The SNMP probe in [`src/probe/snmp/`](src/probe/snmp/) is the example to follow for a network protocol, the nmap
+probe in [`src/probe/nmap/`](src/probe/nmap/) for an external program ([`tests/nmap.rs`](tests/nmap.rs) runs it
+against a fake `nmap` script). A probe that reports `hostname` names devices only if its name is in `NAME_SOURCES`
+([`src/db/router.rs`](src/db/router.rs)), at that rank; its `model`, `manufacturer`, `os` and `type_hint` fill in
+what UPnP, mDNS and DHCP did not report. Where probes disagree, `PROBE_PRIORITY`
+([`src/db/probes.rs`](src/db/probes.rs)) decides: put a probe that reads what the device says about itself ahead of
+one that guesses.
 
 ## Pull requests
 

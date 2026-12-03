@@ -1,17 +1,19 @@
 import { useState, type FormEvent } from "react";
 import type { Settings } from "@/api/client";
-import { useSettings, useUpdateSettings, handled } from "@/api/hooks";
+import { useProbes, useSettings, useUpdateSettings, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { probeInfo, probeLabel } from "@/lib/probes";
+import { cn } from "@/lib/utils";
 
 export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const { data } = useSettings();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>How often the network is scanned, when devices count as offline and how long history is kept.</DialogDescription>
@@ -36,7 +38,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [ssdp, setSsdp] = useState(settings.ssdp_enabled);
   const [mdns, setMdns] = useState(settings.mdns_enabled);
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
-  const [probing, setProbing] = useState(settings.active_probing_enabled);
+  const [disabledProbes, setDisabledProbes] = useState(settings.disabled_probes);
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -48,7 +50,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       ssdp_enabled: ssdp,
       mdns_enabled: mdns,
       dhcp_enabled: dhcp,
-      active_probing_enabled: probing,
+      disabled_probes: disabledProbes,
     });
     onDone();
   });
@@ -113,16 +115,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           </span>
         </span>
       </label>
-      <label className="flex cursor-pointer items-start gap-2.5">
-        <Checkbox className="mt-0.5" checked={probing} onCheckedChange={(v) => setProbing(v)} />
-        <span>
-          <span className="block text-sm font-medium">Probe devices actively</span>
-          <span className="block text-xs text-muted-foreground">
-            Asks each device directly what it runs (open ports, operating system, model): once when it is first seen, and when you
-            press Rescan. One device at a time, but some devices and intrusion detection systems notice it.
-          </span>
-        </span>
-      </label>
+      <ProbeSettings disabled={disabledProbes} onChange={setDisabledProbes} />
       {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
@@ -133,5 +126,43 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+/** One switch per active probe this server has; a probe that cannot run here says why. */
+function ProbeSettings({ disabled, onChange }: { disabled: string[]; onChange: (disabled: string[]) => void }) {
+  const { data: probes } = useProbes();
+  if (!probes?.length) return null;
+  const toggle = (name: string, on: boolean) => onChange(on ? disabled.filter((n) => n !== name) : [...disabled, name]);
+  return (
+    <fieldset className="space-y-3">
+      <legend className="text-sm font-medium">Active probes</legend>
+      <p className="-mt-1 text-xs text-muted-foreground">
+        Ask each device directly what it is: once when it is first seen, and when you press Rescan. One device at a time.
+      </p>
+      {probes.map((p) => {
+        const unavailable = p.readiness === "unavailable";
+        return (
+          <label key={p.name} className={cn("flex items-start gap-2.5", unavailable ? "cursor-not-allowed" : "cursor-pointer")}>
+            <Checkbox
+              className="mt-0.5"
+              checked={!unavailable && !disabled.includes(p.name)}
+              disabled={unavailable}
+              onCheckedChange={(v) => toggle(p.name, v)}
+            />
+            <span>
+              <span className={cn("block text-sm font-medium", unavailable && "text-muted-foreground")}>{probeLabel(p.name)}</span>
+              {probeInfo[p.name] && <span className="block text-xs text-muted-foreground">{probeInfo[p.name].description}</span>}
+              {p.problem && (
+                <span className={cn("mt-1 block text-xs", unavailable ? "text-destructive" : "text-amber-700 dark:text-amber-400")}>
+                  {unavailable ? "Cannot run: " : "Limited: "}
+                  {p.problem}
+                </span>
+              )}
+            </span>
+          </label>
+        );
+      })}
+    </fieldset>
   );
 }

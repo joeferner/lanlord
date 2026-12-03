@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///usr/share/nmap/nmap.xsl" type="text/xsl"?>
+<!-- A made-up home router, in the shape of nmap 7.93's output for
+     `nmap -&#45;privileged -O -sV -&#45;version-light -n -&#45;max-retries 2 -&#45;host-timeout 240s -oX - 192.168.1.1`.
+     Long lists (scanned ports, fingerprints) are shortened. -->
+<nmaprun scanner="nmap" args="nmap -&#45;privileged -O -sV -&#45;version-light -n -&#45;max-retries 2 -&#45;host-timeout 240s -oX - 192.168.1.1" start="1767225600" startstr="Thu Jan  1 00:00:00 2026" version="7.93" xmloutputversion="1.05">
+<scaninfo type="syn" protocol="tcp" numservices="1000" services="1,3-4,6-7,9,13,17,19-26"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<hosthint><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="192.168.1.1" addrtype="ipv4"/>
+<address addr="02:00:00:00:00:01" addrtype="mac"/>
+<hostnames>
+</hostnames>
+</hosthint>
+<host starttime="1767225600" endtime="1767225645"><status state="up" reason="arp-response" reason_ttl="0"/>
+<address addr="192.168.1.1" addrtype="ipv4"/>
+<address addr="02:00:00:00:00:01" addrtype="mac"/>
+<hostnames>
+</hostnames>
+<ports><extraports state="closed" count="996">
+<extrareasons reason="reset" count="996" proto="tcp" ports="1,3-4,6-7,9,13,17,19-26"/>
+</extraports>
+<port protocol="tcp" portid="53"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="domain" product="dnsmasq" version="2.89" method="probed" conf="10"><cpe>cpe:/a:thekelleys:dnsmasq:2.89</cpe></service></port>
+<port protocol="tcp" portid="80"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="http" method="table" conf="3"/></port>
+<port protocol="tcp" portid="443"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="https" tunnel="ssl" method="table" conf="3"/></port>
+<port protocol="tcp" portid="5000"><state state="open" reason="syn-ack" reason_ttl="64"/><service name="upnp" product="MiniUPnP" version="2.3.3" extrainfo="UPnP 1.1" method="probed" conf="10"><cpe>cpe:/a:miniupnp_project:miniupnpd:2.3.3</cpe></service></port>
+</ports>
+<os><portused state="open" proto="tcp" portid="53"/>
+<portused state="closed" proto="tcp" portid="1"/>
+<portused state="closed" proto="udp" portid="40000"/>
+<osmatch name="Linux 4.15 - 5.8" accuracy="93" line="1">
+<osclass type="general purpose" vendor="Linux" osfamily="Linux" osgen="4.X" accuracy="93"><cpe>cpe:/o:linux:linux_kernel:4</cpe></osclass>
+<osclass type="general purpose" vendor="Linux" osfamily="Linux" osgen="5.X" accuracy="93"><cpe>cpe:/o:linux:linux_kernel:5</cpe></osclass>
+</osmatch>
+<osmatch name="Linux 5.4" accuracy="93" line="2">
+<osclass type="general purpose" vendor="Linux" osfamily="Linux" osgen="5.X" accuracy="93"><cpe>cpe:/o:linux:linux_kernel:5.4</cpe></osclass>
+</osmatch>
+<osmatch name="OpenWrt 21.02 (Linux 5.4)" accuracy="91" line="3">
+<osclass type="WAP" vendor="Linux" osfamily="Linux" osgen="5.X" accuracy="91"><cpe>cpe:/o:linux:linux_kernel:5.4</cpe></osclass>
+</osmatch>
+<osmatch name="Android 10" accuracy="88" line="4">
+<osclass type="phone" vendor="Google" osfamily="Android" osgen="10.X" accuracy="88"><cpe>cpe:/o:google:android:10</cpe></osclass>
+</osmatch>
+</os>
+<uptime seconds="0" lastboot="Thu Jan  1 00:00:45 2026"/>
+<distance value="1"/>
+<times srtt="2000" rttvar="2000" to="100000"/>
+</host>
+<runstats><finished time="1767225645" timestr="Thu Jan  1 00:00:45 2026" summary="Nmap done at Thu Jan  1 00:00:45 2026; 1 IP address (1 host up) scanned in 45.00 seconds" elapsed="45.00" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>

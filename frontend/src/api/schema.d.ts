@@ -265,8 +265,8 @@ export interface paths {
         put?: never;
         /**
          * Rescan a device
-         * @description Queues the device for its active probes (unless `active_probing_enabled`
-         *     is off) and fetches its UPnP descriptions again (unless `ssdp_enabled` is
+         * @description Queues the device for its active probes (those not in `disabled_probes`)
+         *     and fetches its UPnP descriptions again (unless `ssdp_enabled` is
          *     off), ahead of newly found devices. Probes run one device at a time, so
          *     this returns at once: poll `GET /devices/{id}/probes` until `state` is
          *     `idle`. A device already waiting is not queued twice.
@@ -462,6 +462,29 @@ export interface paths {
         head?: never;
         /** Update settings */
         patch: operations["update_settings"];
+        trace?: never;
+    };
+    "/api/v1/settings/probes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Active probes of this server
+         * @description Every active probe this server has (`nmap`, `snmp`, ...), with whether
+         *     it can run here and, if not or not fully, why (e.g. nmap is not
+         *     installed). Turn probes on and off with `disabled_probes` in the
+         *     settings. Empty while scanning is disabled in the configuration.
+         */
+        get: operations["get_probes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/stream": {
@@ -857,8 +880,9 @@ export interface components {
         /** @description A device's active probes: where it is in the queue and what they found. */
         DeviceProbes: {
             /**
-             * @description The probes this server runs, e.g. `nmap`. Empty if none are
-             *     installed: a rescan then only reads UPnP descriptions again.
+             * @description The probes this server can run, e.g. `nmap`, whether or not they are
+             *     turned off (`disabled_probes`). Empty if none can: a rescan then only
+             *     reads UPnP descriptions again.
              * @example [
              *       "nmap"
              *     ]
@@ -866,8 +890,8 @@ export interface components {
             available: string[];
             /**
              * @description Whether a rescan can be asked for: `false` if scanning is disabled in
-             *     the configuration, or there is nothing to do (active probing is off
-             *     or has no probes, and SSDP is off).
+             *     the configuration, or there is nothing to do (no probe that can run
+             *     is turned on, and SSDP is off).
              */
             rescan_enabled: boolean;
             /** @description The latest run of each probe, by probe name. */
@@ -1054,6 +1078,25 @@ export interface components {
             ports?: components["schemas"]["OpenPort"][];
             type_hint?: components["schemas"]["DeviceType"] | null;
         };
+        /** @description A probe this server has, for the settings page. */
+        ProbeInfo: {
+            /**
+             * @description Its name, as in `disabled_probes`.
+             * @example nmap
+             */
+            name: string;
+            /**
+             * @description Why it is `limited` or `unavailable`.
+             * @example nmap is not installed (`nmap` was not found on the PATH)
+             */
+            problem?: string | null;
+            readiness: components["schemas"]["ProbeReadiness"];
+        };
+        /**
+         * @description Whether a probe can run on this server.
+         * @enum {string}
+         */
+        ProbeReadiness: "ready" | "limited" | "unavailable";
         /** @description The latest run of one probe against a device. */
         ProbeResult: {
             /** @description Why the run failed; `null` if it worked. */
@@ -1237,12 +1280,6 @@ export interface components {
         /** @description Settings that can be changed while the app runs. */
         Settings: {
             /**
-             * @description Probe devices actively (nmap, SNMP, ...): once when a device is first
-             *     seen, and when someone asks for a rescan. Off: no probes run, and
-             *     rescans only read UPnP descriptions again.
-             */
-            active_probing_enabled: boolean;
-            /**
              * Format: int32
              * @description Minutes a watched device must be offline before a down alert. Devices
              *     can override it.
@@ -1261,6 +1298,18 @@ export interface components {
              *     systems (fingerprints).
              */
             dhcp_enabled: boolean;
+            /**
+             * @description Active probes that are turned off, by name (`nmap`, `snmp`). The
+             *     others probe each device once when it is first seen (or, for a probe
+             *     turned on later, after the next sweep), and when someone asks for a
+             *     rescan. nmap is off by default: port scans are noisy. With every probe off, rescans only read UPnP
+             *     descriptions again. Names of probes this server does not have are
+             *     kept as they are.
+             * @example [
+             *       "nmap"
+             *     ]
+             */
+            disabled_probes: string[];
             /**
              * Format: int32
              * @description Forget devices with only random/private MACs after this many days
@@ -1406,12 +1455,18 @@ export interface components {
         };
         /** @description Changes to the settings; omitted fields are left as they are. */
         UpdateSettings: {
-            active_probing_enabled?: boolean | null;
             /** Format: int32 */
             alert_down_grace_minutes?: number | null;
             alert_ignore_random_mac?: boolean | null;
             alert_new_devices?: boolean | null;
             dhcp_enabled?: boolean | null;
+            /**
+             * @description Replaces the list of probes that are turned off.
+             * @example [
+             *       "nmap"
+             *     ]
+             */
+            disabled_probes?: string[] | null;
             /** Format: int32 */
             forget_random_mac_days?: number | null;
             mdns_enabled?: boolean | null;
@@ -2491,6 +2546,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_probes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProbeInfo"][];
                 };
             };
         };

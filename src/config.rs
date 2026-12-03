@@ -41,10 +41,32 @@ pub struct Config {
     /// Optional router integration (names, static IPs, presence).
     #[serde(default)]
     pub router: RouterConfig,
-    /// The SNMP probe (an active probe; see the `active_probing_enabled`
-    /// setting).
+    /// The SNMP probe (an active probe; see the `disabled_probes` setting).
     #[serde(default)]
     pub snmp: SnmpConfig,
+    /// The nmap probe (an active probe; see the `disabled_probes` setting).
+    #[serde(default)]
+    pub nmap: NmapConfig,
+}
+
+/// The nmap probe: open ports, the services on them and an OS guess
+/// (`nmap -O -sV`). Needs the `nmap` program.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NmapConfig {
+    /// Run the probe.
+    pub enabled: bool,
+    /// The nmap program: a path, or a name looked up on the `PATH`.
+    pub path: PathBuf,
+}
+
+impl Default for NmapConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: "nmap".into(),
+        }
+    }
 }
 
 /// The SNMP probe: asks devices for their system description, name and,
@@ -338,6 +360,7 @@ impl Default for Config {
             oui: OuiConfig::default(),
             router: RouterConfig::default(),
             snmp: SnmpConfig::default(),
+            nmap: NmapConfig::default(),
         }
     }
 }
@@ -488,6 +511,22 @@ mod tests {
             assert!(!cfg.snmp.enabled);
             assert_eq!(cfg.snmp.community.expose(), "s3cret");
             assert!(!format!("{cfg:?}").contains("s3cret"));
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn nmap_config() {
+        figment::Jail::expect_with(|jail| {
+            let cfg = Config::load(None).unwrap();
+            assert!(cfg.nmap.enabled);
+            assert_eq!(cfg.nmap.path, Path::new("nmap"));
+
+            jail.set_env("LANLORD_NMAP__PATH", "/opt/nmap/bin/nmap");
+            jail.set_env("LANLORD_NMAP__ENABLED", "false");
+            let cfg = Config::load(None).unwrap();
+            assert!(!cfg.nmap.enabled);
+            assert_eq!(cfg.nmap.path, Path::new("/opt/nmap/bin/nmap"));
             Ok(())
         });
     }

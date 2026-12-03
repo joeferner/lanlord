@@ -69,13 +69,16 @@ RUN . /cross-env \
 # --- Runtime ---
 FROM debian:${DEBIAN}-slim
 COPY --from=build /lanlord /usr/local/bin/lanlord
-# ca-certificates: TLS to Postgres. The file capability lets the ARP sweep open
-# raw sockets without root; the container must still be granted NET_RAW
-# (Docker does by default; see the Helm chart) and must not set no_new_privs
-# (Kubernetes: allowPrivilegeEscalation must not be false).
+# ca-certificates: TLS to Postgres. nmap: the nmap probe; this stage is built
+# per target platform, so apt installs the build for its architecture and
+# Debian release. The file capability lets the ARP sweep open raw sockets
+# without root, and lanlord passes it on to nmap (OS detection); the container
+# must still be granted NET_RAW (Docker does by default; see the Helm chart)
+# and must not set no_new_privs (Kubernetes: allowPrivilegeEscalation must not
+# be false).
 RUN set -eux; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates libcap2-bin; \
+    apt-get install -y --no-install-recommends ca-certificates libcap2-bin nmap; \
     setcap cap_net_raw+ep /usr/local/bin/lanlord; \
     apt-get purge -y --auto-remove libcap2-bin; \
     rm -rf /var/lib/apt/lists/*; \

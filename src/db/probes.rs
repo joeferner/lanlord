@@ -191,8 +191,20 @@ impl Db {
     }
 }
 
+/// Probes in the order their fields count: what a device says about itself
+/// (SNMP) before what is guessed from how it answers (nmap). Others come
+/// after these, by name.
+const PROBE_PRIORITY: &[&str] = &["snmp", "nmap"];
+
+fn priority(probe: &str) -> usize {
+    PROBE_PRIORITY
+        .iter()
+        .position(|p| *p == probe)
+        .unwrap_or(PROBE_PRIORITY.len())
+}
+
 /// What a device's probes report, for the device list: per field, from the
-/// first probe (by name) that has it.
+/// first probe (in [`PROBE_PRIORITY`] order) that has it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct ProbeSummary {
     pub manufacturer: Option<String>,
@@ -278,7 +290,7 @@ impl Db {
         &self,
         only: Option<i64>,
     ) -> sqlx::Result<std::collections::HashMap<i64, ProbeSummary>> {
-        let rows: Vec<(i64, String, Option<String>)> = with_pool!(self, p => {
+        let mut rows: Vec<(i64, String, Option<String>)> = with_pool!(self, p => {
             sqlx::query_as(
                 "SELECT device_id, probe, fields FROM probe_results \
                  WHERE fields IS NOT NULL AND ($1 IS NULL OR device_id = $1) ORDER BY device_id, probe",
@@ -287,6 +299,7 @@ impl Db {
             .fetch_all(p)
             .await?
         });
+        rows.sort_by_key(|r| (r.0, priority(&r.1)));
         let mut out: std::collections::HashMap<i64, ProbeSummary> = Default::default();
         for (device_id, probe, fields) in rows {
             let Some(f) = fields.and_then(|f| {

@@ -10,6 +10,7 @@ export type MdnsService = components["schemas"]["MdnsService"];
 export type DhcpClient = components["schemas"]["DhcpClient"];
 export type DeviceProbes = components["schemas"]["DeviceProbes"];
 export type ProbeResult = components["schemas"]["ProbeResult"];
+export type ProbeInfo = components["schemas"]["ProbeInfo"];
 export type Location = components["schemas"]["Location"];
 export type CreateDevice = components["schemas"]["CreateDevice"];
 export type UpdateDevice = components["schemas"]["UpdateDevice"];

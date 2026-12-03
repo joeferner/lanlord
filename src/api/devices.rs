@@ -388,13 +388,14 @@ async fn get_device_dhcp(
 pub struct DeviceProbes {
     /// Where the device is in the probe queue.
     pub state: ProbeState,
-    /// The probes this server runs, e.g. `nmap`. Empty if none are
-    /// installed: a rescan then only reads UPnP descriptions again.
+    /// The probes this server can run, e.g. `nmap`, whether or not they are
+    /// turned off (`disabled_probes`). Empty if none can: a rescan then only
+    /// reads UPnP descriptions again.
     #[schema(example = json!(["nmap"]))]
     pub available: Vec<String>,
     /// Whether a rescan can be asked for: `false` if scanning is disabled in
-    /// the configuration, or there is nothing to do (active probing is off
-    /// or has no probes, and SSDP is off).
+    /// the configuration, or there is nothing to do (no probe that can run
+    /// is turned on, and SSDP is off).
     pub rescan_enabled: bool,
     /// The latest run of each probe, by probe name.
     pub results: Vec<ProbeResult>,
@@ -412,7 +413,7 @@ async fn device_probes(db: &Db, prober: &Prober, id: i64) -> ApiResult<DevicePro
 
 /// Whether a rescan would do anything: run probes or refetch UPnP descriptions.
 fn rescan_has_work(prober: &Prober, settings: &Settings) -> bool {
-    (settings.active_probing_enabled && !prober.probe_names().is_empty()) || settings.ssdp_enabled
+    !prober.enabled_probe_names(settings).is_empty() || settings.ssdp_enabled
 }
 
 /// Active probes of a device
@@ -442,8 +443,8 @@ async fn get_device_probes(
 
 /// Rescan a device
 ///
-/// Queues the device for its active probes (unless `active_probing_enabled`
-/// is off) and fetches its UPnP descriptions again (unless `ssdp_enabled` is
+/// Queues the device for its active probes (those not in `disabled_probes`)
+/// and fetches its UPnP descriptions again (unless `ssdp_enabled` is
 /// off), ahead of newly found devices. Probes run one device at a time, so
 /// this returns at once: poll `GET /devices/{id}/probes` until `state` is
 /// `idle`. A device already waiting is not queued twice.
@@ -471,7 +472,7 @@ async fn rescan_device(
     }
     if !rescan_has_work(&prober, &db.settings().await?) {
         return Err(ApiError::Conflict(
-            "nothing to rescan: active probing and UPnP (SSDP) are turned off in the settings"
+            "nothing to rescan: every active probe and UPnP (SSDP) are turned off in the settings"
                 .into(),
         ));
     }

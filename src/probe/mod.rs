@@ -13,11 +13,14 @@
 //! A failed run counts as a result. Rescans go to the front of the queue
 //! and also fetch the device's UPnP descriptions again. A device is queued
 //! at most once. The latest result of each probe is stored per device with
-//! its raw output. The `active_probing_enabled` setting turns probes off;
-//! rescans then only refetch UPnP descriptions.
+//! its raw output. The `disabled_probes` setting turns probes off one by
+//! one; with all of them off, rescans only refetch UPnP descriptions.
 //!
-//! A probe implements [`Probe`] and is passed to [`Prober::start`].
+//! A probe implements [`Probe`] and is passed to [`Prober::start`]. One that
+//! cannot run here (its program is missing, or the configuration turns it
+//! off) is passed as an [`Unavailable`], so the UI can say why.
 
+pub mod nmap;
 pub mod snmp;
 
 use std::{
@@ -55,6 +58,88 @@ pub trait Probe: Send + Sync {
     /// Probes `target`. An `Err` is stored as the run's error (keeping what an
     /// earlier run found), so make its message useful to a person.
     fn run<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>>;
+    /// Whether it can run on this server. Checked once, at startup.
+    fn readiness(&self) -> Readiness {
+        Readiness::Ready
+    }
+}
+
+/// Whether a probe can run on this server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Readiness {
+    Ready,
+    /// It runs, but finds less than it could; says why, e.g. no OS
+    /// detection without raw-socket rights.
+    Limited(String),
+    /// It never runs; says why, e.g. its program is not installed.
+    Unavailable(String),
+}
+
+impl Readiness {
+    pub fn usable(&self) -> bool {
+        !matches!(self, Readiness::Unavailable(_))
+    }
+
+    /// What keeps the probe from running fully, if anything.
+    pub fn problem(&self) -> Option<&str> {
+        match self {
+            Readiness::Ready => None,
+            Readiness::Limited(why) | Readiness::Unavailable(why) => Some(why),
+        }
+    }
+}
+
+/// A probe that cannot run here, listed so the UI can say why.
+pub struct Unavailable {
+    name: &'static str,
+    why: String,
+}
+
+impl Unavailable {
+    pub fn new(name: &'static str, why: impl Into<String>) -> Self {
+        Self {
+            name,
+            why: why.into(),
+        }
+    }
+}
+
+impl Probe for Unavailable {
+    fn name(&self) -> &'static str {
+        self.name
+    }
+
+    fn run<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>> {
+        Box::pin(async move { Err(anyhow::anyhow!("{}", self.why)) })
+    }
+
+    fn readiness(&self) -> Readiness {
+        Readiness::Unavailable(self.why.clone())
+    }
+}
+
+/// A probe this server has, for the settings page.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct ProbeInfo {
+    /// Its name, as in `disabled_probes`.
+    #[schema(example = "nmap")]
+    pub name: &'static str,
+    pub readiness: ProbeReadiness,
+    /// Why it is `limited` or `unavailable`.
+    #[schema(example = "nmap is not installed (`nmap` was not found on the PATH)")]
+    pub problem: Option<String>,
+}
+
+/// Whether a probe can run on this server.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ProbeReadiness {
+    /// It runs.
+    Ready,
+    /// It runs but finds less than it could (see `problem`).
+    Limited,
+    /// It cannot run here (see `problem`); turning it on does nothing.
+    Unavailable,
 }
 
 /// The device a probe runs against.
@@ -131,6 +216,7 @@ impl Default for Options {
 #[derive(Clone)]
 pub struct Prober {
     shared: Option<Arc<Shared>>,
+    /// Every probe, usable or not.
     probes: Arc<[Arc<dyn Probe>]>,
 }
 
@@ -178,23 +264,68 @@ impl Prober {
         };
         let worker = Worker {
             db,
-            probes: prober.probes.clone(),
+            probes: prober.usable().cloned().collect(),
             live,
             metrics,
             describer: Describer::new(),
             options,
         };
         tokio::spawn(worker.run(shared));
-        if !prober.probes.is_empty() {
-            let names: Vec<&str> = prober.probes.iter().map(|p| p.name()).collect();
+        let names: Vec<&str> = prober.usable().map(|p| p.name()).collect();
+        if !names.is_empty() {
             tracing::info!("active probes: {}", names.join(", "));
+        }
+        for probe in prober.probes.iter() {
+            match probe.readiness() {
+                Readiness::Ready => {}
+                Readiness::Limited(why) => tracing::warn!("{} probe: {why}", probe.name()),
+                Readiness::Unavailable(why) => {
+                    tracing::warn!("{} probe is not available: {why}", probe.name())
+                }
+            }
         }
         prober
     }
 
-    /// Names of the probes this server runs.
+    fn usable(&self) -> impl Iterator<Item = &Arc<dyn Probe>> {
+        self.probes.iter().filter(|p| p.readiness().usable())
+    }
+
+    /// Names of the probes this server can run, turned on or not.
     pub fn probe_names(&self) -> Vec<&'static str> {
-        self.probes.iter().map(|p| p.name()).collect()
+        self.usable().map(|p| p.name()).collect()
+    }
+
+    /// Names of the probes that run with these settings: usable and turned
+    /// on.
+    pub fn enabled_probe_names(&self, settings: &crate::db::Settings) -> Vec<&'static str> {
+        self.usable()
+            .map(|p| p.name())
+            .filter(|name| settings.probe_enabled(name))
+            .collect()
+    }
+
+    /// Every probe this server has, with whether it can run. Empty while
+    /// scanning is disabled.
+    pub fn probes(&self) -> Vec<ProbeInfo> {
+        if self.shared.is_none() {
+            return Vec::new();
+        }
+        self.probes
+            .iter()
+            .map(|p| {
+                let readiness = p.readiness();
+                ProbeInfo {
+                    name: p.name(),
+                    problem: readiness.problem().map(str::to_string),
+                    readiness: match readiness {
+                        Readiness::Ready => ProbeReadiness::Ready,
+                        Readiness::Limited(_) => ProbeReadiness::Limited,
+                        Readiness::Unavailable(_) => ProbeReadiness::Unavailable,
+                    },
+                }
+            })
+            .collect()
     }
 
     /// Whether rescans can be queued at all.
@@ -206,7 +337,7 @@ impl Prober {
     /// behind what is waiting. Devices already waiting are skipped.
     pub fn new_devices(&self, ids: &[i64]) {
         let Some(shared) = &self.shared else { return };
-        if self.probes.is_empty() || ids.is_empty() {
+        if self.usable().next().is_none() || ids.is_empty() {
             return;
         }
         let mut q = shared.queue.lock().unwrap();
@@ -228,6 +359,31 @@ impl Prober {
             tracing::warn!("probe queue is full: {dropped} devices are not probed for now");
         }
         shared.queued(&q);
+    }
+
+    /// Queues online devices that some probe that is turned on has never
+    /// run against: devices from before probing existed, or from before a
+    /// probe was added or turned on. Called after every sweep. Only probes
+    /// that are turned on count, so devices are not queued for nothing
+    /// every sweep.
+    pub async fn queue_unprobed(&self, db: &Db) {
+        if self.shared.is_none() || self.usable().next().is_none() {
+            return;
+        }
+        let result = async {
+            let settings = db.settings().await?;
+            let probes = self.enabled_probe_names(&settings);
+            db.devices_missing_probes(&probes).await
+        }
+        .await;
+        match result {
+            Ok(ids) if !ids.is_empty() => {
+                tracing::debug!("{} devices not probed yet: queued", ids.len());
+                self.new_devices(&ids);
+            }
+            Ok(_) => {}
+            Err(err) => tracing::warn!("cannot list devices not probed yet: {err}"),
+        }
     }
 
     /// Queues a rescan of a device ahead of new devices. A device already
@@ -350,13 +506,13 @@ impl Worker {
         };
         let settings = self.db.settings().await?;
         let mut worked = false;
-        if settings.active_probing_enabled {
-            let target = Target {
-                device_id: device.id,
-                ip,
-                macs: device.macs.clone(),
-            };
-            for probe in self.probes.iter() {
+        let target = Target {
+            device_id: device.id,
+            ip,
+            macs: device.macs.clone(),
+        };
+        for probe in self.probes.iter() {
+            if settings.probe_enabled(probe.name()) {
                 self.run_probe(probe.as_ref(), &target).await?;
                 worked = true;
             }

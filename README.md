@@ -237,10 +237,13 @@ before a probe was added) are queued too; a failed run counts, so they are not r
 Rescans go ahead of newly found devices and also read the device's UPnP descriptions again, whether or not they are
 due. The device page shows the latest result of each probe with its raw output; a failed run keeps what the run
 before found. `lanlord_probe_queue_depth` shows how many devices are waiting. Probes are off when scanning is
-(`scan.enabled = false`); turn them off alone in Settings (`active_probing_enabled`), and Rescan then only rereads
-UPnP descriptions.
+(`scan.enabled = false`). Settings turns each probe on and off (`disabled_probes`); SNMP is on and nmap off by
+default. A probe turned on later runs on every online device after the next sweep. With all of them off, Rescan
+only rereads UPnP descriptions. Settings also shows a probe that cannot run here, and why (nmap not installed, or turned
+off in the configuration); the log says so at startup.
 
-SNMP is the probe so far (nmap is planned). To write another, see
+There are two probes, SNMP and nmap; SNMP runs first. Where both report an OS or a device type, SNMP's (what the
+device says about itself) wins over nmap's (a guess from how it answers). To write another probe, see
 [CONTRIBUTING.md](CONTRIBUTING.md#adding-an-active-probe).
 
 #### SNMP
@@ -259,7 +262,31 @@ v2c (UDP port 161) with the read community `snmp.community` (default `public`), 
 
 These fill in the manufacturer, model and OS where UPnP, mDNS and DHCP said nothing. Devices without SNMP fail quickly
 (the port is refused) or after a few seconds (no answer, also what a wrong community looks like); the device page
-shows that as the run's error. v3 is not supported. Turn the probe off with `snmp.enabled = false`.
+shows that as the run's error. v3 is not supported. Turn the probe off in Settings, or for good with
+`snmp.enabled = false`.
+
+#### nmap
+
+lanlord runs `nmap -O -sV --version-light` against each device: nmap's 1000 most common TCP ports, the services and
+versions on the open ones, and a guess at the operating system. Light version detection finds the same products on
+home devices as the full set in about a third of the time; most devices take under a minute, and nmap gives up on one
+after 4 minutes. The device page shows the open ports, the best OS guesses and nmap's XML output. From the results:
+
+- The OS: the best guess when nmap is at least 95% sure of it and no other guess ties; otherwise the family the best
+  guesses agree on (`Linux`), if they are 85% likely. SNMP's and DHCP's OS come first.
+- The device type: a printer if TCP port 9100 (JetDirect) is open, or the device type of nmap's OS guess (router,
+  access point, printer, camera, ...) when it is at least 95% sure.
+
+nmap is a separate program. The container image includes it; elsewhere install it (`apt install nmap`) or point
+`nmap.path` at it. If it is missing, the probe does not run, and Settings and the startup log say why. OS detection
+needs raw sockets, like the ARP sweep: lanlord passes its own `NET_RAW` capability on to nmap, so nmap needs no
+capability of its own. Without it nmap still finds ports and services (by connecting to them, `-sT`) but guesses no
+OS, and Settings says so.
+
+nmap is **off by default**: port scans are what intrusion detection systems (including the ones built into some
+routers) look for, some devices log them, and scanning a whole network takes a while. Turn it on in Settings
+("Active probes"); after the next sweep it scans every online device, one at a time. `nmap.enabled = false` removes it
+for good.
 
 ### Connected to
 
@@ -420,6 +447,8 @@ environment variables. Nested keys use `__` in variable names.
 | `router.tls_verify` | `LANLORD_ROUTER__TLS_VERIFY`| `false` (routers use self-signed certificates)               |
 | `snmp.enabled`      | `LANLORD_SNMP__ENABLED`     | `true` (see [SNMP](#snmp))                                   |
 | `snmp.community`    | `LANLORD_SNMP__COMMUNITY`   | `public`                                                     |
+| `nmap.enabled`      | `LANLORD_NMAP__ENABLED`     | `true` (see [nmap](#nmap))                                   |
+| `nmap.path`         | `LANLORD_NMAP__PATH`        | `nmap` (looked up on the `PATH`)                             |
 
 `database_password` needs no URL escaping, so it can hold `@`, `/`, `:` or `%`. It is ignored (with a warning) for
 SQLite.
@@ -483,7 +512,7 @@ src/
   ssdp/         SSDP listener and search, UPnP device descriptions
   mdns/         mDNS listener and queries, names and models from DNS-SD records
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
-  probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe
+  probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe; nmap/: nmap probe
   retention.rs  hourly pruning of old history and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -491,7 +520,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv; demo_seed: made-up network for screenshots
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP, probe-queue and SNMP (against a fake agent) tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP, probe-queue, SNMP (against a fake agent) and nmap (against a fake nmap script) tests
 charts/lanlord/ Helm chart
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart), release and screenshot workflows
