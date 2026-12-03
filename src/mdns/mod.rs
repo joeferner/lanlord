@@ -14,7 +14,9 @@
 //! sender is taken to be the device. Senders lanlord has not seen yet are
 //! skipped until a later packet. Goodbyes (TTL 0) are ignored: devices send
 //! them when they sleep and come back. Unchanged records are written at most
-//! every 10 minutes. The `mdns_enabled` setting turns all of it off.
+//! every 10 minutes. Every packet from the subnet is also a passive sighting
+//! of its sender (see [`crate::presence`]). The `mdns_enabled` setting turns
+//! all of it off.
 
 pub mod info;
 pub mod packet;
@@ -36,6 +38,7 @@ use crate::{
     db::{Db, MdnsServiceSeen},
     live::{Live, Topic},
     metrics::Metrics,
+    presence::{Presence, Sighting, Source},
     scan::{net::Target, resolve::MacResolver},
 };
 
@@ -80,9 +83,15 @@ impl Mdns {
     }
 
     /// Starts listening on the scan interface (see [`ScanConfig`]).
-    pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) -> Self {
+    pub fn start(
+        db: Db,
+        cfg: ScanConfig,
+        live: Live,
+        metrics: Metrics,
+        presence: Presence,
+    ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(db, cfg, live, metrics, rx));
+        tokio::spawn(run(db, cfg, live, metrics, presence, rx));
         Self { query: Some(tx) }
     }
 
@@ -105,6 +114,7 @@ async fn run(
     cfg: ScanConfig,
     live: Live,
     metrics: Metrics,
+    presence: Presence,
     mut query_rx: mpsc::UnboundedReceiver<()>,
 ) {
     let target = loop {
@@ -123,6 +133,7 @@ async fn run(
         Interpreter::new(cidr),
         Recorder::new(db.clone(), live).with_resolver(MacResolver::arp(target.clone())),
         db.clone(),
+        presence,
         rx,
     ));
 
@@ -503,6 +514,7 @@ async fn record_loop(
     mut interpreter: Interpreter,
     mut recorder: Recorder,
     db: Db,
+    presence: Presence,
     mut rx: mpsc::Receiver<Received>,
 ) {
     let mut enabled = (true, Instant::now() - Duration::from_secs(3600));
@@ -516,6 +528,7 @@ async fn record_loop(
         if !enabled.0 {
             continue;
         }
+        presence.sighted(Sighting::from_ip(Source::Mdns, p.from));
         let observations = interpreter.interpret(p.from, &p.records);
         if let Err(err) = recorder.record(&observations).await {
             tracing::warn!("mDNS: cannot record what {} said: {err:#}", p.from);

@@ -6,6 +6,9 @@
 //! router is polled alongside each sweep: its online clients count as seen,
 //! and its names and DHCP reservations are applied. The API can ask for a
 //! sweep right away and read the status of the last one.
+//!
+//! The ARP socket stays open between sweeps (see [`arp::Listener`]): ARP
+//! traffic in between counts as passive sightings (see [`crate::presence`]).
 
 pub mod arp;
 pub mod net;
@@ -13,7 +16,7 @@ pub mod resolve;
 
 use std::{
     collections::HashSet,
-    sync::{Arc, RwLock},
+    sync::{Arc, Mutex, RwLock},
     time::Instant,
 };
 
@@ -29,6 +32,7 @@ use crate::{
     live::{Live, Topic},
     mdns::Mdns,
     metrics::{Metrics, SweepCounts},
+    presence::Presence,
     probe::Prober,
     router::{RouterIntegration, RouterSnapshot},
     ssdp::Ssdp,
@@ -134,6 +138,7 @@ impl Scanner {
         metrics: Metrics,
         alerter: Alerter,
         prober: Prober,
+        presence: Presence,
     ) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
@@ -170,6 +175,8 @@ impl Scanner {
             metrics,
             alerter,
             prober,
+            presence,
+            listener: Mutex::new(None),
         };
         tokio::spawn(run(ctx, rx));
         scanner
@@ -234,6 +241,9 @@ struct Ctx {
     metrics: Metrics,
     alerter: Alerter,
     prober: Prober,
+    presence: Presence,
+    /// The ARP listener, opened by the first sweep and kept open.
+    listener: Mutex<Option<Arc<arp::Listener>>>,
 }
 
 async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
@@ -358,9 +368,10 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         s.cidr = Some(target.cidr.to_string());
     }
     let cidr = target.cidr;
+    let listener = listener(ctx, target).await?;
     // The router is asked while the ARP sweep runs.
     let (found, snapshot) = tokio::join!(
-        tokio::task::spawn_blocking(move || arp::sweep(&target, &arp::SweepOptions::default())),
+        tokio::task::spawn_blocking(move || listener.sweep(&arp::SweepOptions::default())),
         poll_router(ctx),
     );
     let found = found??;
@@ -396,9 +407,15 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
 
     let settings = db.settings().await?;
     let now = Utc::now();
-    let outcome = db
-        .apply_sweep(&hosts, now, settings.offline_after_sweeps)
-        .await?;
+    let outcome = {
+        let _writing = ctx.presence.hold_writes().await;
+        db.apply_sweep(&hosts, now, settings.offline_after_sweeps)
+            .await?
+    };
+    if outcome.went_offline > 0 {
+        // So that their next sighting is not held back as a repeat.
+        ctx.presence.forget_recent();
+    }
     // New devices may have sent DHCP messages before the sweep found them.
     if !outcome.new_device_ids.is_empty() {
         db.sync_dhcp_names(None).await?;
@@ -426,6 +443,38 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         }
     }
     Ok((hosts.len() as u32, outcome))
+}
+
+/// The ARP listener on `target`: the open one, or a new one if there is none
+/// yet or the interface, address or subnet changed.
+async fn listener(ctx: &Ctx, target: net::Target) -> anyhow::Result<Arc<arp::Listener>> {
+    let same = |t: &net::Target| {
+        t.interface.name == target.interface.name
+            && t.mac == target.mac
+            && t.ip == target.ip
+            && t.cidr == target.cidr
+    };
+    let old = {
+        let mut current = ctx.listener.lock().unwrap();
+        match current.as_ref() {
+            Some(l) if same(l.target()) => return Ok(l.clone()),
+            _ => current.take(),
+        }
+    };
+    let on_sighting = ctx.presence.arp_callback();
+    let listener = tokio::task::spawn_blocking(move || {
+        drop(old); // stops its thread (blocking, briefly)
+        arp::Listener::open(&target, on_sighting)
+    })
+    .await??;
+    tracing::info!(
+        "ARP: listening on {} ({})",
+        listener.target().interface.name,
+        listener.target().cidr
+    );
+    let listener = Arc::new(listener);
+    *ctx.listener.lock().unwrap() = Some(listener.clone());
+    Ok(listener)
 }
 
 /// Polls the router, if there is one, and records the result in the status.

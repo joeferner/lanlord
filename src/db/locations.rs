@@ -2,7 +2,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 
 /// A place a device lives in (e.g. "Living room", "Office").
 #[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
@@ -71,7 +71,7 @@ impl Db {
     /// Returns `false` if it did not exist.
     pub async fn delete_location(&self, id: i64) -> sqlx::Result<bool> {
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             // Explicit so that `updated_at` changes too (ON DELETE SET NULL would not).
             sqlx::query("UPDATE devices SET location_id = NULL, updated_at = $1 WHERE location_id = $2")
                 .bind(Utc::now())

@@ -308,3 +308,285 @@ async fn id_of(db: &Db, mac: &str) -> Option<i64> {
         .find(|d| d.macs.iter().any(|m| m == mac))
         .map(|d| d.id)
 }
+
+mod sightings {
+    use std::{
+        net::Ipv4Addr,
+        sync::{Arc, LazyLock},
+    };
+
+    use chrono::{Duration, Utc};
+    use lanlord::{
+        alerts::Alerter,
+        db::{Db, EventFilter, EventKind, NewDevice, SightingOutcome},
+        live::Live,
+        metrics::Metrics,
+        oui::Oui,
+        presence::{Sighting, Source, Tracker},
+        probe::Prober,
+        scan::resolve::MacResolver,
+    };
+
+    use super::{db, host};
+
+    static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
+
+    fn tracker(db: &Db, resolver: MacResolver) -> Tracker {
+        Tracker::new(
+            db.clone(),
+            Live::new(),
+            Metrics::new(),
+            Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+            Prober::disabled(),
+            resolver,
+        )
+    }
+
+    async fn kinds(db: &Db) -> Vec<EventKind> {
+        db.list_events(&EventFilter {
+            limit: 100,
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .iter()
+        .map(|e| e.kind)
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn unknown_macs_are_created_only_when_allowed() {
+        let db = db().await;
+        let now = Utc::now();
+        let out = db
+            .apply_sighting("aa:00:00:00:00:01", Some("10.0.0.5"), now, false)
+            .await
+            .unwrap();
+        assert_eq!(out, SightingOutcome::default());
+        let out = db
+            .apply_sighting("aa:00:00:00:00:01", None, now, true)
+            .await
+            .unwrap();
+        assert_eq!(out.device_id, None, "no device without an address");
+        assert!(db.list_devices().await.unwrap().is_empty());
+
+        let out = db
+            .apply_sighting("aa:00:00:00:00:01", Some("10.0.0.5"), now, true)
+            .await
+            .unwrap();
+        assert!(out.new && out.device_id.is_some());
+        let d = db
+            .get_device(out.device_id.unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(d.online);
+        assert_eq!(d.ip.as_deref(), Some("10.0.0.5"));
+        assert_eq!(kinds(&db).await, [EventKind::New]);
+    }
+
+    #[tokio::test]
+    async fn a_sighting_brings_a_device_back_and_resets_misses() {
+        let db = db().await;
+        let mac = "aa:00:00:00:00:02";
+        let t0 = Utc::now() - Duration::hours(1);
+        db.apply_sweep(&[host(mac, "10.0.0.5")], t0, 2)
+            .await
+            .unwrap();
+        let id = db.list_devices().await.unwrap()[0].id;
+        for i in 1..=2 {
+            db.apply_sweep(&[], t0 + Duration::minutes(5 * i), 2)
+                .await
+                .unwrap();
+        }
+        assert!(!db.get_device(id).await.unwrap().unwrap().online);
+
+        // Seen without an address (a DHCP DISCOVER): back online, IP kept.
+        let t1 = t0 + Duration::minutes(12);
+        let out = db.apply_sighting(mac, None, t1, false).await.unwrap();
+        assert_eq!(
+            out,
+            SightingOutcome {
+                device_id: Some(id),
+                new: false,
+                came_online: true,
+                ip_changed: false
+            }
+        );
+        let d = db.get_device(id).await.unwrap().unwrap();
+        assert!(d.online);
+        assert_eq!(d.ip.as_deref(), Some("10.0.0.5"));
+        assert_eq!(d.last_seen.unwrap().timestamp(), t1.timestamp());
+
+        // The miss count started over: one missed sweep keeps it online.
+        let out = db
+            .apply_sweep(&[], t1 + Duration::minutes(1), 2)
+            .await
+            .unwrap();
+        assert_eq!(out.went_offline, 0);
+        let out = db
+            .apply_sighting(mac, None, t1 + Duration::minutes(2), false)
+            .await
+            .unwrap();
+        assert!(!out.came_online);
+        let out = db
+            .apply_sweep(&[], t1 + Duration::minutes(3), 2)
+            .await
+            .unwrap();
+        assert_eq!(out.went_offline, 0, "the sighting reset the count again");
+
+        // A new address is recorded.
+        let out = db
+            .apply_sighting(mac, Some("10.0.0.9"), t1 + Duration::minutes(4), false)
+            .await
+            .unwrap();
+        assert!(out.ip_changed);
+        assert_eq!(
+            db.get_device(id).await.unwrap().unwrap().ip.as_deref(),
+            Some("10.0.0.9")
+        );
+        assert_eq!(
+            kinds(&db).await,
+            [
+                EventKind::IpChange,
+                EventKind::Online,
+                EventKind::Offline,
+                EventKind::New
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sighting_of_a_manual_device_sets_first_seen() {
+        let db = db().await;
+        let d = db
+            .create_device(NewDevice {
+                macs: vec!["aa:00:00:00:00:03".into()],
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let out = db
+            .apply_sighting("aa:00:00:00:00:03", None, Utc::now(), false)
+            .await
+            .unwrap();
+        assert!(out.came_online);
+        assert!(
+            db.get_device(d.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .first_seen
+                .is_some()
+        );
+    }
+
+    #[tokio::test]
+    async fn tracker_creates_from_arp_only() {
+        let db = db().await;
+        let mut t = tracker(&db, MacResolver::stored());
+        let ip = Ipv4Addr::new(10, 0, 0, 7);
+        let out = t
+            .handle(&Sighting::dhcp("AA:00:00:00:00:04", Some(ip)))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(out.device_id, None);
+        assert!(db.list_devices().await.unwrap().is_empty());
+
+        let out = t
+            .handle(&Sighting::arp("aa:00:00:00:00:05", ip))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(out.new);
+        let d = db
+            .get_device(out.device_id.unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(d.macs, ["aa:00:00:00:00:05"]);
+    }
+
+    #[tokio::test]
+    async fn tracker_holds_back_repeats_but_not_address_changes() {
+        let db = db().await;
+        let mut t = tracker(&db, MacResolver::stored());
+        let mac = "aa:00:00:00:00:06";
+        let a = Ipv4Addr::new(10, 0, 0, 8);
+        assert!(t.handle(&Sighting::arp(mac, a)).await.unwrap().is_some());
+        assert_eq!(t.handle(&Sighting::arp(mac, a)).await.unwrap(), None);
+        assert_eq!(
+            t.handle(&Sighting::dhcp(mac, None)).await.unwrap(),
+            None,
+            "no address: a repeat"
+        );
+        let b = Ipv4Addr::new(10, 0, 0, 9);
+        let out = t.handle(&Sighting::arp(mac, b)).await.unwrap().unwrap();
+        assert!(out.ip_changed);
+    }
+
+    #[tokio::test]
+    async fn tracker_resolves_mdns_and_ssdp_senders_without_moving_them() {
+        let db = db().await;
+        let mac = "aa:00:00:00:00:07";
+        let t0 = Utc::now() - Duration::hours(1);
+        db.apply_sweep(&[host(mac, "10.0.0.5")], t0, 1)
+            .await
+            .unwrap();
+        db.apply_sweep(&[], t0 + Duration::minutes(5), 1)
+            .await
+            .unwrap();
+        let id = db.list_devices().await.unwrap()[0].id;
+        assert!(!db.get_device(id).await.unwrap().unwrap().online);
+
+        // The device now answers for another address than the stored one.
+        let now_at = Ipv4Addr::new(10, 0, 0, 20);
+        let mut t = tracker(&db, MacResolver::fixed([(now_at, mac.to_string())]));
+        let unknown = Ipv4Addr::new(10, 0, 0, 21);
+        assert_eq!(
+            t.handle(&Sighting::from_ip(Source::Ssdp, unknown))
+                .await
+                .unwrap(),
+            None
+        );
+        let out = t
+            .handle(&Sighting::from_ip(Source::Mdns, now_at))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(out.came_online && !out.ip_changed);
+        let d = db.get_device(id).await.unwrap().unwrap();
+        assert!(d.online);
+        assert_eq!(
+            d.ip.as_deref(),
+            Some("10.0.0.5"),
+            "only ARP and DHCP move it"
+        );
+        assert_eq!(
+            t.handle(&Sighting::from_ip(Source::Ssdp, now_at))
+                .await
+                .unwrap(),
+            None,
+            "the same address within a minute is a repeat"
+        );
+    }
+
+    #[tokio::test]
+    async fn tracker_follows_the_setting() {
+        let db = db().await;
+        let mut s = db.settings().await.unwrap();
+        s.passive_presence_enabled = false;
+        db.save_settings(&s).await.unwrap();
+        let mut t = tracker(&db, MacResolver::stored());
+        let out = t
+            .handle(&Sighting::arp(
+                "aa:00:00:00:00:08",
+                Ipv4Addr::new(10, 0, 0, 2),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(out, None);
+        assert!(db.list_devices().await.unwrap().is_empty());
+    }
+}

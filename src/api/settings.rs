@@ -65,6 +65,7 @@ pub struct UpdateSettings {
     ssdp_enabled: Option<bool>,
     mdns_enabled: Option<bool>,
     dhcp_enabled: Option<bool>,
+    passive_presence_enabled: Option<bool>,
     /// Replaces the list of probes that are turned off.
     #[schema(example = json!(["nmap"]))]
     disabled_probes: Option<Vec<String>>,
@@ -119,6 +120,9 @@ async fn update_settings(
     }
     if let Some(v) = req.dhcp_enabled {
         settings.dhcp_enabled = v;
+    }
+    if let Some(v) = req.passive_presence_enabled {
+        settings.passive_presence_enabled = v;
     }
     if let Some(mut v) = req.disabled_probes {
         v.sort();

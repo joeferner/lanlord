@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 
 /// Automatic name sources, best first.
 /// Probes (`snmp`) name devices by the name they report for themselves.
@@ -54,7 +54,7 @@ impl Db {
     ) -> sqlx::Result<RouterOutcome> {
         let mut out = RouterOutcome::default();
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             for (mac, name) in names {
                 sqlx::query(
                     "INSERT INTO mac_names (mac, source, name, updated_at) \
@@ -127,7 +127,7 @@ impl Db {
             return Ok(0);
         }
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             let rows: Vec<(String, i64, Option<i64>, Option<String>)> = sqlx::query_as(
                 "SELECT m.mac, d.id, d.connected_to_id, d.connected_source \
                  FROM device_macs m JOIN devices d ON d.id = m.device_id",
@@ -190,7 +190,7 @@ impl Db {
     pub async fn refresh_auto_names(&self, only: Option<i64>) -> sqlx::Result<u32> {
         let now = Utc::now();
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             let rows: Vec<Candidate> = sqlx::query_as(
                 "SELECT d.id, d.name, d.name_source, n.source AS cand_source, n.name AS cand_name \
                  FROM devices d \

@@ -33,7 +33,9 @@ helm lint --strict charts/lanlord         # if you changed the chart
 
 ### On Postgres
 
-All database code is written once for SQLite and Postgres, so test both when you touch `src/db/` or migrations. The
+All database code is written once for SQLite and Postgres, so test both when you touch `src/db/` or migrations. Open
+transactions with `p.begin_write()`, not `p.begin()`: on SQLite a transaction that reads before it writes fails
+with "database is locked" when another write lands in between. The
 integration tests use Postgres when `LANLORD_TEST_DATABASE_URL` is set. They **delete every row** in that database and
 share it, so give them their own database (`compose.yaml` creates `lanlord_test`) and run them one at a time:
 

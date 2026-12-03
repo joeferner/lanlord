@@ -782,6 +782,7 @@ async fn main() -> anyhow::Result<()> {
         ssdp_enabled: false,
         mdns_enabled: false,
         dhcp_enabled: false,
+        passive_presence_enabled: false,
         ..Settings::default()
     };
     db.save_settings(&settings).await?;

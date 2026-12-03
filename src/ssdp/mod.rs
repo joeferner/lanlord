@@ -14,7 +14,9 @@
 //! address); senders lanlord has not seen yet are skipped until a later
 //! announcement or search. Descriptions are fetched only from the sender's
 //! own address, so a spoofed `LOCATION` cannot make lanlord fetch other URLs.
-//! The `ssdp_enabled` setting turns all of it off.
+//! Every announcement and search answer is also a passive sighting of its
+//! sender (see [`crate::presence`]). The `ssdp_enabled` setting turns all
+//! of it off.
 
 pub mod description;
 pub mod message;
@@ -34,6 +36,7 @@ use crate::{
     db::{Db, UpnpFetch},
     live::{Live, Topic},
     metrics::Metrics,
+    presence::{Presence, Sighting, Source},
     scan::{net::Target, resolve::MacResolver},
 };
 
@@ -65,9 +68,15 @@ impl Ssdp {
     }
 
     /// Starts listening on the scan interface (see [`ScanConfig`]).
-    pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) -> Self {
+    pub fn start(
+        db: Db,
+        cfg: ScanConfig,
+        live: Live,
+        metrics: Metrics,
+        presence: Presence,
+    ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(db, cfg, live, metrics, rx));
+        tokio::spawn(run(db, cfg, live, metrics, presence, rx));
         Self { search: Some(tx) }
     }
 
@@ -84,6 +93,7 @@ async fn run(
     cfg: ScanConfig,
     live: Live,
     metrics: Metrics,
+    presence: Presence,
     mut search_rx: mpsc::UnboundedReceiver<()>,
 ) {
     // The interface to listen on; retried until it is there.
@@ -103,6 +113,7 @@ async fn run(
         Recorder::new(db.clone(), live, metrics.clone())
             .with_resolver(MacResolver::arp(target.clone())),
         db,
+        presence,
         ann_rx,
     ));
 
@@ -218,7 +229,12 @@ async fn search(
     Ok(())
 }
 
-async fn record_loop(mut recorder: Recorder, db: Db, mut rx: mpsc::Receiver<Announcement>) {
+async fn record_loop(
+    mut recorder: Recorder,
+    db: Db,
+    presence: Presence,
+    mut rx: mpsc::Receiver<Announcement>,
+) {
     // The setting is read at most every 30 s, not per packet.
     let mut enabled = (true, Instant::now() - Duration::from_secs(3600));
     while let Some(a) = rx.recv().await {
@@ -231,6 +247,7 @@ async fn record_loop(mut recorder: Recorder, db: Db, mut rx: mpsc::Receiver<Anno
         if !enabled.0 {
             continue;
         }
+        presence.sighted(Sighting::from_ip(Source::Ssdp, a.from));
         if let Err(err) = recorder.record(&a).await {
             tracing::warn!("SSDP: cannot record announcement from {}: {err:#}", a.from);
         }

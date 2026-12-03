@@ -51,6 +51,11 @@ struct ChangeLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct SightingLabels {
+    source: &'static str,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct AlertLabels {
     /// Channel kind: `ntfy`, `gotify`.
     channel: &'static str,
@@ -93,6 +98,7 @@ struct Inner {
     dhcp_messages: Counter,
     probe_queue_depth: Gauge,
     probe_runs: Family<ProbeLabels, Counter>,
+    sightings: Family<SightingLabels, Counter>,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -122,6 +128,7 @@ impl Metrics {
         let dhcp_messages = Counter::default();
         let probe_queue_depth = Gauge::default();
         let probe_runs = Family::<ProbeLabels, Counter>::default();
+        let sightings = Family::<SightingLabels, Counter>::default();
 
         registry.register(
             "build",
@@ -146,7 +153,7 @@ impl Metrics {
         );
         registry.register(
             "new_devices",
-            "Devices discovered by sweeps",
+            "Devices discovered, by sweeps or between them",
             new_devices.clone(),
         );
         registry.register(
@@ -199,6 +206,12 @@ impl Metrics {
             "Active probe runs, by probe and result",
             probe_runs.clone(),
         );
+        registry.register(
+            "sightings",
+            "Passive sightings of devices between sweeps that were applied, by source \
+             (arp, dhcp, mdns, ssdp); repeats within a minute are not counted",
+            sightings.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -218,6 +231,7 @@ impl Metrics {
                 dhcp_messages,
                 probe_queue_depth,
                 probe_runs,
+                sightings,
                 scrape: Mutex::new(()),
             }),
         }
@@ -244,6 +258,20 @@ impl Metrics {
             None => "error",
         };
         m.scans.get_or_create(&ScanLabels { result }).inc();
+    }
+
+    /// Counts one passive sighting from `source`, and what it changed.
+    pub fn record_sighting(&self, source: &'static str, new: bool, came_online: bool) {
+        let m = &self.inner;
+        m.sightings.get_or_create(&SightingLabels { source }).inc();
+        if new {
+            m.new_devices.inc();
+        }
+        if came_online {
+            m.presence_changes
+                .get_or_create(&ChangeLabels { change: "online" })
+                .inc();
+        }
     }
 
     /// Counts one alert message sent to a channel of this kind.

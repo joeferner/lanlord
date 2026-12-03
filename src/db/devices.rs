@@ -7,7 +7,7 @@ use utoipa::ToSchema;
 use crate::device_type::DeviceType;
 
 use super::{
-    Db,
+    BeginWrite, Db,
     tags::{prune_unused_tags, set_device_tags},
     with_pool,
 };
@@ -361,7 +361,7 @@ impl Db {
     pub async fn create_device(&self, new: NewDevice) -> sqlx::Result<Device> {
         let now = Utc::now();
         let id: i64 = with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
                  known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source, \
@@ -403,7 +403,7 @@ impl Db {
     pub async fn update_device(&self, id: i64, c: DeviceChanges) -> sqlx::Result<Option<Device>> {
         let now = Utc::now();
         let affected = with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             // Unwatching forgets a sent down alert: no "back up" alert follows.
             let affected = sqlx::query(
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
@@ -512,7 +512,7 @@ impl Db {
     /// Deletes a device and its MACs. Returns `false` if it did not exist.
     pub async fn delete_device(&self, id: i64) -> sqlx::Result<bool> {
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             sqlx::query("DELETE FROM device_macs WHERE device_id = $1").bind(id).execute(&mut *tx).await?;
             let res = sqlx::query("DELETE FROM devices WHERE id = $1").bind(id).execute(&mut *tx).await?;
             prune_unused_tags!(tx);

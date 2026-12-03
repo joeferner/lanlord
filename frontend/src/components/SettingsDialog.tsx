@@ -38,6 +38,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [ssdp, setSsdp] = useState(settings.ssdp_enabled);
   const [mdns, setMdns] = useState(settings.mdns_enabled);
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
+  const [passive, setPassive] = useState(settings.passive_presence_enabled);
   const [disabledProbes, setDisabledProbes] = useState(settings.disabled_probes);
 
   const submit = handled(async (e: FormEvent) => {
@@ -50,6 +51,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       ssdp_enabled: ssdp,
       mdns_enabled: mdns,
       dhcp_enabled: dhcp,
+      passive_presence_enabled: passive,
       disabled_probes: disabledProbes,
     });
     onDone();
@@ -72,6 +74,16 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           </p>
         )}
       </div>
+      <label className="flex cursor-pointer items-start gap-2.5">
+        <Checkbox className="mt-0.5" checked={passive} onCheckedChange={(v) => setPassive(v)} />
+        <span>
+          <span className="block text-sm font-medium">Notice devices between scans</span>
+          <span className="block text-xs text-muted-foreground">
+            Counts the ARP, DHCP, Bonjour and UPnP traffic devices send as a sighting: a device that sleeps through scans stays
+            online, one that comes back shows up at once, and new devices appear before the next scan.
+          </span>
+        </span>
+      </label>
       <div className="space-y-1.5">
         <Label htmlFor="retention">Keep history for (days)</Label>
         <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />

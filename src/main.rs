@@ -14,6 +14,7 @@ use lanlord::{
     mdns::Mdns,
     metrics::Metrics,
     oui::Oui,
+    presence::Presence,
     probe::{Probe, Prober, Unavailable, nmap::NmapProbe, snmp::SnmpProbe},
     router,
     scan::{Discovery, Scanner},
@@ -75,26 +76,6 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if let Some(r) = &router {
         tracing::info!("router integration: {}", r.kind());
     }
-    let discovery = Discovery {
-        ssdp: Ssdp::start(
-            db.clone(),
-            config.scan.clone(),
-            live.clone(),
-            metrics.clone(),
-        ),
-        mdns: Mdns::start(
-            db.clone(),
-            config.scan.clone(),
-            live.clone(),
-            metrics.clone(),
-        ),
-    };
-    lanlord::dhcp::start(
-        db.clone(),
-        config.scan.clone(),
-        live.clone(),
-        metrics.clone(),
-    );
     // Probes go out on the network like sweeps do: off along with scanning.
     let prober = if config.scan.enabled {
         let probes = probes(&config).await;
@@ -102,6 +83,37 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     } else {
         Prober::disabled()
     };
+    let presence = Presence::start(
+        db.clone(),
+        config.scan.clone(),
+        live.clone(),
+        metrics.clone(),
+        alerter.clone(),
+        prober.clone(),
+    );
+    let discovery = Discovery {
+        ssdp: Ssdp::start(
+            db.clone(),
+            config.scan.clone(),
+            live.clone(),
+            metrics.clone(),
+            presence.clone(),
+        ),
+        mdns: Mdns::start(
+            db.clone(),
+            config.scan.clone(),
+            live.clone(),
+            metrics.clone(),
+            presence.clone(),
+        ),
+    };
+    lanlord::dhcp::start(
+        db.clone(),
+        config.scan.clone(),
+        live.clone(),
+        metrics.clone(),
+        presence.clone(),
+    );
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
@@ -111,6 +123,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         metrics.clone(),
         alerter.clone(),
         prober.clone(),
+        presence,
     );
     lanlord::retention::start(db.clone(), live.clone());
     let auth = Auth::new(&config.auth, db.clone())?;

@@ -14,7 +14,9 @@
 //!
 //! What is used: the host name (option 12; the `dhcp` name candidate, after
 //! the router's), and the vendor class (60) and parameter request list (55),
-//! which identify the DHCP client and so the operating system. The
+//! which identify the DHCP client and so the operating system. Each
+//! DISCOVER, REQUEST and INFORM is also a passive sighting of the device
+//! (see [`crate::presence`]); a REQUEST gives its address. The
 //! `dhcp_enabled` setting turns it off.
 
 pub mod fingerprint;
@@ -36,6 +38,7 @@ use crate::{
     db::Db,
     live::{Live, Topic},
     metrics::Metrics,
+    presence::{Presence, Sighting},
     scan::net::Target,
 };
 
@@ -45,11 +48,11 @@ use packet::ClientMessage;
 const REWRITE_AFTER: Duration = Duration::from_secs(600);
 
 /// Starts listening on the scan interface (see [`ScanConfig`]).
-pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) {
-    tokio::spawn(run(db, cfg, live, metrics));
+pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, presence: Presence) {
+    tokio::spawn(run(db, cfg, live, metrics, presence));
 }
 
-async fn run(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) {
+async fn run(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, presence: Presence) {
     let target = loop {
         let cfg = cfg.clone();
         match tokio::task::spawn_blocking(move || Target::resolve(&cfg)).await {
@@ -90,9 +93,26 @@ async fn run(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics) {
         if !enabled.0 {
             continue;
         }
+        if let Some(s) = sighting(&m) {
+            presence.sighted(s);
+        }
         if let Err(err) = recorder.record(&m).await {
             tracing::warn!("DHCP: cannot record a message from {}: {err:#}", m.mac);
         }
+    }
+}
+
+/// The sighting a message is: DISCOVER, REQUEST and INFORM come from a
+/// device that is there (DECLINE and RELEASE do not count). Only a REQUEST's
+/// address (option 50, or `ciaddr` when renewing) is the device's own.
+pub fn sighting(m: &ClientMessage) -> Option<Sighting> {
+    const DISCOVER: u8 = 1;
+    const REQUEST: u8 = 3;
+    const INFORM: u8 = 8;
+    match m.message_type {
+        DISCOVER | INFORM => Some(Sighting::dhcp(&m.mac, None)),
+        REQUEST => Some(Sighting::dhcp(&m.mac, m.requested_ip)),
+        _ => None,
     }
 }
 
@@ -205,5 +225,39 @@ impl Recorder {
             self.live.notify(&[Topic::Devices]);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use super::*;
+    use crate::presence::Source;
+
+    fn message(message_type: u8) -> ClientMessage {
+        ClientMessage {
+            mac: "aa:00:00:00:00:01".into(),
+            message_type,
+            hostname: None,
+            vendor_class: None,
+            parameter_list: None,
+            fqdn: None,
+            requested_ip: Some(Ipv4Addr::new(192, 168, 1, 40)),
+            option_codes: vec![],
+        }
+    }
+
+    #[test]
+    fn sightings_by_message_type() {
+        let s = sighting(&message(3)).unwrap();
+        assert_eq!(s.source, Source::Dhcp);
+        assert_eq!(s.ip, Some(Ipv4Addr::new(192, 168, 1, 40)));
+        for t in [1, 8] {
+            assert_eq!(sighting(&message(t)).unwrap().ip, None, "type {t}");
+        }
+        for t in [4, 7] {
+            assert_eq!(sighting(&message(t)), None, "type {t}");
+        }
     }
 }

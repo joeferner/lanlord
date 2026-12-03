@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 
 /// Settings that can be changed while the app runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
@@ -40,6 +40,12 @@ pub struct Settings {
     /// Watch the DHCP messages clients broadcast: host names and operating
     /// systems (fingerprints).
     pub dhcp_enabled: bool,
+    /// Count traffic between sweeps as a sign that a device is there: ARP
+    /// packets, DHCP messages, mDNS and SSDP announcements. A sighting resets
+    /// the device's missed sweeps and brings it back online at once; ARP also
+    /// adds new devices before the next sweep. DHCP, mDNS and SSDP sightings
+    /// also need their own setting on.
+    pub passive_presence_enabled: bool,
     /// Active probes that are turned off, by name (`nmap`, `snmp`). The
     /// others probe each device once when it is first seen (or, for a probe
     /// turned on later, after the next sweep), and when someone asks for a
@@ -63,6 +69,7 @@ impl Default for Settings {
             ssdp_enabled: true,
             mdns_enabled: true,
             dhcp_enabled: true,
+            passive_presence_enabled: true,
             disabled_probes: vec!["nmap".into()],
         }
     }
@@ -169,7 +176,7 @@ impl Db {
             .map(|(k, v)| (k.clone(), v.to_string()))
             .collect();
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             for (key, value) in &entries {
                 sqlx::query(
                     "INSERT INTO settings (key, value) VALUES ($1, $2) \

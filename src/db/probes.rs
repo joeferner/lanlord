@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-use super::{Db, with_pool};
+use super::{BeginWrite, Db, with_pool};
 use crate::device_type::DeviceType;
 
 /// What a probe found out about a device. Every field is optional: a probe
@@ -225,7 +225,7 @@ impl Db {
     ) -> sqlx::Result<()> {
         let now = Utc::now();
         with_pool!(self, p => {
-            let mut tx = p.begin().await?;
+            let mut tx = p.begin_write().await?;
             sqlx::query(
                 "DELETE FROM mac_names WHERE source = $1 \
                  AND mac IN (SELECT mac FROM device_macs WHERE device_id = $2)",
