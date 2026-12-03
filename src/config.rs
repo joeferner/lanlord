@@ -328,8 +328,9 @@ impl Config {
             // LANLORD_CONFIG names the file; LANLORD_TEST_DATABASE_URL is for the test suite.
             .merge(
                 Env::prefixed("LANLORD_")
-                    .split("__")
-                    .ignore(&["config", "test_database_url"]),
+                    .ignore(&["config", "test_database_url"])
+                    .filter(|key| !is_service_link(key.as_str()))
+                    .split("__"),
             )
             .extract()
             .context("invalid configuration")?;
@@ -339,6 +340,15 @@ impl Config {
         config.router.validate()?;
         Ok(config)
     }
+}
+
+/// Whether `key` (a `LANLORD_` variable with the prefix removed) was set by the
+/// platform rather than the user: Kubernetes service links for a Service named
+/// `lanlord` (`LANLORD_PORT_8686_TCP`, `LANLORD_SERVICE_HOST`, ...) or Docker
+/// legacy links (`--link lanlord:lanlord`). No lanlord setting has these names.
+fn is_service_link(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    key == "port" || key.starts_with("port_") || key.starts_with("service_")
 }
 
 #[cfg(test)]
@@ -445,6 +455,28 @@ mod tests {
         figment::Jail::expect_with(|jail| {
             jail.create_file("lanlord.toml", "lisen = \"127.0.0.1:9000\"\n")?;
             assert!(Config::load(Some(Path::new("lanlord.toml"))).is_err());
+
+            jail.create_file("lanlord.toml", "")?;
+            jail.set_env("LANLORD_SCAN__CDIR", "192.168.1.0/24");
+            assert!(Config::load(Some(Path::new("lanlord.toml"))).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn ignores_service_link_variables() {
+        figment::Jail::expect_with(|jail| {
+            // What Kubernetes injects for a Service named `lanlord`, and Docker for `--link lanlord:lanlord`.
+            jail.set_env("LANLORD_PORT", "tcp://10.152.183.5:8686");
+            jail.set_env("LANLORD_PORT_8686_TCP", "tcp://10.152.183.5:8686");
+            jail.set_env("LANLORD_PORT_8686_TCP_PROTO", "tcp");
+            jail.set_env("LANLORD_PORT_8686_TCP_PORT", "8686");
+            jail.set_env("LANLORD_PORT_8686_TCP_ADDR", "10.152.183.5");
+            jail.set_env("LANLORD_SERVICE_HOST", "10.152.183.5");
+            jail.set_env("LANLORD_SERVICE_PORT", "8686");
+            jail.set_env("LANLORD_SERVICE_PORT_HTTP", "8686");
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.listen.port(), 8686);
             Ok(())
         });
     }
