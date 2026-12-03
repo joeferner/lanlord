@@ -304,6 +304,7 @@ async fn sweep_once(ctx: &Ctx) {
                 "sweep finished in {duration_ms} ms"
             );
             ctx.prober.new_devices(&outcome.new_device_ids);
+            queue_unprobed(ctx).await;
             alerter.new_devices(outcome.new_device_ids.clone());
             alerter.check();
             ctx.discovery.after_sweep();
@@ -425,6 +426,31 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         }
     }
     Ok((hosts.len() as u32, outcome))
+}
+
+/// Queues online devices that some probe has never run against (devices
+/// from before probing existed, or before a probe was added). Skipped while
+/// active probing is off, so they are not queued for nothing every sweep.
+async fn queue_unprobed(ctx: &Ctx) {
+    let probes = ctx.prober.probe_names();
+    if probes.is_empty() {
+        return;
+    }
+    let result = async {
+        if !ctx.db.settings().await?.active_probing_enabled {
+            return Ok(Vec::new());
+        }
+        ctx.db.devices_missing_probes(&probes).await
+    }
+    .await;
+    match result {
+        Ok(ids) if !ids.is_empty() => {
+            tracing::debug!("{} devices not probed yet: queued", ids.len());
+            ctx.prober.new_devices(&ids);
+        }
+        Ok(_) => {}
+        Err(err) => tracing::warn!("cannot list devices not probed yet: {err}"),
+    }
 }
 
 /// Polls the router, if there is one, and records the result in the status.

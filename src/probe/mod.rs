@@ -6,13 +6,19 @@
 //! pause between devices, and never hold up the presence sweep.
 //!
 //! A device is probed once when the sweep first sees it, and again when
-//! someone asks for a rescan (`POST /devices/{id}/rescan`). Rescans go to the
-//! front of the queue and also fetch the device's UPnP descriptions again.
-//! A device is queued at most once. The latest result of each probe is
-//! stored per device with its raw output. The `active_probing_enabled`
-//! setting turns probes off; rescans then only refetch UPnP descriptions.
+//! someone asks for a rescan (`POST /devices/{id}/rescan`). After every
+//! sweep, online devices that have no result yet for some probe (devices
+//! from before probing existed, or from before a probe was added) are
+//! queued as well, so each device is probed at least once without a rescan.
+//! A failed run counts as a result. Rescans go to the front of the queue
+//! and also fetch the device's UPnP descriptions again. A device is queued
+//! at most once. The latest result of each probe is stored per device with
+//! its raw output. The `active_probing_enabled` setting turns probes off;
+//! rescans then only refetch UPnP descriptions.
 //!
 //! A probe implements [`Probe`] and is passed to [`Prober::start`].
+
+pub mod snmp;
 
 use std::{
     collections::VecDeque,
@@ -196,7 +202,8 @@ impl Prober {
         self.shared.is_some()
     }
 
-    /// Queues devices the sweep has just found, behind what is waiting.
+    /// Queues devices for their first probe (new, or never probed),
+    /// behind what is waiting. Devices already waiting are skipped.
     pub fn new_devices(&self, ids: &[i64]) {
         let Some(shared) = &self.shared else { return };
         if self.probes.is_empty() || ids.is_empty() {
@@ -218,7 +225,7 @@ impl Prober {
             });
         }
         if dropped > 0 {
-            tracing::warn!("probe queue is full: {dropped} new devices are not probed");
+            tracing::warn!("probe queue is full: {dropped} devices are not probed for now");
         }
         shared.queued(&q);
     }
@@ -382,6 +389,18 @@ impl Worker {
             )),
         };
         self.metrics.record_probe_run(name, result.is_ok());
+        // The name the device reports for itself (e.g. SNMP sysName), for
+        // probes that are name sources. A failed run keeps the old one.
+        let candidate = match &result {
+            Ok((_, fields)) if crate::db::NAME_SOURCES.contains(&name) => Some(
+                fields
+                    .hostname
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|h| usable_name(h, target.ip)),
+            ),
+            _ => None,
+        };
         match &result {
             Ok(_) => tracing::debug!(device_id = target.device_id, "{name}: probed {}", target.ip),
             Err(err) => {
@@ -401,7 +420,21 @@ impl Worker {
                 Utc::now(),
             )
             .await?;
+        if let Some(candidate) = candidate {
+            self.db
+                .set_probe_name(target.device_id, name, candidate)
+                .await?;
+        }
         self.live.notify(&[Topic::Devices]);
         Ok(())
     }
+}
+
+/// Whether a name a device reports can name it: not empty, not its address
+/// and not generated (serial numbers, `localhost`, ...).
+fn usable_name(name: &str, ip: Ipv4Addr) -> bool {
+    !name.is_empty()
+        && name != ip.to_string()
+        && name.parse::<Ipv4Addr>().is_err()
+        && crate::mdns::info::meaningful_hostname(name)
 }

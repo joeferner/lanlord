@@ -76,6 +76,14 @@ config:
     existingSecretKey: router-password
     # Check the router's TLS certificate (routers usually serve self-signed ones).
     tlsVerify: false
+  # The SNMP probe (active probing; see the README).
+  snmp:
+    enabled: true
+    # Read community. Prefer existingSecret if it is not the default.
+    community: public
+    # Name of an existing Secret holding the community; overrides community.
+    existingSecret: ""
+    existingSecretKey: snmp-community
 
 database:
   # Database URL. Empty: SQLite in /data (see persistence). For Postgres, e.g.

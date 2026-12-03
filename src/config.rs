@@ -41,6 +41,30 @@ pub struct Config {
     /// Optional router integration (names, static IPs, presence).
     #[serde(default)]
     pub router: RouterConfig,
+    /// The SNMP probe (an active probe; see the `active_probing_enabled`
+    /// setting).
+    #[serde(default)]
+    pub snmp: SnmpConfig,
+}
+
+/// The SNMP probe: asks devices for their system description, name and,
+/// for printers, model (SNMP v2c, UDP port 161).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SnmpConfig {
+    /// Run the probe.
+    pub enabled: bool,
+    /// Read community. Most devices that answer at all answer to `public`.
+    pub community: Secret,
+}
+
+impl Default for SnmpConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            community: Secret::new("public"),
+        }
+    }
 }
 
 /// A secret value. `Debug` hides it, so a logged config never shows it.
@@ -313,6 +337,7 @@ impl Default for Config {
             },
             oui: OuiConfig::default(),
             router: RouterConfig::default(),
+            snmp: SnmpConfig::default(),
         }
     }
 }
@@ -446,6 +471,23 @@ mod tests {
 
             jail.set_env("LANLORD_ROUTER__URL", "ftp://192.168.68.1");
             assert!(Config::load(None).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn snmp_config() {
+        figment::Jail::expect_with(|jail| {
+            let cfg = Config::load(None).unwrap();
+            assert!(cfg.snmp.enabled);
+            assert_eq!(cfg.snmp.community.expose(), "public");
+
+            jail.set_env("LANLORD_SNMP__COMMUNITY", "s3cret");
+            jail.set_env("LANLORD_SNMP__ENABLED", "false");
+            let cfg = Config::load(None).unwrap();
+            assert!(!cfg.snmp.enabled);
+            assert_eq!(cfg.snmp.community.expose(), "s3cret");
+            assert!(!format!("{cfg:?}").contains("s3cret"));
             Ok(())
         });
     }

@@ -14,7 +14,7 @@ use lanlord::{
     mdns::Mdns,
     metrics::Metrics,
     oui::Oui,
-    probe::Prober,
+    probe::{Probe, Prober, snmp::SnmpProbe},
     router,
     scan::{Discovery, Scanner},
     ssdp::Ssdp,
@@ -96,9 +96,12 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         metrics.clone(),
     );
     // Probes go out on the network like sweeps do: off along with scanning.
-    // Probes (nmap, SNMP, ...) are added to this list as they are written.
+    let mut probes: Vec<Arc<dyn Probe>> = Vec::new();
+    if config.snmp.enabled {
+        probes.push(Arc::new(SnmpProbe::new(config.snmp.community.expose())));
+    }
     let prober = if config.scan.enabled {
-        Prober::start(db.clone(), Vec::new(), live.clone(), metrics.clone())
+        Prober::start(db.clone(), probes, live.clone(), metrics.clone())
     } else {
         Prober::disabled()
     };

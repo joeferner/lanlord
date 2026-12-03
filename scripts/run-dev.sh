@@ -26,8 +26,10 @@ Settings such as the router password can go in a .env file in the project
 root (KEY=value lines, git-ignored; see .env.example), which keeps them out
 of your shell history.
 
+Logging defaults to RUST_LOG=lanlord=debug.
+
 Variables already set in the environment win over .env, and both win over
-the ones set here, e.g. LANLORD_LISTEN, or LANLORD_AUTH__OIDC__REDIRECT_URL
+the ones set here, e.g. RUST_LOG, LANLORD_LISTEN, or LANLORD_AUTH__OIDC__REDIRECT_URL
 for the Vite dev server (http://localhost:5173/auth/callback).
 USAGE
 }
@@ -106,6 +108,11 @@ if $oidc; then
     LANLORD_AUTH__OIDC__CLIENT_SECRET LANLORD_AUTH__OIDC__REDIRECT_URL
   echo "OIDC login via $issuer (users: admin/admin, viewer/viewer, outsider/outsider)" >&2
 fi
+
+# Debug logs from lanlord (each probe run, SSDP fetches, ...) unless
+# RUST_LOG is set in the environment or .env.
+: "${RUST_LOG:=lanlord=debug}"
+export RUST_LOG
 
 cargo build
 sudo setcap cap_net_raw,cap_net_admin+eip target/debug/lanlord

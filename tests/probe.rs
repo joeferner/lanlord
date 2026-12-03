@@ -515,3 +515,55 @@ async fn rescan_api() {
 async fn app_disabled(db: &Db) -> Router {
     app(db, Prober::disabled()).await
 }
+
+#[tokio::test]
+async fn finds_devices_some_probe_never_ran_against() {
+    let db = db().await;
+    let ids = sweep(
+        &db,
+        &[
+            ("aa:00:00:00:07:01", "192.168.1.71"),
+            ("aa:00:00:00:07:02", "192.168.1.72"),
+            ("aa:00:00:00:07:03", "192.168.1.73"),
+        ],
+    )
+    .await;
+    let [a, b, c] = ids[..] else { unreachable!() };
+    let now = Utc::now();
+    let ok = Ok((String::new(), ProbeFields::default()));
+    db.record_probe_result(a, "snmp", "192.168.1.71", &ok, now)
+        .await
+        .unwrap();
+    // A failed run counts: it is not retried every sweep.
+    db.record_probe_result(b, "snmp", "192.168.1.72", &Err("no answer".into()), now)
+        .await
+        .unwrap();
+    db.record_probe_result(b, "nmap", "192.168.1.72", &ok, now)
+        .await
+        .unwrap();
+
+    assert_eq!(db.devices_missing_probes(&["snmp"]).await.unwrap(), [c]);
+    // A probe added later: everyone without its result.
+    assert_eq!(
+        db.devices_missing_probes(&["snmp", "nmap"]).await.unwrap(),
+        [a, c]
+    );
+    assert!(db.devices_missing_probes(&[]).await.unwrap().is_empty());
+
+    // Offline devices are left for when they are back.
+    let mut hosts = Vec::new();
+    for i in 1..=3 {
+        hosts.push(SeenHost {
+            mac: format!("aa:00:00:00:07:0{i}"),
+            ip: format!("192.168.1.7{i}"),
+        });
+    }
+    hosts.retain(|h| h.mac != "aa:00:00:00:07:03");
+    db.apply_sweep(&hosts, Utc::now(), 1).await.unwrap();
+    assert!(
+        db.devices_missing_probes(&["snmp"])
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

@@ -128,6 +128,20 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.config.snmp }}
+            - name: LANLORD_SNMP__ENABLED
+              value: {{ .enabled | quote }}
+            {{- if .existingSecret }}
+            - name: LANLORD_SNMP__COMMUNITY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .existingSecretKey }}
+            {{- else if .community }}
+            - name: LANLORD_SNMP__COMMUNITY
+              value: {{ .community | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.database.existingSecret }}
             - name: LANLORD_DATABASE_URL
               valueFrom:

@@ -39,7 +39,7 @@ pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
 pub use presence::{SeenHost, SweepOutcome};
-pub use probes::{OpenPort, ProbeFields, ProbeResult};
+pub use probes::{OpenPort, ProbeDetail, ProbeFields, ProbeResult};
 pub use router::{NAME_SOURCES, RouterOutcome};
 pub use router_details::{RouterClientInfo, RouterDetails, RouterNodeInfo};
 pub use sessions::Session;

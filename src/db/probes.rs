@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use super::{Db, with_pool};
+use crate::device_type::DeviceType;
 
 /// What a probe found out about a device. Every field is optional: a probe
 /// fills in what it can.
@@ -20,9 +21,34 @@ pub struct ProbeFields {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub manufacturer: Option<String>,
+    /// The kind of device the answers suggest, e.g. `printer`; feeds the
+    /// type guess.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub type_hint: Option<DeviceType>,
     /// Open ports and the services on them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<OpenPort>,
+    /// Other things the probe read, in its order, e.g. an SNMP location.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<ProbeDetail>,
+}
+
+/// One labeled value a probe read.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ProbeDetail {
+    #[schema(example = "Location")]
+    pub label: String,
+    #[schema(example = "Office closet")]
+    pub value: String,
+}
+
+impl ProbeDetail {
+    pub fn new(label: impl Into<String>, value: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            value: value.into(),
+        }
+    }
 }
 
 /// An open port a probe found.
@@ -162,6 +188,121 @@ impl Db {
             .await?
         });
         Ok(rows.into_iter().map(ProbeResult::from).collect())
+    }
+}
+
+/// What a device's probes report, for the device list: per field, from the
+/// first probe (by name) that has it.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ProbeSummary {
+    pub manufacturer: Option<String>,
+    pub model: Option<String>,
+    pub os: Option<String>,
+    pub type_hint: Option<DeviceType>,
+}
+
+impl Db {
+    /// Makes `name` the `source` name candidate of the device (on the MAC
+    /// it was seen with last), or removes the candidate if `None`, then
+    /// refreshes the device's automatic name.
+    pub async fn set_probe_name(
+        &self,
+        device_id: i64,
+        source: &str,
+        name: Option<&str>,
+    ) -> sqlx::Result<()> {
+        let now = Utc::now();
+        with_pool!(self, p => {
+            let mut tx = p.begin().await?;
+            sqlx::query(
+                "DELETE FROM mac_names WHERE source = $1 \
+                 AND mac IN (SELECT mac FROM device_macs WHERE device_id = $2)",
+            )
+            .bind(source)
+            .bind(device_id)
+            .execute(&mut *tx)
+            .await?;
+            if let Some(name) = name {
+                let mac: Option<String> = sqlx::query_scalar(
+                    "SELECT mac FROM device_macs WHERE device_id = $1 \
+                     ORDER BY last_seen IS NULL, last_seen DESC, mac LIMIT 1",
+                )
+                .bind(device_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some(mac) = mac {
+                    sqlx::query(
+                        "INSERT INTO mac_names (mac, source, name, updated_at) VALUES ($1, $2, $3, $4)",
+                    )
+                    .bind(mac)
+                    .bind(source)
+                    .bind(name)
+                    .bind(now)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            tx.commit().await
+        })?;
+        self.refresh_auto_names(Some(device_id)).await.map(|_| ())
+    }
+
+    /// Online devices with an address that have no result yet for at
+    /// least one of `probes` (never probed, or probed before a probe was
+    /// added), oldest first. A failed run counts as a result.
+    pub async fn devices_missing_probes(&self, probes: &[&str]) -> sqlx::Result<Vec<i64>> {
+        if probes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (online, done): (Vec<i64>, Vec<(i64, String)>) = with_pool!(self, p => {
+            let online = sqlx::query_scalar(
+                "SELECT id FROM devices WHERE online AND ip IS NOT NULL ORDER BY id",
+            )
+            .fetch_all(p)
+            .await?;
+            let done = sqlx::query_as("SELECT device_id, probe FROM probe_results")
+                .fetch_all(p)
+                .await?;
+            (online, done)
+        });
+        let done: std::collections::HashSet<(i64, String)> = done.into_iter().collect();
+        Ok(online
+            .into_iter()
+            .filter(|&id| probes.iter().any(|p| !done.contains(&(id, p.to_string()))))
+            .collect())
+    }
+
+    /// Manufacturer, model, OS and type hint per device (`only`: one
+    /// device) from its probes' latest fields.
+    pub(crate) async fn probe_summaries(
+        &self,
+        only: Option<i64>,
+    ) -> sqlx::Result<std::collections::HashMap<i64, ProbeSummary>> {
+        let rows: Vec<(i64, String, Option<String>)> = with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT device_id, probe, fields FROM probe_results \
+                 WHERE fields IS NOT NULL AND ($1 IS NULL OR device_id = $1) ORDER BY device_id, probe",
+            )
+            .bind(only)
+            .fetch_all(p)
+            .await?
+        });
+        let mut out: std::collections::HashMap<i64, ProbeSummary> = Default::default();
+        for (device_id, probe, fields) in rows {
+            let Some(f) = fields.and_then(|f| {
+                serde_json::from_str::<ProbeFields>(&f)
+                    .inspect_err(|err| tracing::warn!(probe, "unreadable probe fields: {err}"))
+                    .ok()
+            }) else {
+                continue;
+            };
+            let s = out.entry(device_id).or_default();
+            s.manufacturer = s.manufacturer.take().or(f.manufacturer);
+            s.model = s.model.take().or(f.model);
+            s.os = s.os.take().or(f.os);
+            s.type_hint = s.type_hint.or(f.type_hint);
+        }
+        Ok(out)
     }
 }
 

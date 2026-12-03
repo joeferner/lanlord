@@ -794,9 +794,15 @@ export interface components {
             location_name?: string | null;
             /** @description MAC addresses, lowercase and colon-separated. */
             macs: string[];
-            /** @description Manufacturer the device reports over UPnP or mDNS. */
+            /**
+             * @description Manufacturer the device reports over UPnP or mDNS, or an active
+             *     probe found (e.g. from its SNMP object ID).
+             */
             manufacturer?: string | null;
-            /** @description Model the device reports over UPnP (model name and number) or mDNS. */
+            /**
+             * @description Model the device reports over UPnP (model name and number) or mDNS,
+             *     or an active probe found (e.g. over SNMP).
+             */
             model?: string | null;
             /** @description Display name; `null` if no name is known. */
             name?: string | null;
@@ -805,7 +811,7 @@ export interface components {
             online: boolean;
             /**
              * @description Operating system guessed from its DHCP fingerprint, e.g. `Windows`,
-             *     `Android 14`, `iOS`.
+             *     `Android 14`, `iOS`, or else found by an active probe.
              */
             os?: string | null;
             /**
@@ -1024,11 +1030,20 @@ export interface components {
              */
             service?: string | null;
         };
+        /** @description One labeled value a probe read. */
+        ProbeDetail: {
+            /** @example Location */
+            label: string;
+            /** @example Office closet */
+            value: string;
+        };
         /**
          * @description What a probe found out about a device. Every field is optional: a probe
          *     fills in what it can.
          */
         ProbeFields: {
+            /** @description Other things the probe read, in its order, e.g. an SNMP location. */
+            details?: components["schemas"]["ProbeDetail"][];
             /** @description Host name the device reports. */
             hostname?: string | null;
             manufacturer?: string | null;
@@ -1037,6 +1052,7 @@ export interface components {
             os?: string | null;
             /** @description Open ports and the services on them. */
             ports?: components["schemas"]["OpenPort"][];
+            type_hint?: components["schemas"]["DeviceType"] | null;
         };
         /** @description The latest run of one probe against a device. */
         ProbeResult: {

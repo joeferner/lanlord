@@ -43,7 +43,11 @@ fn enrich(oui: &Oui, mut device: Device) -> Device {
         device.name.as_deref(),
         device.model.as_deref(),
         device.upnp_device_type.as_deref(),
-        &[device.mdns_type_hint, device.os_type_hint],
+        &[
+            device.mdns_type_hint,
+            device.probe_type_hint,
+            device.os_type_hint,
+        ],
         &[device.vendor.as_deref(), device.manufacturer.as_deref()],
     );
     device.device_type = device.device_type_user.or(device.device_type_inferred);
