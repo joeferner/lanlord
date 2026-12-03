@@ -40,10 +40,14 @@ pub struct Settings {
     /// Watch the DHCP messages clients broadcast: host names and operating
     /// systems (fingerprints).
     pub dhcp_enabled: bool,
-    /// Probe devices actively (nmap, SNMP, ...): once when a device is first
-    /// seen, and when someone asks for a rescan. Off: no probes run, and
-    /// rescans only read UPnP descriptions again.
-    pub active_probing_enabled: bool,
+    /// Active probes that are turned off, by name (`nmap`, `snmp`). The
+    /// others probe each device once when it is first seen (or, for a probe
+    /// turned on later, after the next sweep), and when someone asks for a
+    /// rescan. nmap is off by default: port scans are noisy. With every probe off, rescans only read UPnP
+    /// descriptions again. Names of probes this server does not have are
+    /// kept as they are.
+    #[schema(example = json!(["nmap"]))]
+    pub disabled_probes: Vec<String>,
 }
 
 impl Default for Settings {
@@ -59,12 +63,17 @@ impl Default for Settings {
             ssdp_enabled: true,
             mdns_enabled: true,
             dhcp_enabled: true,
-            active_probing_enabled: true,
+            disabled_probes: vec!["nmap".into()],
         }
     }
 }
 
 impl Settings {
+    /// Whether the probe of this name is turned on.
+    pub fn probe_enabled(&self, name: &str) -> bool {
+        !self.disabled_probes.iter().any(|p| p == name)
+    }
+
     pub const SCAN_INTERVAL_RANGE: std::ops::RangeInclusive<u32> = 30..=86_400;
     pub const OFFLINE_AFTER_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
     pub const RETENTION_RANGE: std::ops::RangeInclusive<u32> = 1..=3650;
@@ -109,7 +118,16 @@ impl Settings {
             "alert_down_grace_minutes",
             self.alert_down_grace_minutes,
             &Self::GRACE_RANGE,
-        )
+        )?;
+        if self.disabled_probes.len() > 32
+            || self
+                .disabled_probes
+                .iter()
+                .any(|p| p.is_empty() || p.len() > 64)
+        {
+            return Err("disabled_probes must be up to 32 probe names".into());
+        }
+        Ok(())
     }
 }
 

@@ -403,6 +403,15 @@ export function useSettings() {
   });
 }
 
+/** The active probes this server has, and whether each can run here (fixed while it runs). */
+export function useProbes() {
+  return useQuery({
+    queryKey: [...keys.settings, "probes"],
+    queryFn: () => unwrap(api.GET("/api/v1/settings/probes")),
+    staleTime: Infinity,
+  });
+}
+
 export function useUpdateSettings() {
   const qc = useQueryClient();
   return useMutation({

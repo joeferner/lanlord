@@ -932,7 +932,7 @@
           "devices"
         ],
         "summary": "Rescan a device",
-        "description": "Queues the device for its active probes (unless `active_probing_enabled`\nis off) and fetches its UPnP descriptions again (unless `ssdp_enabled` is\noff), ahead of newly found devices. Probes run one device at a time, so\nthis returns at once: poll `GET /devices/{id}/probes` until `state` is\n`idle`. A device already waiting is not queued twice.",
+        "description": "Queues the device for its active probes (those not in `disabled_probes`)\nand fetches its UPnP descriptions again (unless `ssdp_enabled` is\noff), ahead of newly found devices. Probes run one device at a time, so\nthis returns at once: poll `GET /devices/{id}/probes` until `state` is\n`idle`. A device already waiting is not queued twice.",
         "operationId": "rescan_device",
         "parameters": [
           {
@@ -1460,6 +1460,30 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/probes": {
+      "get": {
+        "tags": [
+          "settings"
+        ],
+        "summary": "Active probes of this server",
+        "description": "Every active probe this server has (`nmap`, `snmp`, ...), with whether\nit can run here and, if not or not fully, why (e.g. nmap is not\ninstalled). Turn probes on and off with `disabled_probes` in the\nsettings. Empty while scanning is disabled in the configuration.",
+        "operationId": "get_probes",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProbeInfo"
+                  }
                 }
               }
             }
@@ -2365,14 +2389,14 @@
             "items": {
               "type": "string"
             },
-            "description": "The probes this server runs, e.g. `nmap`. Empty if none are\ninstalled: a rescan then only reads UPnP descriptions again.",
+            "description": "The probes this server can run, e.g. `nmap`, whether or not they are\nturned off (`disabled_probes`). Empty if none can: a rescan then only\nreads UPnP descriptions again.",
             "example": [
               "nmap"
             ]
           },
           "rescan_enabled": {
             "type": "boolean",
-            "description": "Whether a rescan can be asked for: `false` if scanning is disabled in\nthe configuration, or there is nothing to do (active probing is off\nor has no probes, and SSDP is off)."
+            "description": "Whether a rescan can be asked for: `false` if scanning is disabled in\nthe configuration, or there is nothing to do (no probe that can run\nis turned on, and SSDP is off)."
           },
           "results": {
             "type": "array",
@@ -2843,6 +2867,41 @@
             ]
           }
         }
+      },
+      "ProbeInfo": {
+        "type": "object",
+        "description": "A probe this server has, for the settings page.",
+        "required": [
+          "name",
+          "readiness"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "Its name, as in `disabled_probes`.",
+            "example": "nmap"
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is `limited` or `unavailable`.",
+            "example": "nmap is not installed (`nmap` was not found on the PATH)"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/ProbeReadiness"
+          }
+        }
+      },
+      "ProbeReadiness": {
+        "type": "string",
+        "description": "Whether a probe can run on this server.",
+        "enum": [
+          "ready",
+          "limited",
+          "unavailable"
+        ]
       },
       "ProbeResult": {
         "type": "object",
@@ -3317,13 +3376,9 @@
           "ssdp_enabled",
           "mdns_enabled",
           "dhcp_enabled",
-          "active_probing_enabled"
+          "disabled_probes"
         ],
         "properties": {
-          "active_probing_enabled": {
-            "type": "boolean",
-            "description": "Probe devices actively (nmap, SNMP, ...): once when a device is first\nseen, and when someone asks for a rescan. Off: no probes run, and\nrescans only read UPnP descriptions again."
-          },
           "alert_down_grace_minutes": {
             "type": "integer",
             "format": "int32",
@@ -3343,6 +3398,16 @@
           "dhcp_enabled": {
             "type": "boolean",
             "description": "Watch the DHCP messages clients broadcast: host names and operating\nsystems (fingerprints)."
+          },
+          "disabled_probes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Active probes that are turned off, by name (`nmap`, `snmp`). The\nothers probe each device once when it is first seen (or, for a probe\nturned on later, after the next sweep), and when someone asks for a\nrescan. nmap is off by default: port scans are noisy. With every probe off, rescans only read UPnP\ndescriptions again. Names of probes this server does not have are\nkept as they are.",
+            "example": [
+              "nmap"
+            ]
           },
           "forget_random_mac_days": {
             "type": "integer",
@@ -3636,12 +3701,6 @@
         "type": "object",
         "description": "Changes to the settings; omitted fields are left as they are.",
         "properties": {
-          "active_probing_enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
-          },
           "alert_down_grace_minutes": {
             "type": [
               "integer",
@@ -3667,6 +3726,19 @@
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "disabled_probes": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the list of probes that are turned off.",
+            "example": [
+              "nmap"
             ]
           },
           "forget_random_mac_days": {

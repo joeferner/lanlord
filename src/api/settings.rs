@@ -9,11 +9,30 @@ use super::{
 };
 use crate::{
     db::{Db, Settings},
+    probe::{ProbeInfo, Prober},
     scan::Scanner,
 };
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(get_settings, update_settings))
+    OpenApiRouter::new()
+        .routes(routes!(get_settings, update_settings))
+        .routes(routes!(get_probes))
+}
+
+/// Active probes of this server
+///
+/// Every active probe this server has (`nmap`, `snmp`, ...), with whether
+/// it can run here and, if not or not fully, why (e.g. nmap is not
+/// installed). Turn probes on and off with `disabled_probes` in the
+/// settings. Empty while scanning is disabled in the configuration.
+#[utoipa::path(
+    get,
+    path = "/settings/probes",
+    tag = "settings",
+    responses((status = 200, body = Vec<ProbeInfo>)),
+)]
+async fn get_probes(State(prober): State<Prober>) -> Json<Vec<ProbeInfo>> {
+    Json(prober.probes())
 }
 
 /// Get settings
@@ -46,7 +65,9 @@ pub struct UpdateSettings {
     ssdp_enabled: Option<bool>,
     mdns_enabled: Option<bool>,
     dhcp_enabled: Option<bool>,
-    active_probing_enabled: Option<bool>,
+    /// Replaces the list of probes that are turned off.
+    #[schema(example = json!(["nmap"]))]
+    disabled_probes: Option<Vec<String>>,
 }
 
 /// Update settings
@@ -99,8 +120,10 @@ async fn update_settings(
     if let Some(v) = req.dhcp_enabled {
         settings.dhcp_enabled = v;
     }
-    if let Some(v) = req.active_probing_enabled {
-        settings.active_probing_enabled = v;
+    if let Some(mut v) = req.disabled_probes {
+        v.sort();
+        v.dedup();
+        settings.disabled_probes = v;
     }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;

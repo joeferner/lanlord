@@ -40,6 +40,7 @@ import { duration, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/forma
 import { useNow } from "@/hooks/useNow";
 import { presenceSegments, uptime } from "@/presence";
 import { cn } from "@/lib/utils";
+import { probeLabel } from "@/lib/probes";
 
 export function DevicePage() {
   const id = Number(useParams().id);
@@ -684,9 +685,6 @@ function MdnsServiceRow({ service: s }: { service: MdnsService }) {
   );
 }
 
-/** Probe names as shown. */
-const probeNames: Record<string, string> = { nmap: "nmap", snmp: "SNMP" };
-
 /** Results of active probes; hidden while this server has no probes and nothing was stored. */
 function ProbesCard({ device, className }: { device: Device; className?: string }) {
   const { data, error } = useDeviceProbes(device.id);
@@ -694,6 +692,8 @@ function ProbesCard({ device, className }: { device: Device; className?: string 
   if (!data && !error) return null;
   if (data && data.available.length === 0 && data.results.length === 0) return null;
   const busy = data && data.state !== "idle";
+  const off = data?.available.filter((p) => settings?.disabled_probes.includes(p)) ?? [];
+  const allOff = !!data && off.length === data.available.length;
   return (
     <Card className={className}>
       <CardHeader>
@@ -706,9 +706,14 @@ function ProbesCard({ device, className }: { device: Device; className?: string 
       <CardContent className="grid gap-6 md:grid-cols-2">
         {error && <p className="text-sm text-destructive">{error.message}</p>}
         {data?.results.length === 0 && !busy && (
-          <NothingAnnounced off={settings?.active_probing_enabled === false} setting="Probe devices actively">
+          <NothingAnnounced off={allOff} setting="Active probes">
             Not probed yet. Probes run once when a device is first seen; Rescan runs them now.
           </NothingAnnounced>
+        )}
+        {off.length > 0 && !(allOff && data?.results.length === 0) && (
+          <p className="text-xs text-muted-foreground md:col-span-2">
+            {off.map(probeLabel).join(" and ")} {off.length === 1 ? "is" : "are"} turned off in Settings (&ldquo;Active probes&rdquo;).
+          </p>
         )}
         {data?.results.map((r) => (
           <ProbeResultInfo key={r.probe} result={r} />
@@ -723,7 +728,7 @@ function ProbeResultInfo({ result: r }: { result: ProbeResult }) {
   const ports = f.ports ?? [];
   return (
     <div className="min-w-0 space-y-2">
-      <h3 className="text-sm font-medium">{probeNames[r.probe] ?? r.probe}</h3>
+      <h3 className="text-sm font-medium">{probeLabel(r.probe)}</h3>
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
         {f.os && <Item label="OS">{f.os}</Item>}
         {f.hostname && <Item label="Host name">{f.hostname}</Item>}

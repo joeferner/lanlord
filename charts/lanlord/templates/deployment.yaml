@@ -142,6 +142,10 @@ spec:
               value: {{ .community | quote }}
             {{- end }}
             {{- end }}
+            {{- with .Values.config.nmap }}
+            - name: LANLORD_NMAP__ENABLED
+              value: {{ .enabled | quote }}
+            {{- end }}
             {{- if .Values.database.existingSecret }}
             - name: LANLORD_DATABASE_URL
               valueFrom:

@@ -30,7 +30,7 @@ use lanlord::{
     live::Live,
     metrics::Metrics,
     oui::Oui,
-    probe::{Options, Probe, ProbeOutput, ProbeState, Prober, Target},
+    probe::{Options, Probe, ProbeOutput, ProbeState, Prober, Target, Unavailable},
     scan::Scanner,
     ssdp::{Announcement, Recorder},
     web,
@@ -58,6 +58,7 @@ enum Behavior {
 /// Records which devices it probed, in order. With a gate, each run waits
 /// for a permit first.
 struct FakeProbe {
+    name: &'static str,
     calls: Mutex<Vec<i64>>,
     behavior: Mutex<Behavior>,
     gate: Option<Arc<Semaphore>>,
@@ -65,7 +66,12 @@ struct FakeProbe {
 
 impl FakeProbe {
     fn new(gate: Option<Arc<Semaphore>>) -> Arc<Self> {
+        Self::named("fake", gate)
+    }
+
+    fn named(name: &'static str, gate: Option<Arc<Semaphore>>) -> Arc<Self> {
         Arc::new(Self {
+            name,
             calls: Mutex::default(),
             behavior: Mutex::new(Behavior::Succeed),
             gate,
@@ -83,7 +89,7 @@ impl FakeProbe {
 
 impl Probe for FakeProbe {
     fn name(&self) -> &'static str {
-        "fake"
+        self.name
     }
 
     fn run<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, anyhow::Result<ProbeOutput>> {
@@ -288,7 +294,7 @@ async fn turned_off_or_without_an_address_nothing_is_probed() {
     let ids = sweep(&db, &[("aa:00:00:00:03:01", "192.168.1.31")]).await;
 
     db.save_settings(&Settings {
-        active_probing_enabled: false,
+        disabled_probes: vec!["fake".into()],
         ..Default::default()
     })
     .await
@@ -305,6 +311,132 @@ async fn turned_off_or_without_an_address_nothing_is_probed() {
     assert_eq!(none.state(ids[0]), ProbeState::Idle);
     assert_eq!(Prober::disabled().state(ids[0]), ProbeState::Idle);
     assert!(Prober::disabled().rescan(ids[0]).is_err());
+}
+
+#[tokio::test]
+async fn probes_are_turned_off_one_by_one() {
+    let db = db().await;
+    let a = FakeProbe::named("a", None);
+    let b = FakeProbe::named("b", None);
+    let prober = Prober::start_with(
+        db.clone(),
+        vec![
+            a.clone() as Arc<dyn Probe>,
+            b.clone(),
+            Arc::new(Unavailable::new("gone", "gone is not installed")),
+        ],
+        Live::new(),
+        Metrics::new(),
+        fast(),
+    );
+    let settings = Settings {
+        disabled_probes: vec!["b".into()],
+        ..Default::default()
+    };
+    db.save_settings(&settings).await.unwrap();
+    assert_eq!(prober.probe_names(), ["a", "b"], "usable ones");
+    assert_eq!(prober.enabled_probe_names(&settings), ["a"]);
+
+    let ids = sweep(&db, &[("aa:00:00:00:08:01", "192.168.1.81")]).await;
+    prober.new_devices(&ids);
+    let p = a.clone();
+    wait_until("a ran", move || p.calls().len() == 1).await;
+    wait_idle(&prober, &ids).await;
+    assert!(b.calls().is_empty());
+    let results = db.probe_results(ids[0]).await.unwrap();
+    let names: Vec<&str> = results.iter().map(|r| r.probe.as_str()).collect();
+    assert_eq!(names, ["a"], "turned off and unavailable probes do not run");
+
+    let app = app(&db, prober.clone()).await;
+    let (s, body) = call(&app, "GET", "/api/v1/settings/probes", None).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!([
+            {"name": "a", "readiness": "ready", "problem": null},
+            {"name": "b", "readiness": "ready", "problem": null},
+            {"name": "gone", "readiness": "unavailable", "problem": "gone is not installed"},
+        ])
+    );
+    let (_, body) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/probes", ids[0]),
+        None,
+    )
+    .await;
+    assert_eq!(body["available"], serde_json::json!(["a", "b"]));
+    assert_eq!(body["rescan_enabled"], true);
+
+    // Scanning disabled: no probes to list.
+    let off = app_disabled(&db).await;
+    let (_, body) = call(&off, "GET", "/api/v1/settings/probes", None).await;
+    assert_eq!(body, serde_json::json!([]));
+
+    // Only unavailable probes: nothing is queued.
+    let none = Prober::start_with(
+        db.clone(),
+        vec![Arc::new(Unavailable::new("gone", "not installed")) as Arc<dyn Probe>],
+        Live::new(),
+        Metrics::new(),
+        fast(),
+    );
+    none.new_devices(&ids);
+    assert_eq!(none.queue_depth(), 0);
+}
+
+#[tokio::test]
+async fn a_probe_turned_on_later_runs_after_the_next_sweep() {
+    let db = db().await;
+    let snmp = FakeProbe::named("snmp", None);
+    let nmap = FakeProbe::named("nmap", None);
+    let prober = Prober::start_with(
+        db.clone(),
+        vec![snmp.clone() as Arc<dyn Probe>, nmap.clone()],
+        Live::new(),
+        Metrics::new(),
+        fast(),
+    );
+    // nmap is off by default.
+    assert_eq!(db.settings().await.unwrap().disabled_probes, ["nmap"]);
+    let ids = sweep(
+        &db,
+        &[
+            ("aa:00:00:00:0a:01", "192.168.1.101"),
+            ("aa:00:00:00:0a:02", "192.168.1.102"),
+        ],
+    )
+    .await;
+    prober.new_devices(&ids);
+    let p = snmp.clone();
+    wait_until("SNMP probed both", move || p.calls().len() == 2).await;
+    wait_idle(&prober, &ids).await;
+    assert!(nmap.calls().is_empty());
+
+    // Nothing left to do while nmap is off: no device is queued again.
+    prober.queue_unprobed(&db).await;
+    assert_eq!(prober.queue_depth(), 0);
+    wait_idle(&prober, &ids).await;
+    assert_eq!(snmp.calls().len(), 2);
+
+    // Turned on: the step after the next sweep queues every online device
+    // that has no nmap result. A queued device runs every probe that is on,
+    // so SNMP (cheap) runs on them again too.
+    let mut settings = db.settings().await.unwrap();
+    settings.disabled_probes.clear();
+    db.save_settings(&settings).await.unwrap();
+    prober.queue_unprobed(&db).await;
+    let p = nmap.clone();
+    wait_until("nmap probed both", move || p.calls().len() == 2).await;
+    wait_idle(&prober, &ids).await;
+    let mut probed = nmap.calls();
+    probed.sort();
+    assert_eq!(probed, ids);
+    assert_eq!(snmp.calls().len(), 4);
+
+    // Done once: later sweeps queue nothing.
+    prober.queue_unprobed(&db).await;
+    assert_eq!(prober.queue_depth(), 0);
 }
 
 const DESCRIPTION: &str = r#"<?xml version="1.0"?>
@@ -352,7 +484,7 @@ async fn rescans_fetch_upnp_descriptions_again() {
     // Not due again for a day, but a rescan fetches it now, with probing
     // off and no probes at all.
     db.save_settings(&Settings {
-        active_probing_enabled: false,
+        disabled_probes: vec!["fake".into()],
         ..Default::default()
     })
     .await
@@ -375,7 +507,7 @@ async fn rescans_fetch_upnp_descriptions_again() {
 
     // With SSDP off, a rescan leaves descriptions alone.
     db.save_settings(&Settings {
-        active_probing_enabled: false,
+        disabled_probes: vec!["fake".into()],
         ssdp_enabled: false,
         ..Default::default()
     })
@@ -483,7 +615,7 @@ async fn rescan_api() {
         &app,
         "PATCH",
         "/api/v1/settings",
-        Some(serde_json::json!({"active_probing_enabled": false, "ssdp_enabled": false})),
+        Some(serde_json::json!({"disabled_probes": ["fake"], "ssdp_enabled": false})),
     )
     .await;
     assert_eq!(s, StatusCode::OK);
@@ -505,7 +637,7 @@ async fn rescan_api() {
         &off,
         "PATCH",
         "/api/v1/settings",
-        Some(serde_json::json!({"active_probing_enabled": true, "ssdp_enabled": true})),
+        Some(serde_json::json!({"disabled_probes": [], "ssdp_enabled": true})),
     )
     .await;
     let (s, _) = call(&off, "POST", &format!("/api/v1/devices/{id}/rescan"), None).await;

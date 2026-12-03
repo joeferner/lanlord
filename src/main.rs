@@ -14,7 +14,7 @@ use lanlord::{
     mdns::Mdns,
     metrics::Metrics,
     oui::Oui,
-    probe::{Probe, Prober, snmp::SnmpProbe},
+    probe::{Probe, Prober, Unavailable, nmap::NmapProbe, snmp::SnmpProbe},
     router,
     scan::{Discovery, Scanner},
     ssdp::Ssdp,
@@ -96,11 +96,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         metrics.clone(),
     );
     // Probes go out on the network like sweeps do: off along with scanning.
-    let mut probes: Vec<Arc<dyn Probe>> = Vec::new();
-    if config.snmp.enabled {
-        probes.push(Arc::new(SnmpProbe::new(config.snmp.community.expose())));
-    }
     let prober = if config.scan.enabled {
+        let probes = probes(&config).await;
         Prober::start(db.clone(), probes, live.clone(), metrics.clone())
     } else {
         Prober::disabled()
@@ -141,6 +138,27 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         })
         .await?;
     Ok(())
+}
+
+/// The active probes. Ones that cannot run are listed as [`Unavailable`],
+/// so the settings page can say why.
+async fn probes(config: &Config) -> Vec<Arc<dyn Probe>> {
+    let off = |name| format!("turned off in the configuration ({name}.enabled = false)");
+    let snmp: Arc<dyn Probe> = if config.snmp.enabled {
+        Arc::new(SnmpProbe::new(config.snmp.community.expose()))
+    } else {
+        Arc::new(Unavailable::new("snmp", off("snmp")))
+    };
+    let nmap: Arc<dyn Probe> = if config.nmap.enabled {
+        match NmapProbe::detect(&config.nmap.path).await {
+            Ok(probe) => Arc::new(probe),
+            Err(why) => Arc::new(Unavailable::new("nmap", why)),
+        }
+    } else {
+        Arc::new(Unavailable::new("nmap", off("nmap")))
+    };
+    // SNMP first: it is done in seconds, nmap takes up to minutes.
+    vec![snmp, nmap]
 }
 
 async fn shutdown_signal() {

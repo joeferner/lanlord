@@ -84,6 +84,10 @@ config:
     # Name of an existing Secret holding the community; overrides community.
     existingSecret: ""
     existingSecretKey: snmp-community
+  # The nmap probe: open ports, services and an OS guess (active probing; see
+  # the README). The image includes nmap.
+  nmap:
+    enabled: true
 
 database:
   # Database URL. Empty: SQLite in /data (see persistence). For Postgres, e.g.
@@ -130,8 +134,8 @@ podSecurityContext:
   seccompProfile:
     type: RuntimeDefault
 
-# The binary carries the cap_net_raw file capability so the sweep can open raw
-# sockets without root. That needs NET_RAW in the container's capability set
+# The binary carries the cap_net_raw file capability so the sweep (and nmap,
+# which lanlord passes it on to) can open raw sockets without root. That needs NET_RAW in the container's capability set
 # and allowPrivilegeEscalation left on (false sets no_new_privs, which makes
 # the kernel ignore file capabilities). The namespace therefore needs the
 # "privileged" Pod Security level (hostNetwork needs it anyway).
