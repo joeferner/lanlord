@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, Check, Eye, Pin, Shuffle } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
+import { CopyButton } from "@/components/CopyButton";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -85,7 +86,7 @@ export function DeviceTable({
                 }
               }}
               className={cn(
-                "cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
+                "group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
                 selectedId === d.id && "bg-primary/5 hover:bg-primary/10",
               )}
             >
@@ -115,6 +116,7 @@ export function DeviceTable({
                 <span className="inline-flex items-center gap-1">
                   {d.ip ?? <span className="text-muted-foreground">—</span>}
                   {d.static_ip && <Pin className="size-3 text-muted-foreground" aria-label="Static IP" />}
+                  {d.ip && <CopyButton value={d.ip} label="Copy IP address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />}
                 </span>
               </TableCell>
               <TableCell className="font-mono text-xs text-muted-foreground">
@@ -126,6 +128,7 @@ export function DeviceTable({
                       <title>{randomMacHint}</title>
                     </Shuffle>
                   )}
+                  {d.macs[0] && <CopyButton value={d.macs[0]} label="Copy MAC address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />}
                 </span>
               </TableCell>
               <TableCell className="max-w-44 truncate text-muted-foreground" title={[d.vendor ?? d.manufacturer, d.model].filter(Boolean).join(" · ") || undefined}>

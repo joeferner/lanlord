@@ -4,6 +4,7 @@ import { History, Trash2 } from "lucide-react";
 import type { Device, DeviceType } from "@/api/client";
 import { useCreateDevice, useDeleteDevice, useScanStatus, useSettings, useUpdateDevice, handled } from "@/api/hooks";
 import { displayName, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
+import { CopyButton } from "@/components/CopyButton";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { LocationSelect } from "@/components/LocationSelect";
 import { TagInput } from "@/components/TagInput";
@@ -134,12 +135,16 @@ function DeviceForm({
               </span>
             </Info>
             <Info label="IP address">
-              <span className="font-mono">{device.ip ?? "—"}</span>
+              <span className="inline-flex items-center gap-1">
+                <span className="font-mono">{device.ip ?? "—"}</span>
+                {device.ip && <CopyButton value={device.ip} label="Copy IP address" />}
+              </span>
             </Info>
             <Info label={device.macs.length > 1 ? "MACs" : "MAC"}>
               {device.macs.map((m) => (
-                <div key={m}>
+                <div key={m} className="flex items-center gap-1">
                   <span className="font-mono">{m}</span>
+                  <CopyButton value={m} label="Copy MAC address" />
                   {isRandomMac(m) && (
                     <span className="ml-1.5 text-amber-600 dark:text-amber-400" title={randomMacHint}>
                       random

@@ -14,6 +14,7 @@ import {
   useScanStatus,
   useSettings,
 } from "@/api/hooks";
+import { CopyButton } from "@/components/CopyButton";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { deviceTypes } from "@/deviceTypes";
@@ -122,12 +123,18 @@ function DetailsCard({ device }: { device: Device }) {
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
           <Item label="IP address">
-            <span className="font-mono">{device.ip ?? "—"}</span>
+            <span className="inline-flex items-center gap-1">
+              <span className="font-mono">{device.ip ?? "—"}</span>
+              {device.ip && <CopyButton value={device.ip} label="Copy IP address" />}
+            </span>
           </Item>
           <Item label={device.macs.length > 1 ? "MACs" : "MAC"}>
             {device.macs.map((m) => (
               <div key={m} className="flex flex-wrap items-center gap-x-2">
-                <span className="font-mono">{m}</span>
+                <span className="inline-flex items-center gap-1">
+                  <span className="font-mono">{m}</span>
+                  <CopyButton value={m} label="Copy MAC address" />
+                </span>
                 {isRandomMac(m) && (
                   <span className="inline-flex items-center gap-1 text-xs text-amber-600 dark:text-amber-400" title={randomMacHint}>
                     <Shuffle className="size-3" /> random

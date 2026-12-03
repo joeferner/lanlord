@@ -12,6 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { fullDate, timeAgo } from "@/format";
 import { useNow } from "@/hooks/useNow";
+import { copyText } from "@/lib/clipboard";
 
 const roleItems: Record<Role, string> = { viewer: "Read-only", admin: "Admin" };
 const expiryItems: Record<string, string> = { never: "Never expires", "30": "30 days", "90": "90 days", "365": "1 year" };
@@ -64,8 +65,8 @@ export function TokensDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
 function NewToken({ token }: { token: string }) {
   const [copied, setCopied] = useState(false);
-  const copy = handled(async () => {
-    await navigator.clipboard.writeText(token);
+  const copy = handled(async (near: HTMLElement) => {
+    await copyText(token, near);
     setCopied(true);
   });
   return (
@@ -75,7 +76,7 @@ function NewToken({ token }: { token: string }) {
         <p>It will not be shown again.</p>
         <div className="flex gap-2">
           <Input readOnly value={token} className="font-mono text-xs" onFocus={(e) => e.target.select()} aria-label="New API token" />
-          <Button variant="outline" onClick={() => copy()} aria-label="Copy token">
+          <Button variant="outline" onClick={(e) => copy(e.currentTarget)} aria-label="Copy token">
             {copied ? <Check /> : <Copy />} {copied ? "Copied" : "Copy"}
           </Button>
         </div>
