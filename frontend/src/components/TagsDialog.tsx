@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router";
 import { Check, Pencil, Trash2 } from "lucide-react";
 import type { Tag } from "@/api/client";
 import { useDeleteTag, useRenameTag, useTags, handled } from "@/api/hooks";
@@ -20,7 +21,7 @@ export function TagsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
         </DialogHeader>
         <ul className="-mx-4 -mb-4 max-h-96 divide-y overflow-y-auto border-t">
           {tags.map((t) => (
-            <TagRow key={t.id} tag={t} />
+            <TagRow key={t.id} tag={t} onNavigate={() => onOpenChange(false)} />
           ))}
           {tags.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No tags yet.</li>}
         </ul>
@@ -29,7 +30,8 @@ export function TagsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
   );
 }
 
-function TagRow({ tag }: { tag: Tag }) {
+/** `onNavigate`: the device count was clicked, which shows those devices; close the dialog. */
+function TagRow({ tag, onNavigate }: { tag: Tag; onNavigate: () => void }) {
   const rename = useRenameTag();
   const remove = useDeleteTag();
   const [editing, setEditing] = useState(false);
@@ -69,7 +71,18 @@ function TagRow({ tag }: { tag: Tag }) {
         ) : (
           <>
             <span className="flex-1 text-sm">{tag.name}</span>
-            <span className="text-xs text-muted-foreground">{devices}</span>
+            {tag.device_count > 0 ? (
+              <Link
+                to={`/?tag=${encodeURIComponent(tag.name)}`}
+                onClick={onNavigate}
+                className="text-xs text-muted-foreground underline-offset-2 hover:text-primary hover:underline"
+                title="Show these devices"
+              >
+                {devices}
+              </Link>
+            ) : (
+              <span className="text-xs text-muted-foreground">{devices}</span>
+            )}
             <Button variant="ghost" size="icon-sm" onClick={() => setEditing(true)} aria-label={`Rename ${tag.name}`}>
               <Pencil />
             </Button>

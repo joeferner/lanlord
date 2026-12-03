@@ -1,13 +1,11 @@
-import { useMemo, useState } from "react";
-import { Download, MapPin, Plus, Search, Tag as TagIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Download, Plus, Search } from "lucide-react";
 import type { Device } from "@/api/client";
-import { useNavigate } from "react-router";
+import { useNavigate, useSearchParams } from "react-router";
 import { useCanEdit, useDevices, useLocations, useTags } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTable } from "@/components/DeviceTable";
-import { LocationsDialog } from "@/components/LocationsDialog";
 import { ScanStatusBar } from "@/components/ScanStatusBar";
-import { TagsDialog } from "@/components/TagsDialog";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -15,6 +13,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 
 /** The status buttons: presence, or devices not yet marked as known. */
 type Presence = "all" | "online" | "offline" | "unknown";
+const presences: Presence[] = ["all", "online", "offline", "unknown"];
 /** What the side sheet shows; kept while it animates closed. */
 type SheetTarget = { kind: "new" } | { kind: "edit"; device: Device };
 
@@ -25,14 +24,40 @@ export function DevicesPage() {
   const canEdit = useCanEdit();
   const navigate = useNavigate();
 
-  const [presence, setPresence] = useState<Presence>("all");
-  const [locationFilter, setLocationFilter] = useState("all");
-  const [tagFilter, setTagFilter] = useState<string | null>(null);
-  const [search, setSearch] = useState("");
+  // The filters live in the URL (`?status=unknown&location=3&tag=iot&q=pi`), so a filtered view can
+  // be linked to (the Tags and Locations dialogs do) and bookmarked.
+  const [params, setParams] = useSearchParams();
+  const status = params.get("status") as Presence | null;
+  const presence: Presence = status && presences.includes(status) ? status : "all";
+  // A location id, "none" (no location) or "all".
+  const locationFilter = params.get("location") ?? "all";
+  const tagFilter = params.get("tag");
+  const search = params.get("q") ?? "";
+  const setParam = (key: string, value: string | null) =>
+    setParams(
+      (p) => {
+        const next = new URLSearchParams(p);
+        if (value) next.set(key, value);
+        else next.delete(key);
+        return next;
+      },
+      // Typing in the search box should not add a history entry per keystroke.
+      { replace: true },
+    );
+  const setPresence = (p: Presence) => setParam("status", p === "all" ? null : p);
+  const setLocationFilter = (v: string) => setParam("location", v === "all" ? null : v);
+  const setTagFilter = (v: string | null) => setParam("tag", v);
+  const setSearch = (v: string) => setParam("q", v || null);
+  // The search box is uncontrolled: the URL updates a moment after each keystroke, and a controlled
+  // input would snap back to the older value in between and drop characters. Copy the URL into it
+  // only when the change came from elsewhere (a link, back/forward), not while typing.
+  const searchInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const input = searchInput.current;
+    if (input && input !== document.activeElement && input.value !== search) input.value = search;
+  }, [search]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [sheetTarget, setSheetTarget] = useState<SheetTarget>({ kind: "new" });
-  const [showLocations, setShowLocations] = useState(false);
-  const [showTags, setShowTags] = useState(false);
 
   const all = useMemo(() => devices.data ?? [], [devices.data]);
   const counts = {
@@ -114,7 +139,8 @@ export function DevicesPage() {
             className="pl-8"
             placeholder="Search name, IP, MAC, vendor…"
             aria-label="Search devices"
-            value={search}
+            ref={searchInput}
+            defaultValue={search}
             onChange={(e) => setSearch(e.target.value)}
           />
         </div>
@@ -163,13 +189,6 @@ export function DevicesPage() {
           </a>
           {canEdit && (
             <>
-              {/* Icons only below 2xl, so the filters and buttons stay on one line on a laptop. */}
-              <Button variant="outline" onClick={() => setShowTags(true)} aria-label="Tags" title="Manage tags">
-                <TagIcon /> <span className="hidden 2xl:inline">Tags</span>
-              </Button>
-              <Button variant="outline" onClick={() => setShowLocations(true)} aria-label="Locations" title="Manage locations">
-                <MapPin /> <span className="hidden 2xl:inline">Locations</span>
-              </Button>
               <Button onClick={() => openSheet({ kind: "new" })}>
                 <Plus /> Add device
               </Button>
@@ -204,8 +223,6 @@ export function DevicesPage() {
           <p className="py-12 text-center text-sm text-muted-foreground">No devices match the filters.</p>
         ))}
       <DeviceSheet open={sheetOpen} onOpenChange={setSheetOpen} device={sheetDevice} />
-      <LocationsDialog open={showLocations} onOpenChange={setShowLocations} />
-      <TagsDialog open={showTags} onOpenChange={setShowTags} />
     </>
   );
 }

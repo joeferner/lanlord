@@ -1,13 +1,24 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
-import { Bell, BookOpen, KeyRound, LogOut, Settings as SettingsIcon } from "lucide-react";
+import { Bell, BookOpen, KeyRound, LogOut, MapPin, Menu, Settings as SettingsIcon, Tag as TagIcon } from "lucide-react";
 import { useMe, useServerInfo } from "@/api/hooks";
 import { useLiveConnected, useLiveUpdates } from "@/api/live";
 import { AlertsDialog } from "@/components/AlertsDialog";
+import { LocationsDialog } from "@/components/LocationsDialog";
 import { SettingsDialog } from "@/components/SettingsDialog";
+import { TagsDialog } from "@/components/TagsDialog";
 import { TokensDialog } from "@/components/TokensDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 
 const navLink = cn(
@@ -23,6 +34,8 @@ export function Layout() {
   const [showSettings, setShowSettings] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showAlerts, setShowAlerts] = useState(false);
+  const [showTags, setShowTags] = useState(false);
+  const [showLocations, setShowLocations] = useState(false);
   const { pathname } = useLocation();
   // A device's page belongs to "Devices".
   const section = pathname.startsWith("/events") ? "events" : "devices";
@@ -43,47 +56,15 @@ export function Layout() {
               Events
             </Link>
           </nav>
-          <div className="ml-auto flex items-center gap-1">
-            <a href="/api/docs" className={buttonVariants({ variant: "ghost" })}>
-              <BookOpen /> API
-            </a>
-            {me?.role === "admin" && (
-              <Button variant="ghost" onClick={() => setShowTokens(true)}>
-                <KeyRound /> Tokens
-              </Button>
-            )}
-            {me?.role === "admin" && (
-              <Button variant="ghost" onClick={() => setShowAlerts(true)}>
-                <Bell /> Alerts
-              </Button>
-            )}
-            {me?.role === "admin" && (
-              <Button variant="ghost" onClick={() => setShowSettings(true)}>
-                <SettingsIcon /> Settings
-              </Button>
-            )}
-            {me?.auth_mode === "oidc" && (
-              <>
-                <span className="ml-2 flex items-center gap-2 text-sm" title={me.email ?? undefined}>
-                  <span className="max-w-40 truncate">{me.name ?? "Signed in"}</span>
-                  {me.role === "viewer" && <Badge variant="secondary">read-only</Badge>}
-                </span>
-                {/* A real form POST: the server answers with a redirect to the provider's logout. */}
-                <form method="post" action="/auth/logout">
-                  <Button type="submit" variant="ghost" size="icon" title="Log out" aria-label="Log out">
-                    <LogOut />
-                  </Button>
-                </form>
-              </>
-            )}
-            <span
-              className="ml-2 inline-flex items-center gap-1.5 text-xs text-muted-foreground"
-              title={live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically"}
-            >
-              <span className={cn("size-1.5 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
-              {info && `v${info.version}`}
-            </span>
-          </div>
+          <HeaderMenu
+            name={me?.auth_mode === "oidc" ? (me.name ?? "Signed in") : null}
+            email={me?.email ?? null}
+            readOnly={me?.auth_mode === "oidc" && me.role === "viewer"}
+            admin={me?.role === "admin"}
+            version={info?.version ?? null}
+            live={live}
+            open={{ tags: () => setShowTags(true), locations: () => setShowLocations(true), tokens: () => setShowTokens(true), alerts: () => setShowAlerts(true), settings: () => setShowSettings(true) }}
+          />
         </div>
       </header>
 
@@ -94,7 +75,101 @@ export function Layout() {
       <SettingsDialog open={showSettings} onOpenChange={setShowSettings} />
       <TokensDialog open={showTokens} onOpenChange={setShowTokens} />
       <AlertsDialog open={showAlerts} onOpenChange={setShowAlerts} />
+      <TagsDialog open={showTags} onOpenChange={setShowTags} />
+      <LocationsDialog open={showLocations} onOpenChange={setShowLocations} />
       <ScrollRestoration />
+    </div>
+  );
+}
+
+/** Everything that is not a section of the app: docs, admin setup, the account, and the version. */
+function HeaderMenu({
+  name,
+  email,
+  readOnly,
+  admin,
+  version,
+  live,
+  open,
+}: {
+  /** Shown when logged in with OIDC; `null` without login. */
+  name: string | null;
+  email: string | null;
+  readOnly: boolean;
+  admin: boolean;
+  version: string | null;
+  live: boolean;
+  open: Record<"tags" | "locations" | "tokens" | "alerts" | "settings", () => void>;
+}) {
+  // Logging out is a real form POST: the server answers with a redirect to the provider's logout.
+  const logout = useRef<HTMLFormElement>(null);
+  const liveText = live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically";
+
+  return (
+    <div className="ml-auto">
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label="Menu" />}>
+          <Menu />
+          {/* Only a problem needs to show without opening the menu. */}
+          {!live && <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500" title={liveText} />}
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-56">
+          {name && (
+            <>
+              <DropdownMenuGroup>
+                <DropdownMenuLabel className="flex items-center gap-2">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-foreground">{name}</span>
+                    {email && <span className="block truncate text-xs font-normal">{email}</span>}
+                  </span>
+                  {readOnly && <Badge variant="secondary" className="ml-auto">read-only</Badge>}
+                </DropdownMenuLabel>
+              </DropdownMenuGroup>
+              <DropdownMenuSeparator />
+            </>
+          )}
+          <DropdownMenuItem render={<a href="/api/docs" />}>
+            <BookOpen /> API docs
+          </DropdownMenuItem>
+          {admin && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={open.tags}>
+                <TagIcon /> Tags
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={open.locations}>
+                <MapPin /> Locations
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={open.tokens}>
+                <KeyRound /> Tokens
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={open.alerts}>
+                <Bell /> Alerts
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={open.settings}>
+                <SettingsIcon /> Settings
+              </DropdownMenuItem>
+            </>
+          )}
+          {name && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={() => logout.current?.submit()}>
+                <LogOut /> Log out
+              </DropdownMenuItem>
+            </>
+          )}
+          <DropdownMenuSeparator />
+          <DropdownMenuGroup>
+            <DropdownMenuLabel className="flex items-center gap-1.5 text-xs font-normal" title={liveText}>
+              <span className={cn("size-1.5 rounded-full", live ? "bg-emerald-500" : "bg-amber-500")} />
+              {live ? "Live" : "Reconnecting…"}
+              {version && <span className="ml-auto tabular-nums">v{version}</span>}
+            </DropdownMenuLabel>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {name && <form ref={logout} method="post" action="/auth/logout" hidden />}
     </div>
   );
 }
