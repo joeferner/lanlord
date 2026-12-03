@@ -17,7 +17,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use pnet_datalink::{Channel, MacAddr};
+use pnet_datalink::{Channel, DataLinkReceiver, DataLinkSender, MacAddr};
 use pnet_packet::{
     MutablePacket, Packet,
     arp::{ArpHardwareTypes, ArpOperations, ArpPacket, MutableArpPacket},
@@ -52,13 +52,8 @@ pub type SweepHosts = HashMap<MacAddr, Ipv4Addr>;
 
 /// Runs one blocking sweep of `target`.
 pub fn sweep(target: &Target, opts: &SweepOptions) -> anyhow::Result<SweepHosts> {
-    let config = pnet_datalink::Config {
-        read_timeout: Some(Duration::from_millis(100)),
-        ..Default::default()
-    };
-    let (mut tx, mut rx) = match pnet_datalink::channel(&target.interface, config) {
-        Ok(Channel::Ethernet(tx, rx)) => (tx, rx),
-        Ok(_) => bail!("unsupported channel type on {}", target.interface.name),
+    let (mut tx, mut rx) = match open(target) {
+        Ok(channel) => channel,
         Err(err) if err.kind() == io::ErrorKind::PermissionDenied => bail!(
             "no permission to open a raw socket on {}: run as root or grant CAP_NET_RAW \
              (e.g. `sudo setcap cap_net_raw,cap_net_admin+eip <lanlord binary>`)",
@@ -137,6 +132,60 @@ pub fn sweep(target: &Target, opts: &SweepOptions) -> anyhow::Result<SweepHosts>
     // We never answer our own requests, but this machine is on the network too.
     found.insert(target.mac, target.ip);
     Ok(found)
+}
+
+/// Opens a raw Ethernet channel on the target interface; reads time out
+/// every 100 ms so callers can check their deadlines.
+fn open(target: &Target) -> io::Result<(Box<dyn DataLinkSender>, Box<dyn DataLinkReceiver>)> {
+    let config = pnet_datalink::Config {
+        read_timeout: Some(Duration::from_millis(100)),
+        ..Default::default()
+    };
+    match pnet_datalink::channel(&target.interface, config)? {
+        Channel::Ethernet(tx, rx) => Ok((tx, rx)),
+        _ => Err(io::Error::other(format!(
+            "unsupported channel type on {}",
+            target.interface.name
+        ))),
+    }
+}
+
+/// Asks who has `ip` now and returns the MAC that answers within `wait`, or
+/// `None` if nobody does. The request is repeated a few times within `wait`.
+///
+/// Unlike a stored IP, the answer cannot be stale: only the host that holds
+/// the address right now replies. Errors are those of opening the raw socket
+/// (`PermissionDenied` without `CAP_NET_RAW`) or sending.
+pub fn probe(target: &Target, ip: Ipv4Addr, wait: Duration) -> io::Result<Option<MacAddr>> {
+    const TRIES: u32 = 3;
+    if ip == target.ip {
+        return Ok(Some(target.mac));
+    }
+    let (mut tx, mut rx) = open(target)?;
+    let mut frame = [0u8; 42];
+    build_request(&mut frame, target.mac, target.ip, ip);
+    let start = Instant::now();
+    let mut sent = 0;
+    while start.elapsed() < wait {
+        if sent < TRIES && start.elapsed() >= wait * sent / TRIES {
+            tx.send_to(&frame, None)
+                .unwrap_or_else(|| Err(io::Error::other("send buffer full")))?;
+            sent += 1;
+        }
+        match rx.next() {
+            Ok(frame) => {
+                if let Some((mac, from)) = parse_arp_sender(frame)
+                    && from == ip
+                    && mac != target.mac
+                {
+                    return Ok(Some(mac));
+                }
+            }
+            Err(err) if err.kind() == io::ErrorKind::TimedOut => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(None)
 }
 
 /// Writes an Ethernet broadcast frame with an ARP who-has request for `target_ip`.

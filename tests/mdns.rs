@@ -20,7 +20,7 @@ use lanlord::{
     },
     metrics::Metrics,
     oui::Oui,
-    scan::Scanner,
+    scan::{Scanner, resolve::MacResolver},
     web,
 };
 
@@ -260,4 +260,35 @@ async fn repeats_are_not_rewritten() {
     let after = db.mdns_details(id).await.unwrap();
     assert_eq!(before.services[0].last_seen, after.services[0].last_seen);
     assert_eq!(before.hosts[0].last_seen, after.hosts[0].last_seen);
+}
+
+#[tokio::test]
+async fn records_go_to_the_current_holder_of_an_address() {
+    let db = db().await;
+    // The last sweep saw the old holder at .45 and the speaker at .50; since
+    // then the router handed .45 to the speaker.
+    let old_holder = device_at(&db, "aa:00:00:00:00:45", 45).await;
+    let speaker = device_at(&db, "aa:00:00:00:00:50", 50).await;
+    let resolver = MacResolver::fixed([(ip(45), "aa:00:00:00:00:50".to_string())]);
+    let mut interp = Interpreter::new("192.168.1.0/24".parse().unwrap());
+    let mut recorder = Recorder::new(db.clone(), Live::new()).with_resolver(resolver);
+    recorder
+        .record(&interp.interpret(ip(45), &cast_packet("Den")))
+        .await
+        .unwrap();
+    let old = db.mdns_details(old_holder).await.unwrap();
+    assert!(old.hosts.is_empty() && old.services.is_empty());
+    let new = db.mdns_details(speaker).await.unwrap();
+    assert_eq!(new.services[0].service, "_googlecast._tcp");
+
+    // An address whose holder is not a known device yet is skipped, even if
+    // a device had it at the last sweep.
+    let resolver = MacResolver::fixed([(ip(45), "aa:00:00:00:00:99".to_string())]);
+    let mut recorder = Recorder::new(db.clone(), Live::new()).with_resolver(resolver);
+    let packet = vec![rec("stranger.local", Data::A(ip(45)))];
+    recorder
+        .record(&interp.interpret(ip(45), &packet))
+        .await
+        .unwrap();
+    assert!(db.mdns_details(old_holder).await.unwrap().hosts.is_empty());
 }

@@ -9,6 +9,7 @@
 
 pub mod arp;
 pub mod net;
+pub mod resolve;
 
 use std::{
     collections::HashSet,

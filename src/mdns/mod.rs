@@ -36,7 +36,7 @@ use crate::{
     db::{Db, MdnsServiceSeen},
     live::{Live, Topic},
     metrics::Metrics,
-    scan::net::Target,
+    scan::{net::Target, resolve::MacResolver},
 };
 
 use packet::{Data, Name, Record};
@@ -121,7 +121,7 @@ async fn run(
     let (tx, rx) = mpsc::channel::<Received>(1024);
     tokio::spawn(record_loop(
         Interpreter::new(cidr),
-        Recorder::new(db.clone(), live),
+        Recorder::new(db.clone(), live).with_resolver(MacResolver::arp(target.clone())),
         db.clone(),
         rx,
     ));
@@ -527,6 +527,7 @@ async fn record_loop(
 pub struct Recorder {
     db: Db,
     live: Live,
+    resolver: MacResolver,
     /// (address, what) -> when last written and a hash of it.
     recent: HashMap<(Ipv4Addr, String), (Instant, u64)>,
 }
@@ -536,8 +537,15 @@ impl Recorder {
         Self {
             db,
             live,
+            resolver: MacResolver::stored(),
             recent: HashMap::new(),
         }
+    }
+
+    /// Matches senders with `resolver` instead of the stored addresses.
+    pub fn with_resolver(mut self, resolver: MacResolver) -> Self {
+        self.resolver = resolver;
+        self
     }
 
     /// Stores observations (of one packet); refreshes names of the devices
@@ -565,8 +573,8 @@ impl Recorder {
                 Some(m) => m.clone(),
                 None => {
                     let m = self
-                        .db
-                        .device_for_ip(&obs.ip().to_string())
+                        .resolver
+                        .device_for_ip(&self.db, obs.ip())
                         .await?
                         .map(|(_, mac)| mac);
                     macs.insert(obs.ip(), m.clone());

@@ -89,7 +89,19 @@ pub(crate) fn model_label(name: Option<&str>, number: Option<&str>) -> Option<St
 }
 
 impl Db {
-    /// The device that currently has `ip`, and the MAC it was last seen with.
+    /// The device a MAC belongs to.
+    pub async fn device_for_mac(&self, mac: &str) -> sqlx::Result<Option<i64>> {
+        with_pool!(self, p => {
+            sqlx::query_scalar("SELECT device_id FROM device_macs WHERE mac = $1")
+                .bind(mac)
+                .fetch_optional(p)
+                .await
+        })
+    }
+
+    /// The device that had `ip` at the last sweep, and the MAC it was last
+    /// seen with. Stale once addresses change: prefer
+    /// [`MacResolver`](crate::scan::resolve::MacResolver).
     pub async fn device_for_ip(&self, ip: &str) -> sqlx::Result<Option<(i64, String)>> {
         with_pool!(self, p => {
             sqlx::query_as(

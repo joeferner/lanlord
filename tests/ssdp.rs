@@ -12,6 +12,7 @@ use lanlord::{
     db::{Db, DeviceChanges, SeenHost},
     live::Live,
     metrics::Metrics,
+    scan::resolve::MacResolver,
     ssdp::{Announcement, Recorder},
 };
 
@@ -252,4 +253,36 @@ async fn refuses_bad_locations_and_documents() {
     stranger.from = "127.0.0.9".parse().unwrap();
     rec.record(&stranger).await.unwrap();
     assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn announcements_go_to_the_current_holder_of_an_address() {
+    let db = db().await;
+    let (_hits, port) = start_device().await;
+    // The last sweep saw the old holder at 127.0.0.1 and the speaker
+    // elsewhere; since then the speaker got 127.0.0.1.
+    let old_holder = device_at_localhost(&db, "aa:00:00:00:00:04").await;
+    let speaker = db
+        .apply_sweep(
+            &[SeenHost {
+                mac: "aa:00:00:00:00:05".into(),
+                ip: "127.0.0.9".into(),
+            }],
+            Utc::now(),
+            3,
+        )
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    let resolver = MacResolver::fixed([(
+        "127.0.0.1".parse().unwrap(),
+        "aa:00:00:00:00:05".to_string(),
+    )]);
+    let mut rec = Recorder::new(db.clone(), Live::new(), Metrics::new()).with_resolver(resolver);
+    rec.record(&announcement(port, "/desc.xml", "1"))
+        .await
+        .unwrap();
+    assert!(db.upnp_devices(old_holder).await.unwrap().is_empty());
+    let u = db.upnp_devices(speaker).await.unwrap();
+    assert_eq!(u[0].model_name.as_deref(), Some("Sonos One"));
 }

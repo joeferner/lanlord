@@ -33,7 +33,7 @@ use crate::{
     db::{Db, UpnpFetch},
     live::{Live, Topic},
     metrics::Metrics,
-    scan::net::Target,
+    scan::{net::Target, resolve::MacResolver},
 };
 
 pub use message::Announcement;
@@ -99,7 +99,8 @@ async fn run(
 
     let (ann_tx, ann_rx) = mpsc::channel::<Announcement>(1024);
     tokio::spawn(record_loop(
-        Recorder::new(db.clone(), live, metrics.clone()),
+        Recorder::new(db.clone(), live, metrics.clone())
+            .with_resolver(MacResolver::arp(target.clone())),
         db,
         ann_rx,
     ));
@@ -241,6 +242,7 @@ pub struct Recorder {
     http: reqwest::Client,
     live: Live,
     metrics: Metrics,
+    resolver: MacResolver,
     /// (sender, location) -> when last handled and with what.
     recent: HashMap<(Ipv4Addr, String), (Instant, Announcement)>,
 }
@@ -258,8 +260,15 @@ impl Recorder {
             http,
             live,
             metrics,
+            resolver: MacResolver::stored(),
             recent: HashMap::new(),
         }
+    }
+
+    /// Matches senders with `resolver` instead of the stored addresses.
+    pub fn with_resolver(mut self, resolver: MacResolver) -> Self {
+        self.resolver = resolver;
+        self
     }
 
     /// Handles one announcement; fetches the description if it is due.
@@ -271,7 +280,7 @@ impl Recorder {
         {
             return Ok(());
         }
-        let Some((device_id, mac)) = self.db.device_for_ip(&a.from.to_string()).await? else {
+        let Some((device_id, mac)) = self.resolver.device_for_ip(&self.db, a.from).await? else {
             // Not debounced: the sweep may add it any moment.
             tracing::debug!("SSDP: {} is not a known device yet", a.from);
             return Ok(());
