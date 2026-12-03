@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Check, Eye, Pin, Shuffle } from "lucide-react";
+import { useMemo, useState, type ReactNode } from "react";
+import { ArrowDown, ArrowUp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
@@ -8,20 +8,56 @@ import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
-type SortKey = "status" | "name" | "ip" | "vendor" | "location" | "known" | "first_seen" | "last_seen";
+type SortKey = "status" | "name" | "ip" | "where" | "last_seen";
+
+/** Missing values sort last. */
+const last = "￿";
 
 const sorters: Record<SortKey, (a: Device, b: Device) => number> = {
-  status: (a, b) => Number(b.online) - Number(a.online),
+  // Online, then offline, then devices without a MAC (never either).
+  status: (a, b) => statusRank(a) - statusRank(b),
   name: (a, b) => displayName(a).localeCompare(displayName(b), undefined, { sensitivity: "base" }),
   ip: (a, b) => ipSortKey(a.ip) - ipSortKey(b.ip),
-  vendor: (a, b) => (a.vendor ?? a.manufacturer ?? "\uffff").localeCompare(b.vendor ?? b.manufacturer ?? "\uffff", undefined, { sensitivity: "base" }),
-  location: (a, b) => (a.location_name ?? "￿").localeCompare(b.location_name ?? "￿"),
-  // Unknown devices first.
-  known: (a, b) => Number(a.known) - Number(b.known),
+  where: (a, b) =>
+    (a.location_name ?? last).localeCompare(b.location_name ?? last, undefined, { sensitivity: "base" }) ||
+    (a.connected_to_name ?? last).localeCompare(b.connected_to_name ?? last, undefined, { sensitivity: "base" }) ||
+    (a.connected_port ?? last).localeCompare(b.connected_port ?? last, undefined, { numeric: true }),
   // Newest first.
-  first_seen: (a, b) => (b.first_seen ?? "").localeCompare(a.first_seen ?? ""),
   last_seen: (a, b) => (b.last_seen ?? "").localeCompare(a.last_seen ?? ""),
 };
+
+function statusRank(d: Device): number {
+  if (d.macs.length === 0) return 2;
+  return d.online ? 0 : 1;
+}
+
+/** Each cell is two lines: the main value, and a smaller muted one under it. */
+function TwoLines({ top, bottom }: { top: ReactNode; bottom: ReactNode }) {
+  return (
+    <div className="min-w-0 space-y-0.5">
+      <div className="flex h-5 min-w-0 items-center gap-1.5">{top}</div>
+      <div className="flex h-4 min-w-0 items-center gap-1 text-xs text-muted-foreground">{bottom}</div>
+    </div>
+  );
+}
+
+/**
+ * "Closet switch · port 3", or "Deco Office · Wi-Fi" for a link the router set. A link set by hand
+ * without a port could be either, so it gets a plain arrow.
+ */
+function ConnectedTo({ d }: { d: Device }) {
+  if (d.connected_to_id == null) return <span>—</span>;
+  const wifi = d.connected_source === "router";
+  const [Icon, label] = wifi ? [Wifi, "Wi-Fi"] : d.connected_port ? [EthernetPort, "Wired"] : [CornerDownRight, "Connected to"];
+  const detail = wifi ? "Wi-Fi" : d.connected_port ? `port ${d.connected_port}` : null;
+  return (
+    <>
+      <Icon className="size-3 shrink-0" aria-label={label} />
+      <span className="truncate text-foreground/80">{d.connected_to_name ?? `Device ${d.connected_to_id}`}</span>
+      {detail && <span className="shrink-0">· {detail}</span>}
+    </>
+  );
+}
 
 export function DeviceTable({
   devices,
@@ -61,109 +97,142 @@ export function DeviceTable({
         <TableHeader>
           <TableRow className="text-xs hover:bg-transparent">
             {header("status", "", "w-10 pl-4")}
-            {header("name", "Name")}
-            {header("ip", "IP address")}
-            <TableHead>MAC</TableHead>
-            {header("vendor", "Vendor")}
-            {header("location", "Location")}
+            {header("name", "Device")}
+            {header("ip", "Address")}
+            {header("where", "Where")}
             <TableHead>Tags</TableHead>
-            {header("known", "Known")}
-            {header("first_seen", "First seen")}
-            {header("last_seen", "Last seen", "pr-4")}
+            {header("last_seen", "Seen", "pr-4")}
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rows.map((d) => (
-            <TableRow
-              key={d.id}
-              tabIndex={0}
-              aria-selected={selectedId === d.id}
-              onClick={() => onSelect(d)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onSelect(d);
-                }
-              }}
-              className={cn(
-                "group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
-                selectedId === d.id && "bg-primary/5 hover:bg-primary/10",
-              )}
-            >
-              <TableCell className="pl-4">
-                {d.macs.length === 0 ? (
-                  // Added by hand without a MAC (e.g. an unmanaged switch): never online or offline.
-                  <span title="No MAC address: never seen on the network" className="text-muted-foreground">
-                    —
-                  </span>
-                ) : (
-                  <>
-                    <span
-                      title={d.online ? "Online" : "Offline"}
-                      className={cn(
-                        "block size-2.5 rounded-full",
-                        d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
-                      )}
-                    />
-                    <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
-                  </>
+          {rows.map((d) => {
+            const vendor = d.vendor ?? d.manufacturer;
+            const subtitle = [vendor ?? (d.random_mac ? "Random MAC" : null), d.model, d.comments].filter(Boolean).join(" · ");
+            return (
+              <TableRow
+                key={d.id}
+                tabIndex={0}
+                aria-selected={selectedId === d.id}
+                onClick={() => onSelect(d)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelect(d);
+                  }
+                }}
+                className={cn(
+                  "group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
+                  selectedId === d.id && "bg-primary/5 hover:bg-primary/10",
                 )}
-              </TableCell>
-              <TableCell>
-                <div className="flex items-center gap-2.5">
-                  <DeviceTypeIcon type={d.device_type} />
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className={d.name ? "font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
-                      {d.watched && <Eye className="size-3.5 text-primary" aria-label="Watched" />}
-                    </div>
-                    {d.comments && <div className="max-w-xs truncate text-xs text-muted-foreground">{d.comments}</div>}
-                  </div>
-                </div>
-              </TableCell>
-              <TableCell className="font-mono text-xs">
-                <span className="inline-flex items-center gap-1">
-                  {d.ip ?? <span className="text-muted-foreground">—</span>}
-                  {d.static_ip && <Pin className="size-3 text-muted-foreground" aria-label="Static IP" />}
-                  {d.ip && <CopyButton value={d.ip} label="Copy IP address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />}
-                </span>
-              </TableCell>
-              <TableCell className="font-mono text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  {d.macs[0]}
-                  {d.macs.length > 1 && <span>+{d.macs.length - 1}</span>}
-                  {d.random_mac && (
-                    <Shuffle className="size-3 text-amber-600 dark:text-amber-400" aria-label="Random MAC">
-                      <title>{randomMacHint}</title>
-                    </Shuffle>
+              >
+                <TableCell className="pl-4">
+                  {d.macs.length === 0 ? (
+                    // Added by hand without a MAC (e.g. an unmanaged switch): never online or offline.
+                    <span title="No MAC address: never seen on the network" className="text-muted-foreground">
+                      —
+                    </span>
+                  ) : (
+                    <>
+                      <span
+                        title={d.online ? "Online" : "Offline"}
+                        className={cn(
+                          "block size-2.5 rounded-full",
+                          d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
+                        )}
+                      />
+                      <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
+                    </>
                   )}
-                  {d.macs[0] && <CopyButton value={d.macs[0]} label="Copy MAC address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />}
-                </span>
-              </TableCell>
-              <TableCell className="max-w-44 truncate text-muted-foreground" title={[d.vendor ?? d.manufacturer, d.model].filter(Boolean).join(" · ") || undefined}>
-                {d.vendor ?? d.manufacturer ?? (d.random_mac ? <span className="italic">Random MAC</span> : "—")}
-              </TableCell>
-              <TableCell>{d.location_name ?? <span className="text-muted-foreground">—</span>}</TableCell>
-              <TableCell>
-                <div className="flex max-w-56 flex-wrap gap-1">
-                  {d.tags.map((t) => (
-                    <Badge key={t} variant="secondary">
-                      {t}
-                    </Badge>
-                  ))}
-                </div>
-              </TableCell>
-              <TableCell>
-                {d.known && <Check className="size-4 text-muted-foreground" aria-label="Known" />}
-              </TableCell>
-              <TableCell className="text-muted-foreground" title={fullDate(d.first_seen)}>
-                {timeAgo(d.first_seen)}
-              </TableCell>
-              <TableCell className="pr-4 text-muted-foreground" title={fullDate(d.last_seen)}>
-                {timeAgo(d.last_seen)}
-              </TableCell>
-            </TableRow>
-          ))}
+                </TableCell>
+
+                <TableCell>
+                  <div className="flex items-center gap-2.5">
+                    <DeviceTypeIcon type={d.device_type} />
+                    <TwoLines
+                      top={
+                        <>
+                          <span className={d.name ? "truncate font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
+                          {d.watched && <Eye className="size-3.5 shrink-0 text-primary" aria-label="Watched" />}
+                          {!d.known && (
+                            <Badge variant="secondary" className="bg-amber-100 text-amber-800 dark:bg-amber-400/15 dark:text-amber-300" title="Not marked as known">
+                              New
+                            </Badge>
+                          )}
+                        </>
+                      }
+                      bottom={
+                        <span className="max-w-72 truncate" title={subtitle || undefined}>
+                          {subtitle || "—"}
+                        </span>
+                      }
+                    />
+                  </div>
+                </TableCell>
+
+                <TableCell>
+                  <TwoLines
+                    top={
+                      <span className="inline-flex items-center gap-1 font-mono text-xs">
+                        {d.ip ?? <span className="text-muted-foreground">—</span>}
+                        {d.static_ip && <Pin className="size-3 text-muted-foreground" aria-label="Static IP" />}
+                        {d.ip && <CopyButton value={d.ip} label="Copy IP address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />}
+                      </span>
+                    }
+                    bottom={
+                      d.macs[0] ? (
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px]">
+                          {d.macs[0]}
+                          {d.macs.length > 1 && <span className="font-sans">+{d.macs.length - 1}</span>}
+                          {d.random_mac && (
+                            <Shuffle className="size-3 text-amber-600 dark:text-amber-400" aria-label="Random MAC">
+                              <title>{randomMacHint}</title>
+                            </Shuffle>
+                          )}
+                          <CopyButton value={d.macs[0]} label="Copy MAC address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />
+                        </span>
+                      ) : (
+                        <span>No MAC · added by hand</span>
+                      )
+                    }
+                  />
+                </TableCell>
+
+                <TableCell className="max-w-72">
+                  <TwoLines
+                    top={d.location_name ?? <span className="text-muted-foreground">No location</span>}
+                    bottom={<ConnectedTo d={d} />}
+                  />
+                </TableCell>
+
+                <TableCell>
+                  <div className="flex max-w-56 flex-wrap gap-1">
+                    {d.tags.map((t) => (
+                      <Badge key={t} variant="secondary">
+                        {t}
+                      </Badge>
+                    ))}
+                  </div>
+                </TableCell>
+
+                <TableCell className="pr-4">
+                  <TwoLines
+                    top={
+                      <span className={d.online ? undefined : "text-muted-foreground"} title={fullDate(d.last_seen)}>
+                        {d.last_seen ? timeAgo(d.last_seen) : "—"}
+                      </span>
+                    }
+                    bottom={
+                      d.first_seen ? (
+                        <span title={fullDate(d.first_seen)}>first {timeAgo(d.first_seen)}</span>
+                      ) : (
+                        <span title={fullDate(d.created_at)}>added {timeAgo(d.created_at)}</span>
+                      )
+                    }
+                  />
+                </TableCell>
+              </TableRow>
+            );
+          })}
         </TableBody>
       </Table>
     </div>
