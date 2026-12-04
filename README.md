@@ -157,6 +157,19 @@ claude mcp add --transport http lanlord https://lanlord.example.com/mcp \
   --header "Authorization: Bearer lanlord_..."
 ```
 
+### Device names
+
+A device you have not named takes the best name its sources give, in this order: the router, DHCP, mDNS (Bonjour),
+SNMP, UPnP, NetBIOS and DNS; the sections below say what each one reports. Clearing a name you set brings the
+automatic one back.
+
+A local domain at the end of an automatic name is removed, so `nas.home.arpa`, `tv.lan` and `host.fritz.box` show as
+`nas`, `tv` and `host`. Removed are common ones (`lan`, `local`, `home`, `home.arpa`, `localdomain`, `internal`,
+`intranet`, `private`, `fritz.box`), the search domains of lanlord's own resolver (`/etc/resolv.conf`, usually the
+router's domain) and those you list under **Local domains** in Settings (`local_domains`). Only listed domains go, the
+longest that matches, so a name like `Mr. Smith's TV` or `my.device` stays as it is. The device page still shows each
+source's full name.
+
 ### Router integration (TP-Link Deco)
 
 lanlord can read your router's client list and DHCP reservations on every sweep (read-only). It then:

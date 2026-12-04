@@ -1448,6 +1448,17 @@ export interface components {
              */
             forget_random_mac_days: number;
             /**
+             * @description Domains removed from the end of automatic device names
+             *     (`pi.ferner.home` names the device `pi`), besides the built-in ones
+             *     (`lan`, `local`, `home.arpa`, `fritz.box`, ...) and the search domains
+             *     of this server's resolver. Lowercase, without leading or trailing
+             *     dots.
+             * @example [
+             *       "ferner.home"
+             *     ]
+             */
+            local_domains: string[];
+            /**
              * @description Listen for mDNS (Bonjour) announcements and ask devices for their
              *     host names and services: names, models and kinds of device.
              */
@@ -1618,6 +1629,14 @@ export interface components {
             disabled_probes?: string[] | null;
             /** Format: int32 */
             forget_random_mac_days?: number | null;
+            /**
+             * @description Replaces the list of domains removed from automatic device names.
+             *     Written as `ferner.home`, `.ferner.home` or `*.ferner.home`; any case.
+             * @example [
+             *       "ferner.home"
+             *     ]
+             */
+            local_domains?: string[] | null;
             mdns_enabled?: boolean | null;
             /** Format: int32 */
             offline_after_sweeps?: number | null;

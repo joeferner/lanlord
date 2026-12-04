@@ -66,6 +66,13 @@ pub struct Settings {
     /// kept as they are.
     #[schema(example = json!(["nmap"]))]
     pub disabled_probes: Vec<String>,
+    /// Domains removed from the end of automatic device names
+    /// (`pi.ferner.home` names the device `pi`), besides the built-in ones
+    /// (`lan`, `local`, `home.arpa`, `fritz.box`, ...) and the search domains
+    /// of this server's resolver. Lowercase, without leading or trailing
+    /// dots.
+    #[schema(example = json!(["ferner.home"]))]
+    pub local_domains: Vec<String>,
 }
 
 impl Default for Settings {
@@ -85,6 +92,7 @@ impl Default for Settings {
             dhcp_trusted_servers: Vec::new(),
             passive_presence_enabled: true,
             disabled_probes: vec!["nmap".into()],
+            local_domains: Vec::new(),
         }
     }
 }
@@ -179,6 +187,17 @@ impl Settings {
                 .any(|p| p.is_empty() || p.len() > 64)
         {
             return Err("disabled_probes must be up to 32 probe names".into());
+        }
+        if self.local_domains.len() > crate::names::MAX_LOCAL_DOMAINS
+            || self
+                .local_domains
+                .iter()
+                .any(|d| crate::names::normalize_domain(d).as_ref() != Some(d))
+        {
+            return Err(format!(
+                "local_domains must be up to {} domain names, such as ferner.home",
+                crate::names::MAX_LOCAL_DOMAINS
+            ));
         }
         Ok(())
     }

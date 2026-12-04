@@ -40,6 +40,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
   const [passive, setPassive] = useState(settings.passive_presence_enabled);
   const [disabledProbes, setDisabledProbes] = useState(settings.disabled_probes);
+  const [localDomains, setLocalDomains] = useState(settings.local_domains.join(" "));
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -53,6 +54,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       dhcp_enabled: dhcp,
       passive_presence_enabled: passive,
       disabled_probes: disabledProbes,
+      local_domains: localDomains.split(/[\s,]+/).filter(Boolean),
     });
     onDone();
   });
@@ -127,6 +129,19 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           </span>
         </span>
       </label>
+      <div className="space-y-1.5">
+        <Label htmlFor="local-domains">Local domains</Label>
+        <Input
+          id="local-domains"
+          placeholder="ferner.home"
+          value={localDomains}
+          onChange={(e) => setLocalDomains(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          Removed from the end of automatic names, so nas.ferner.home shows as nas. Separate several with spaces. lan, local,
+          home.arpa, fritz.box and other common ones, and this server's DNS search domains, are removed anyway.
+        </p>
+      </div>
       <ProbeSettings disabled={disabledProbes} onChange={setDisabledProbes} />
       {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
       <DialogFooter>

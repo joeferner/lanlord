@@ -16,8 +16,15 @@ use tower::ServiceExt;
 use std::sync::{Arc, LazyLock};
 
 use lanlord::{
-    alerts::Alerter, api::AppState, auth::Auth, db::Db, live::Live, metrics::Metrics, oui::Oui,
-    scan::Scanner, web,
+    alerts::Alerter,
+    api::AppState,
+    auth::Auth,
+    db::{Db, SeenHost},
+    live::Live,
+    metrics::Metrics,
+    oui::Oui,
+    scan::Scanner,
+    web,
 };
 
 static OUI: LazyLock<Arc<Oui>> = LazyLock::new(|| Arc::new(Oui::bundled()));
@@ -406,7 +413,7 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 5,
                "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": [],
-               "passive_presence_enabled": true, "disabled_probes": ["nmap"]})
+               "passive_presence_enabled": true, "disabled_probes": ["nmap"], "local_domains": []})
     );
 
     let (s, settings) = call(
@@ -430,7 +437,7 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 0,
                "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
-               "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"]})
+               "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"], "local_domains": []})
     );
 
     for body in [
@@ -443,12 +450,60 @@ async fn settings_api() {
         json!({"nope": 1}),
         json!({"disabled_probes": [""]}),
         json!({"disabled_probes": "nmap"}),
+        json!({"local_domains": ["has space"]}),
+        json!({"local_domains": "lan"}),
     ] {
         let (s, err) = call(&app, "PATCH", "/api/v1/settings", Some(body.clone())).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
     }
     let (_, settings) = call(&app, "GET", "/api/v1/settings", None).await;
     assert_eq!(settings["scan_interval_secs"], 120);
+}
+
+#[tokio::test]
+async fn local_domains_shorten_names() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let out = db
+        .apply_sweep(
+            &[SeenHost {
+                mac: "aa:00:00:00:0c:01".into(),
+                ip: "192.168.1.31".into(),
+            }],
+            chrono::Utc::now(),
+            3,
+        )
+        .await
+        .unwrap();
+    let id = out.new_device_ids[0];
+    let name = |db: Db| async move { db.get_device(id).await.unwrap().unwrap().name };
+
+    // A built-in domain goes at once.
+    db.set_probe_name(id, "snmp", Some("nas.home.arpa"))
+        .await
+        .unwrap();
+    assert_eq!(name(db.clone()).await.as_deref(), Some("nas"));
+    // One that is not: only the built-in `home` would match.
+    db.set_probe_name(id, "snmp", Some("nas.ferner.home"))
+        .await
+        .unwrap();
+    assert_eq!(name(db.clone()).await.as_deref(), Some("nas.ferner"));
+
+    // Listed: written any way, stored normalized, and the device renamed.
+    let (s, settings) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"local_domains": ["*.Ferner.Home.", " ", "ferner.home"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{settings}");
+    assert_eq!(settings["local_domains"], json!(["ferner.home"]));
+    assert_eq!(name(db.clone()).await.as_deref(), Some("nas"));
+
+    // The API shows the short name, from the same source.
+    let (_, device) = call(&app, "GET", &format!("/api/v1/devices/{id}"), None).await;
+    assert_eq!(device["name"], "nas");
+    assert_eq!(device["name_source"], "snmp");
 }
 
 #[tokio::test]

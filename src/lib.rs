@@ -10,6 +10,7 @@ pub mod mac;
 pub mod mcp;
 pub mod mdns;
 pub mod metrics;
+pub mod names;
 pub mod oui;
 pub mod presence;
 pub mod probe;

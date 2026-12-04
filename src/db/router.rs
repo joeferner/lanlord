@@ -271,6 +271,7 @@ impl Db {
     /// Returns the number of devices renamed.
     pub async fn refresh_auto_names(&self, only: Option<i64>) -> sqlx::Result<u32> {
         let now = Utc::now();
+        let local_domains = self.settings().await?.local_domains;
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
             let rows: Vec<Candidate> = sqlx::query_as(
@@ -296,7 +297,8 @@ impl Db {
                 }
             }
             let mut renamed = 0;
-            for c in best.into_values() {
+            for mut c in best.into_values() {
+                c.cand_name = crate::names::strip_local_domain(&c.cand_name, &local_domains).to_string();
                 if c.name.as_deref() == Some(c.cand_name.as_str())
                     && c.name_source.as_deref() == Some(c.cand_source.as_str())
                 {
