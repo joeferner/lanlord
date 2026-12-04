@@ -1847,6 +1847,7 @@
           "new_devices",
           "watched_devices",
           "dhcp_servers",
+          "ip_changes",
           "created_at",
           "updated_at"
         ],
@@ -1870,6 +1871,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "ip_changes": {
+            "type": "boolean",
+            "description": "Gets alerts when a device with a static IP changes address."
           },
           "kind": {
             "$ref": "#/components/schemas/ChannelKind"
@@ -2004,6 +2009,9 @@
             "type": "boolean"
           },
           "enabled": {
+            "type": "boolean"
+          },
+          "ip_changes": {
             "type": "boolean"
           },
           "kind": {
@@ -3768,6 +3776,12 @@
             ]
           },
           "enabled": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "ip_changes": {
             "type": [
               "boolean",
               "null"

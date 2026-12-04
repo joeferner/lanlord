@@ -78,6 +78,7 @@ async fn scenario() {
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,
+        ip_changes: true,
     })
     .await
     .unwrap();

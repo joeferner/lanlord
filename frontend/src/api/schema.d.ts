@@ -670,6 +670,8 @@ export interface components {
             has_token: boolean;
             /** Format: int64 */
             id: number;
+            /** @description Gets alerts when a device with a static IP changes address. */
+            ip_changes: boolean;
             kind: components["schemas"]["ChannelKind"];
             /** @example Phone */
             name: string;
@@ -732,6 +734,7 @@ export interface components {
         CreateAlertChannel: {
             dhcp_servers?: boolean;
             enabled?: boolean;
+            ip_changes?: boolean;
             kind: components["schemas"]["ChannelKind"];
             /** @example Phone */
             name: string;
@@ -1526,6 +1529,7 @@ export interface components {
         UpdateAlertChannel: {
             dhcp_servers?: boolean | null;
             enabled?: boolean | null;
+            ip_changes?: boolean | null;
             kind?: components["schemas"]["ChannelKind"] | null;
             name?: string | null;
             new_devices?: boolean | null;

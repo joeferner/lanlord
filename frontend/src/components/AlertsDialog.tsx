@@ -222,7 +222,12 @@ function ChannelRow({ channel: c, onEdit }: { channel: AlertChannel; onEdit?: ()
             {c.has_token && " · token set"}
           </p>
           <p className="text-xs text-muted-foreground">
-            {[c.new_devices && "New devices", c.watched_devices && "Watched down/up", c.dhcp_servers && "DHCP servers"]
+            {[
+              c.new_devices && "New devices",
+              c.watched_devices && "Watched down/up",
+              c.dhcp_servers && "DHCP servers",
+              c.ip_changes && "Static IP changes",
+            ]
               .filter(Boolean)
               .join(", ") ||
               "No alerts routed here"}
@@ -283,6 +288,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const [newDevices, setNewDevices] = useState(channel?.new_devices ?? true);
   const [watched, setWatched] = useState(channel?.watched_devices ?? true);
   const [dhcpServers, setDhcpServers] = useState(channel?.dhcp_servers ?? true);
+  const [ipChanges, setIpChanges] = useState(channel?.ip_changes ?? true);
   const error = create.error ?? update.error;
 
   const submit = handled(async (e: FormEvent) => {
@@ -296,6 +302,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       new_devices: newDevices,
       watched_devices: watched,
       dhcp_servers: dhcpServers,
+      ip_changes: ipChanges,
     };
     if (channel) {
       // An empty token field keeps the stored token.
@@ -401,6 +408,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
         <CheckboxField checked={newDevices} onChange={setNewDevices} label="New-device alerts" />
         <CheckboxField checked={watched} onChange={setWatched} label="Watched devices down/up" />
         <CheckboxField checked={dhcpServers} onChange={setDhcpServers} label="Unknown DHCP servers" />
+        <CheckboxField checked={ipChanges} onChange={setIpChanges} label="Static IP devices changing address" />
         <CheckboxField checked={enabled} onChange={setEnabled} label="Enabled" />
       </div>
       {error && <p className="text-sm text-destructive">{error.message}</p>}

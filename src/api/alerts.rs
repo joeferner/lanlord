@@ -51,6 +51,8 @@ pub struct AlertChannel {
     pub watched_devices: bool,
     /// Gets alerts about DHCP servers that are not trusted.
     pub dhcp_servers: bool,
+    /// Gets alerts when a device with a static IP changes address.
+    pub ip_changes: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -73,6 +75,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             new_devices: row.new_devices,
             watched_devices: row.watched_devices,
             dhcp_servers: row.dhcp_servers,
+            ip_changes: row.ip_changes,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -101,6 +104,8 @@ pub struct CreateAlertChannel {
     watched_devices: bool,
     #[serde(default = "default_true")]
     dhcp_servers: bool,
+    #[serde(default = "default_true")]
+    ip_changes: bool,
 }
 
 fn default_true() -> bool {
@@ -125,6 +130,7 @@ pub struct UpdateAlertChannel {
     new_devices: Option<bool>,
     watched_devices: Option<bool>,
     dhcp_servers: Option<bool>,
+    ip_changes: Option<bool>,
 }
 
 /// A channel to try before saving it.
@@ -233,6 +239,7 @@ async fn create_channel(
         new_devices: req.new_devices,
         watched_devices: req.watched_devices,
         dhcp_servers: req.dhcp_servers,
+        ip_changes: req.ip_changes,
     })?;
     let row = db.create_alert_channel(&fields).await?;
     Ok((StatusCode::CREATED, Json(row.try_into()?)))
@@ -287,6 +294,9 @@ async fn update_channel(
     }
     if let Some(v) = req.dhcp_servers {
         f.dhcp_servers = v;
+    }
+    if let Some(v) = req.ip_changes {
+        f.ip_changes = v;
     }
     let f = validate(f)?;
     let row = db
@@ -391,6 +401,7 @@ async fn test_unsaved_channel(
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,
+        ip_changes: true,
     })?;
     let now = Utc::now();
     let channel = AlertChannelRow {
@@ -404,6 +415,7 @@ async fn test_unsaved_channel(
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,
+        ip_changes: true,
         created_at: now,
         updated_at: now,
     };

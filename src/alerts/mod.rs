@@ -18,6 +18,13 @@
 //! - **Unknown DHCP server**: a DHCP server that is not trusted answered a
 //!   client, or a client accepted its offer (see [`crate::dhcp`]). Once per
 //!   server.
+//! - **IP changed**: a device with a static IP (set by a person or from a
+//!   router reservation) changed its main address: an `ip_change` event.
+//!   A device whose address another device took, and that falls back to
+//!   another address of its own, counts too. Several changes of a device
+//!   between checks are one alert, from the first address to the last; none
+//!   if it is back where it was. Changes recorded before lanlord started
+//!   are not sent.
 //!
 //! Whether a down alert was sent is stored on the device, so a restart
 //! neither repeats it nor loses the up alert. The check runs after every
@@ -26,7 +33,7 @@
 
 mod notifiers;
 
-use std::{sync::Arc, time::Duration};
+use std::{collections::HashSet, sync::Arc, time::Duration};
 
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
@@ -34,7 +41,7 @@ use tokio::sync::mpsc;
 pub use notifiers::{ChannelKind, Notifier};
 
 use crate::{
-    db::{AlertChannelRow, Db, Device},
+    db::{AlertChannelRow, Db, Device, StaticIpChange},
     mac,
     metrics::Metrics,
     oui::Oui,
@@ -50,6 +57,10 @@ pub const MIN_NEW_DEVICE_WAIT: chrono::Duration = chrono::Duration::minutes(1);
 const MAX_SINGLE_NEW: usize = 3;
 /// Devices listed by name in a summary.
 const MAX_LISTED: usize = 10;
+/// How far back each check looks for address changes. Rather than a cursor
+/// on event IDs: a transaction can commit after a later one (Postgres), and
+/// a sweep's events carry the time the sweep started.
+const IP_CHANGE_LOOKBACK: chrono::Duration = chrono::Duration::minutes(15);
 
 /// An alert, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +85,7 @@ enum Route {
     NewDevices,
     WatchedDevices,
     DhcpServers,
+    IpChanges,
 }
 
 /// A DHCP server that is not trusted, seen serving a client.
@@ -202,6 +214,35 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// Sends alerts for address changes of devices with a static IP recorded
+    /// since the last call. The first call only notes what is there.
+    pub async fn ip_changes(
+        &self,
+        watch: &mut IpChangeWatch,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        let events = self
+            .db
+            .static_ip_changes_since(now - IP_CHANGE_LOOKBACK)
+            .await?;
+        let mut moves = Vec::new();
+        for m in moves_of(&watch.take_new(&events)) {
+            if let Some(d) = self.device(m.device_id).await? {
+                moves.push((d, m));
+            }
+        }
+        if moves.len() > MAX_SINGLE_NEW {
+            return self
+                .deliver(Route::IpChanges, &ip_changes_summary(&moves))
+                .await;
+        }
+        for (d, m) in &moves {
+            self.deliver(Route::IpChanges, &ip_change_message(d, m))
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Sends a test message to one channel, whatever its settings.
     pub async fn send_test(&self, channel: &AlertChannelRow) -> anyhow::Result<()> {
         let msg = Message {
@@ -229,6 +270,7 @@ impl Dispatcher {
                         Route::NewDevices => c.new_devices,
                         Route::WatchedDevices => c.watched_devices,
                         Route::DhcpServers => c.dhcp_servers,
+                        Route::IpChanges => c.ip_changes,
                     }
             })
             .collect();
@@ -304,6 +346,60 @@ impl PendingNew {
     }
 }
 
+/// Which address changes [`Dispatcher::ip_changes`] has dealt with.
+#[derive(Debug, Default)]
+pub struct IpChangeWatch {
+    /// Events seen in the look-back window.
+    seen: HashSet<i64>,
+    /// The first look happened.
+    primed: bool,
+}
+
+impl IpChangeWatch {
+    /// The events not seen before, of those in the window now. The first
+    /// call returns none: those happened before lanlord started.
+    fn take_new<'a>(&mut self, events: &'a [StaticIpChange]) -> Vec<&'a StaticIpChange> {
+        let new = if self.primed {
+            events
+                .iter()
+                .filter(|e| !self.seen.contains(&e.id))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        self.primed = true;
+        self.seen = events.iter().map(|e| e.id).collect();
+        new
+    }
+}
+
+/// A device's address changes between two checks, taken together.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct IpMove {
+    device_id: i64,
+    from: String,
+    to: String,
+}
+
+/// One move per device, from its first change's old address to its last
+/// change's new one; none for a device back where it was. In order of each
+/// device's first change.
+fn moves_of(events: &[&StaticIpChange]) -> Vec<IpMove> {
+    let mut moves: Vec<IpMove> = Vec::new();
+    for e in events {
+        match moves.iter_mut().find(|m| m.device_id == e.device_id) {
+            Some(m) => m.to = e.ip.clone(),
+            None => moves.push(IpMove {
+                device_id: e.device_id,
+                from: e.previous_ip.clone(),
+                to: e.ip.clone(),
+            }),
+        }
+    }
+    moves.retain(|m| m.from != m.to);
+    moves
+}
+
 /// Handle to the alert task; cheap to clone.
 #[derive(Clone)]
 pub struct Alerter {
@@ -366,6 +462,7 @@ async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Comm
     let mut tick = tokio::time::interval(CHECK_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending = PendingNew::default();
+    let mut ip_watch = IpChangeWatch::default();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
@@ -398,6 +495,9 @@ async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Comm
         }
         if let Err(err) = d.check_watched(Utc::now()).await {
             tracing::warn!("checking watched devices failed: {err:#}");
+        }
+        if let Err(err) = d.ip_changes(&mut ip_watch, Utc::now()).await {
+            tracing::warn!("IP change alerts failed: {err:#}");
         }
     }
 }
@@ -535,6 +635,36 @@ fn up_message(d: &Device) -> Message {
     }
 }
 
+fn ip_change_message(d: &Device, m: &IpMove) -> Message {
+    Message {
+        title: format!("{} changed IP: {} → {}", label(d), m.from, m.to),
+        body: format!(
+            "It has a static IP, so this is unexpected: its DHCP reservation may be gone, or \
+             another device may be using its address.\n{}",
+            details(d)
+        ),
+        priority: Priority::Default,
+        tags: vec!["warning"],
+    }
+}
+
+fn ip_changes_summary(moves: &[(Device, IpMove)]) -> Message {
+    let mut lines: Vec<String> = moves
+        .iter()
+        .take(MAX_LISTED)
+        .map(|(d, m)| format!("{}: {} → {}", label(d), m.from, m.to))
+        .collect();
+    if moves.len() > MAX_LISTED {
+        lines.push(format!("…and {} more", moves.len() - MAX_LISTED));
+    }
+    Message {
+        title: format!("{} devices with a static IP changed address", moves.len()),
+        body: lines.join("\n"),
+        priority: Priority::Default,
+        tags: vec!["warning"],
+    }
+}
+
 /// "5 minutes", "3 hours", "2 days".
 fn ago(d: chrono::Duration) -> String {
     let minutes = d.num_minutes().max(0);
@@ -560,6 +690,46 @@ mod tests {
         assert_eq!(ago(m(180)), "3 hours");
         assert_eq!(ago(m(3 * 24 * 60)), "3 days");
         assert_eq!(ago(m(-5)), "0 minutes");
+    }
+
+    fn change(id: i64, device_id: i64, from: &str, to: &str) -> StaticIpChange {
+        StaticIpChange {
+            id,
+            device_id,
+            at: Utc::now(),
+            ip: to.into(),
+            previous_ip: from.into(),
+        }
+    }
+
+    #[test]
+    fn ip_changes_are_sent_once_and_taken_together() {
+        let mut watch = IpChangeWatch::default();
+        let before = [change(1, 7, ".2", ".3")];
+        assert!(watch.take_new(&before).is_empty(), "before the start");
+
+        let window = [
+            change(1, 7, ".2", ".3"),
+            change(2, 8, ".10", ".11"),
+            change(3, 9, ".20", ".21"),
+            change(4, 8, ".11", ".12"),
+            change(5, 9, ".21", ".20"),
+        ];
+        let new = watch.take_new(&window);
+        assert_eq!(new.len(), 4);
+        assert_eq!(
+            moves_of(&new),
+            [IpMove {
+                device_id: 8,
+                from: ".10".into(),
+                to: ".12".into()
+            }],
+            "device 9 is back where it was"
+        );
+        assert!(watch.take_new(&window).is_empty(), "sent once");
+        // Event 1 left the window; event 6 is new.
+        let later = [change(4, 8, ".11", ".12"), change(6, 7, ".3", ".4")];
+        assert_eq!(watch.take_new(&later).len(), 1);
     }
 
     #[test]
