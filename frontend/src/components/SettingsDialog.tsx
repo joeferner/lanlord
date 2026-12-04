@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
-import type { Settings } from "@/api/client";
-import { useProbes, useSettings, useUpdateSettings, handled } from "@/api/hooks";
+import type { Check, Settings } from "@/api/client";
+import { useProbes, useSettings, useSystemChecks, useUpdateSettings, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -63,6 +63,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
 
   return (
     <form onSubmit={submit} className="space-y-4">
+      <SystemStatus />
       <div className="space-y-1.5">
         <Label htmlFor="interval">Scan every (minutes)</Label>
         <Input id="interval" type="number" min={0.5} max={1440} step={0.5} required value={minutes} onChange={(e) => setMinutes(e.target.value)} />
@@ -157,6 +158,48 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
 }
 
 /** One switch per active probe this server has; a probe that cannot run here says why. */
+const stateText: Record<Check["state"], string> = {
+  pending: "Starting",
+  ok: "Works",
+  limited: "Limited",
+  failed: "Not working",
+  off: "Off",
+};
+
+/** What works on this server and what does not; probes are listed with their switches below. */
+function SystemStatus() {
+  const { data: checks } = useSystemChecks();
+  const parts = checks?.filter((c) => !c.name.startsWith("probe:"));
+  if (!parts?.length) return null;
+  const notes = parts.filter((c) => c.state !== "ok");
+  const working = parts.filter((c) => c.state === "ok");
+  return (
+    <section className="space-y-2 rounded-md border p-3" aria-label="System status">
+      <h3 className="text-sm font-medium">{notes.length ? "System status" : "Everything works"}</h3>
+      {notes.map((c) => (
+        <div key={c.name} className="text-xs">
+          <span
+            className={cn(
+              "font-medium",
+              c.state === "failed" && "text-destructive",
+              c.state === "limited" && "text-amber-700 dark:text-amber-400",
+            )}
+          >
+            {c.label}: {stateText[c.state].toLowerCase()}
+          </span>
+          {c.detail && <span className="block text-muted-foreground">{c.detail}</span>}
+        </div>
+      ))}
+      {working.length > 0 && (
+        <p className="text-xs text-muted-foreground" title={working.map((c) => `${c.label}: ${c.detail ?? "works"}`).join("\n")}>
+          {notes.length ? "Working: " : ""}
+          {working.map((c) => c.label).join(", ")}
+        </p>
+      )}
+    </section>
+  );
+}
+
 function ProbeSettings({ disabled, onChange }: { disabled: string[]; onChange: (disabled: string[]) => void }) {
   const { data: probes } = useProbes();
   if (!probes?.length) return null;

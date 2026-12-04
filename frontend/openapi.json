@@ -1604,6 +1604,30 @@
         }
       }
     },
+    "/api/v1/system/checks": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "System checks",
+        "description": "What works on this server and what does not, with what to do about it:\nraw-socket permission, the network interface, the ARP socket, the DHCP\ncapture, the mDNS and SSDP listeners and each active probe (with the\ncurrent settings). A part that has not started yet is `pending`.",
+        "operationId": "get_checks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Check"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tags": {
       "get": {
         "tags": [
@@ -1995,6 +2019,48 @@
         "enum": [
           "ntfy",
           "gotify"
+        ]
+      },
+      "Check": {
+        "type": "object",
+        "description": "One part of lanlord and whether it works.",
+        "required": [
+          "name",
+          "label",
+          "state"
+        ],
+        "properties": {
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "What it found, or what is wrong and what to do about it.",
+            "example": "listening on eth0"
+          },
+          "label": {
+            "type": "string",
+            "description": "What it is, for people.",
+            "example": "DHCP capture"
+          },
+          "name": {
+            "type": "string",
+            "description": "Stable key, e.g. `arp` or `probe:nmap`.",
+            "example": "dhcp"
+          },
+          "state": {
+            "$ref": "#/components/schemas/CheckState"
+          }
+        }
+      },
+      "CheckState": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "ok",
+          "limited",
+          "failed",
+          "off"
         ]
       },
       "CreateAlertChannel": {

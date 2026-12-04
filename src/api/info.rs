@@ -5,8 +5,12 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::AppState;
 
-use super::error::Json;
-use crate::db::{Backend, Db};
+use super::error::{ApiResult, Json};
+use crate::{
+    db::{Backend, Db},
+    health::{Check, Health},
+    probe::Prober,
+};
 
 #[derive(Serialize, ToSchema)]
 pub struct ServerInfo {
@@ -25,7 +29,9 @@ pub enum DatabaseKind {
 }
 
 pub fn router() -> OpenApiRouter<AppState> {
-    OpenApiRouter::new().routes(routes!(get_info))
+    OpenApiRouter::new()
+        .routes(routes!(get_info))
+        .routes(routes!(get_checks))
 }
 
 /// Server information
@@ -43,4 +49,31 @@ async fn get_info(State(db): State<Db>) -> Json<ServerInfo> {
             Backend::Postgres => DatabaseKind::Postgres,
         },
     })
+}
+
+/// System checks
+///
+/// What works on this server and what does not, with what to do about it:
+/// raw-socket permission, the network interface, the ARP socket, the DHCP
+/// capture, the mDNS and SSDP listeners and each active probe (with the
+/// current settings). A part that has not started yet is `pending`.
+#[utoipa::path(
+    get,
+    path = "/system/checks",
+    tag = "system",
+    responses((status = 200, body = Vec<Check>)),
+)]
+async fn get_checks(
+    State(health): State<Health>,
+    State(prober): State<Prober>,
+    State(db): State<Db>,
+) -> ApiResult<Json<Vec<Check>>> {
+    let mut checks: Vec<Check> = health
+        .checks()
+        .into_iter()
+        .filter(|c| !c.name.starts_with("probe:"))
+        .collect();
+    // Probes follow the settings, so they are worked out now.
+    checks.extend(prober.checks(&db.settings().await?));
+    Ok(Json(checks))
 }

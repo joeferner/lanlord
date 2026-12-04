@@ -435,6 +435,7 @@ async fn app(db: Db) -> Router {
         auth: Auth::none(),
         alerter: Alerter::without_task(db, OUI.clone(), Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
+        health: lanlord::health::Health::new(),
     })
 }
 

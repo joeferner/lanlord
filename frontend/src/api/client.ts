@@ -12,6 +12,7 @@ export type DhcpServer = components["schemas"]["DhcpServer"];
 export type DeviceProbes = components["schemas"]["DeviceProbes"];
 export type ProbeResult = components["schemas"]["ProbeResult"];
 export type ProbeInfo = components["schemas"]["ProbeInfo"];
+export type Check = components["schemas"]["Check"];
 export type Location = components["schemas"]["Location"];
 export type CreateDevice = components["schemas"]["CreateDevice"];
 export type UpdateDevice = components["schemas"]["UpdateDevice"];

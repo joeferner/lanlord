@@ -90,9 +90,9 @@ impl Listener {
         let (tx, mut rx) = match open(target) {
             Ok(channel) => channel,
             Err(err) if err.kind() == io::ErrorKind::PermissionDenied => bail!(
-                "no permission to open a raw socket on {}: run as root or grant CAP_NET_RAW \
-                 (e.g. `sudo setcap cap_net_raw,cap_net_admin+eip <lanlord binary>`)",
-                target.interface.name
+                "no permission to open a raw socket on {}: {}",
+                target.interface.name,
+                crate::health::raw_socket_hint()
             ),
             Err(err) => {
                 return Err(err).with_context(|| {

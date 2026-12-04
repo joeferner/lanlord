@@ -3,6 +3,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tansta
 import {
   api,
   unwrap,
+  type Check,
   type CreateAlertChannel,
   type CreateApiToken,
   type CreateDevice,
@@ -27,6 +28,7 @@ const keys = {
   tokens: ["tokens"] as const,
   alerts: ["alerts"] as const,
   dhcpServers: ["dhcp_servers"] as const,
+  checks: ["system", "checks"] as const,
 };
 
 export function useDevices() {
@@ -424,6 +426,23 @@ export function useSettings() {
 }
 
 /** The active probes this server has, and whether each can run here (fixed while it runs). */
+/**
+ * What works on the server (raw sockets, ARP, DHCP capture, mDNS, SSDP, probes). Asks again every few seconds while a part
+ * is still starting, then every minute.
+ */
+export function useSystemChecks() {
+  return useQuery({
+    queryKey: keys.checks,
+    queryFn: () => unwrap(api.GET("/api/v1/system/checks")),
+    refetchInterval: (q) => (q.state.data?.some((c) => c.state === "pending") ? 3_000 : 60_000),
+  });
+}
+
+/** Whether a part of the server (not a probe: those have their own place in Settings) does not work fully. */
+export function systemProblem(checks: Check[] | undefined): boolean {
+  return !!checks?.some((c) => !c.name.startsWith("probe:") && (c.state === "failed" || c.state === "limited"));
+}
+
 export function useProbes() {
   return useQuery({
     queryKey: [...keys.settings, "probes"],

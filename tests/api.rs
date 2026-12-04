@@ -61,6 +61,7 @@ async fn app_and_db(live: Live) -> (Router, Db) {
         auth: Auth::none(),
         alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
+        health: lanlord::health::Health::new(),
     });
     (app, db)
 }

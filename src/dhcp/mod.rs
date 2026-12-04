@@ -40,6 +40,7 @@ use crate::{
     alerts::Alerter,
     config::ScanConfig,
     db::Db,
+    health::{CheckState, Health},
     live::{Live, Topic},
     metrics::Metrics,
     presence::{Presence, Sighting},
@@ -60,8 +61,9 @@ pub fn start(
     metrics: Metrics,
     presence: Presence,
     alerter: Alerter,
+    health: Health,
 ) {
-    tokio::spawn(run(db, cfg, live, metrics, presence, alerter));
+    tokio::spawn(run(db, cfg, live, metrics, presence, alerter, health));
 }
 
 async fn run(
@@ -71,12 +73,20 @@ async fn run(
     metrics: Metrics,
     presence: Presence,
     alerter: Alerter,
+    health: Health,
 ) {
     let target = loop {
         let cfg = cfg.clone();
         match tokio::task::spawn_blocking(move || Target::resolve(&cfg)).await {
             Ok(Ok(t)) => break t,
-            Ok(Err(err)) => tracing::warn!("DHCP: no interface to listen on yet: {err:#}"),
+            Ok(Err(err)) => {
+                tracing::warn!("DHCP: no interface to listen on yet: {err:#}");
+                health.set(
+                    "dhcp",
+                    CheckState::Pending,
+                    format!("waiting for the network interface: {err:#}"),
+                );
+            }
             Err(err) => tracing::warn!("DHCP: {err}"),
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -89,10 +99,23 @@ async fn run(
                 "DHCP: cannot capture on {name} ({err}); no DHCP fingerprints. \
                  It needs the same raw-socket permission as the sweep."
             );
+            let fix = if err.kind() == std::io::ErrorKind::PermissionDenied {
+                " (it needs raw-socket permission, see above)"
+            } else {
+                ""
+            };
+            health.failed(
+                "dhcp",
+                format!(
+                    "cannot capture on {name} ({err}), so no DHCP host names, fingerprints or \
+                     unknown DHCP server alerts{fix}"
+                ),
+            );
             return;
         }
     };
     tracing::info!("DHCP: listening on {name}");
+    health.ok("dhcp", format!("capturing on {name}"));
     let (tx, mut rx) = mpsc::channel::<Message>(256);
     let capture_metrics = metrics.clone();
     std::thread::Builder::new()

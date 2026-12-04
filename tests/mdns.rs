@@ -100,6 +100,7 @@ async fn api_get(db: &Db, uri: &str) -> Value {
         auth: Auth::none(),
         alerter: Alerter::without_task(db.clone(), oui, Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
+        health: lanlord::health::Health::new(),
     });
     let res = app
         .oneshot(Request::get(uri).body(Body::empty()).unwrap())

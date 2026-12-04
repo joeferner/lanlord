@@ -41,6 +41,7 @@ use crate::{
     alerts::Alerter,
     auth::{self, Auth},
     db::Db,
+    health::Health,
     live::{Live, Topic},
     metrics::Metrics,
     oui::Oui,
@@ -62,6 +63,7 @@ pub struct AppState {
     pub auth: Auth,
     pub alerter: Alerter,
     pub prober: Prober,
+    pub health: Health,
 }
 
 #[derive(OpenApi)]

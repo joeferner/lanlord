@@ -10,6 +10,7 @@ use lanlord::{
     auth::Auth,
     config::Config,
     db::Db,
+    health::{self, Health},
     live::Live,
     mdns::Mdns,
     metrics::Metrics,
@@ -74,6 +75,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let db = Db::connect(&config.database_url, password).await?;
     let live = Live::new();
     let metrics = Metrics::new();
+    let health = start_checks(&config).await;
     let router = router::from_config(&config.router)?;
     if let Some(r) = &router {
         tracing::info!("router integration: {}", r.kind());
@@ -91,6 +93,9 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     } else {
         Prober::disabled()
     };
+    for c in prober.checks(&db.settings().await?) {
+        health.put(c);
+    }
     // New-device alerts wait for the device's first probes.
     let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone(), prober.clone());
     let presence = Presence::start(
@@ -108,6 +113,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             live.clone(),
             metrics.clone(),
             presence.clone(),
+            health.clone(),
         ),
         mdns: Mdns::start(
             db.clone(),
@@ -115,6 +121,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             live.clone(),
             metrics.clone(),
             presence.clone(),
+            health.clone(),
         ),
     };
     lanlord::dhcp::start(
@@ -124,6 +131,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         metrics.clone(),
         presence.clone(),
         alerter.clone(),
+        health.clone(),
     );
     let scanner = Scanner::start(
         db.clone(),
@@ -135,7 +143,9 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         alerter.clone(),
         prober.clone(),
         presence,
+        health.clone(),
     );
+    health.log_summary_when_ready(health::SUMMARY_WAIT);
     lanlord::retention::start(db.clone(), live.clone());
     let auth = Auth::new(&config.auth, db.clone())?;
     auth.start_pruning();
@@ -148,6 +158,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         auth,
         alerter,
         prober,
+        health,
     });
 
     let listener = tokio::net::TcpListener::bind(config.listen)
@@ -166,12 +177,40 @@ async fn serve(config: Config) -> anyhow::Result<()> {
 
 /// The active probes. Ones that cannot run are listed as [`Unavailable`],
 /// so the settings page can say why.
+/// The system checks, in the order they are shown, with the ones that can
+/// be answered at once: raw-socket permission and the network interface.
+/// The other parts report as they start.
+async fn start_checks(config: &Config) -> Health {
+    let health = Health::new();
+    for (name, label) in [
+        ("raw_sockets", "Raw-socket permission"),
+        ("interface", "Network interface"),
+        ("arp", "ARP sweep and passive ARP"),
+        ("dhcp", "DHCP capture"),
+        ("mdns", "mDNS listener"),
+        ("ssdp", "SSDP listener"),
+    ] {
+        health.expect(name, label);
+    }
+    match health::check_raw_sockets() {
+        Ok(()) => health.ok("raw_sockets", "raw packet sockets can be opened"),
+        Err(why) => health.failed("raw_sockets", why),
+    }
+    let cfg = config.scan.clone();
+    match tokio::task::spawn_blocking(move || lanlord::scan::net::Target::resolve(&cfg)).await {
+        Ok(Ok(t)) => health.ok("interface", lanlord::scan::describe_target(&t)),
+        Ok(Err(err)) => health.failed("interface", format!("{err:#}")),
+        Err(err) => health.failed("interface", err.to_string()),
+    }
+    health
+}
+
 async fn probes(config: &Config) -> Vec<Arc<dyn Probe>> {
     let off = |name| format!("turned off in the configuration ({name}.enabled = false)");
     let snmp: Arc<dyn Probe> = if config.snmp.enabled {
         Arc::new(SnmpProbe::new(config.snmp.community.expose()))
     } else {
-        Arc::new(Unavailable::new("snmp", off("snmp")))
+        Arc::new(Unavailable::off("snmp", off("snmp")))
     };
     let nmap: Arc<dyn Probe> = if config.nmap.enabled {
         match NmapProbe::detect(&config.nmap.path).await {
@@ -179,7 +218,7 @@ async fn probes(config: &Config) -> Vec<Arc<dyn Probe>> {
             Err(why) => Arc::new(Unavailable::new("nmap", why)),
         }
     } else {
-        Arc::new(Unavailable::new("nmap", off("nmap")))
+        Arc::new(Unavailable::off("nmap", off("nmap")))
     };
     // Quickest first: DNS asks the resolver, NetBIOS and SNMP are done in
     // seconds, nmap takes up to minutes.

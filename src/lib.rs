@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod device_type;
 pub mod dhcp;
+pub mod health;
 pub mod live;
 pub mod mac;
 pub mod mcp;
