@@ -353,6 +353,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 300, "offline_after_sweeps": 3, "retention_days": 90, "forget_random_mac_days": 30,
                "alert_new_devices": true, "alert_ignore_random_mac": false,
+               "alert_new_device_wait_minutes": 5,
                "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "passive_presence_enabled": true, "disabled_probes": ["nmap"]})
     );
@@ -364,6 +365,7 @@ async fn settings_api() {
         Some(
             json!({"scan_interval_secs": 120, "alert_new_devices": false,
                     "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0,
+                    "alert_new_device_wait_minutes": 0,
                     "disabled_probes": ["snmp", "nmap", "snmp"]}),
         ),
     )
@@ -373,6 +375,7 @@ async fn settings_api() {
         settings,
         json!({"scan_interval_secs": 120, "offline_after_sweeps": 3, "retention_days": 90, "forget_random_mac_days": 30,
                "alert_new_devices": false, "alert_ignore_random_mac": true,
+               "alert_new_device_wait_minutes": 0,
                "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"]})
     );
@@ -380,6 +383,7 @@ async fn settings_api() {
     for body in [
         json!({"scan_interval_secs": 5}),
         json!({"alert_down_grace_minutes": 10081}),
+        json!({"alert_new_device_wait_minutes": 61}),
         json!({"offline_after_sweeps": 0}),
         json!({"retention_days": 0}),
         json!({"nope": 1}),

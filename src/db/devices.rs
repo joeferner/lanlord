@@ -229,6 +229,30 @@ impl DeviceRow {
 }
 
 impl Device {
+    /// Fills in what is derived rather than stored: the vendor from the MACs
+    /// and the guessed device type (also from what the device reports over
+    /// UPnP and mDNS, and what probes found).
+    pub fn enrich(mut self, oui: &crate::oui::Oui) -> Self {
+        self.vendor = self
+            .macs
+            .iter()
+            .find_map(|m| oui.lookup(m))
+            .map(str::to_string);
+        self.random_mac = self
+            .macs
+            .iter()
+            .any(|m| crate::mac::is_locally_administered(m));
+        self.device_type_inferred = crate::device_type::infer_full(
+            self.name.as_deref(),
+            self.model.as_deref(),
+            self.upnp_device_type.as_deref(),
+            &[self.mdns_type_hint, self.probe_type_hint, self.os_type_hint],
+            &[self.vendor.as_deref(), self.manufacturer.as_deref()],
+        );
+        self.device_type = self.device_type_user.or(self.device_type_inferred);
+        self
+    }
+
     /// Adds what the device reports about itself; UPnP first, then mDNS,
     /// then active probes.
     fn with_reported(

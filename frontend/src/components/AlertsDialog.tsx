@@ -51,12 +51,14 @@ function RulesForm({ settings }: { settings: Settings }) {
   const update = useUpdateSettings();
   const [newDevices, setNewDevices] = useState(settings.alert_new_devices);
   const [ignoreRandom, setIgnoreRandom] = useState(settings.alert_ignore_random_mac);
+  const [wait, setWait] = useState(String(settings.alert_new_device_wait_minutes));
   const [grace, setGrace] = useState(String(settings.alert_down_grace_minutes));
   const [saved, setSaved] = useState(false);
 
   const dirty =
     newDevices !== settings.alert_new_devices ||
     ignoreRandom !== settings.alert_ignore_random_mac ||
+    Number(wait) !== settings.alert_new_device_wait_minutes ||
     Number(grace) !== settings.alert_down_grace_minutes;
 
   const submit = handled(async (e: FormEvent) => {
@@ -64,6 +66,7 @@ function RulesForm({ settings }: { settings: Settings }) {
     await update.mutateAsync({
       alert_new_devices: newDevices,
       alert_ignore_random_mac: ignoreRandom,
+      alert_new_device_wait_minutes: Number(wait),
       alert_down_grace_minutes: Number(grace),
     });
     setSaved(true);
@@ -95,6 +98,29 @@ function RulesForm({ settings }: { settings: Settings }) {
           label="Ignore random MAC addresses"
           hint="Phones and laptops use private MACs that change now and then, so they can show up as new again."
         />
+        <div className="mt-3 space-y-1.5">
+          <Label htmlFor="alert-wait">Wait for details (minutes)</Label>
+          <Input
+            id="alert-wait"
+            type="number"
+            min={0}
+            max={60}
+            step={1}
+            required
+            disabled={!newDevices}
+            className="w-32"
+            value={wait}
+            onChange={(e) => {
+              setWait(e.target.value);
+              setSaved(false);
+            }}
+          />
+          <p className="text-xs text-muted-foreground">
+            Up to this long, so the alert can say what the device is: its name, type and model come in after it is
+            found. It goes out once the device has been probed, but not before a minute has passed. No alert if you
+            mark it Known or name it meanwhile. 0 sends it at once.
+          </p>
+        </div>
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="alert-grace">Watched devices: alert after offline for (minutes)</Label>

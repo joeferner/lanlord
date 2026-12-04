@@ -1340,6 +1340,16 @@ export interface components {
              *     which phones and laptops change now and then.
              */
             alert_ignore_random_mac: boolean;
+            /**
+             * Format: int32
+             * @description Minutes a new-device alert waits for what lanlord learns about the
+             *     device after the sweep (mDNS and UPnP names, active probes), so that
+             *     it can say what the device is. It goes out once the device's first
+             *     probes are done (after at least a minute), or when the wait is over.
+             *     0 sends it at once.
+             * @example 5
+             */
+            alert_new_device_wait_minutes: number;
             /** @description Send an alert when a device joins the network for the first time. */
             alert_new_devices: boolean;
             /**
@@ -1515,6 +1525,8 @@ export interface components {
             /** Format: int32 */
             alert_down_grace_minutes?: number | null;
             alert_ignore_random_mac?: boolean | null;
+            /** Format: int32 */
+            alert_new_device_wait_minutes?: number | null;
             alert_new_devices?: boolean | null;
             dhcp_enabled?: boolean | null;
             /**
