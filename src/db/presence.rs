@@ -52,6 +52,24 @@ struct HostChange {
     ip_changed: bool,
 }
 
+/// Takes address `$ip` away from every device but `$id`, inside transaction
+/// `$tx`: a host was just seen there, so whoever held it before has moved
+/// on. Without this, a device that left keeps an address that now belongs
+/// to another, and looking a device up by address finds either. Its earlier
+/// addresses stay in its `ip_change` and `offline` events.
+macro_rules! release_ip {
+    ($tx:expr, $ip:expr, $id:expr) => {
+        async {
+            let (ip, id): (&str, i64) = ($ip, $id);
+            sqlx::query("UPDATE devices SET ip = NULL WHERE ip = $1 AND id <> $2")
+                .bind(ip)
+                .bind(id)
+                .execute(&mut *$tx)
+                .await
+        }
+    };
+}
+
 /// Marks one host seen at `$at` inside transaction `$tx`, recording `new`,
 /// `online` and `ip_change` events. `$ip` is an `Option<&str>`: without one
 /// the stored address is kept. Unknown MACs become new devices only if
@@ -116,6 +134,9 @@ macro_rules! see_host {
                         .execute(&mut *$tx)
                         .await?;
                     }
+                    if let Some(ip) = ip {
+                        release_ip!($tx, ip, id).await?;
+                    }
                     sqlx::query(
                         "UPDATE devices SET ip = COALESCE($1, ip), online = TRUE, missed_sweeps = 0, \
                          first_seen = COALESCE(first_seen, $2), last_seen = $2 WHERE id = $3",
@@ -127,6 +148,7 @@ macro_rules! see_host {
                     .await?;
                 }
                 (None, Some(ip)) if create => {
+                    release_ip!($tx, ip, -1).await?;
                     let id: i64 = sqlx::query_scalar(
                         "INSERT INTO devices (ip, online, missed_sweeps, first_seen, last_seen, \
                          created_at, updated_at) VALUES ($1, TRUE, 0, $2, $2, $2, $2) RETURNING id",
@@ -165,6 +187,7 @@ impl Db {
     /// Records the hosts seen by a sweep at `at`:
     /// - known MACs: device online, `last_seen`/IP updated, missed count reset
     /// - unknown MACs: new device
+    /// - any other device that had one of the hosts' addresses loses it
     /// - devices that were not seen: missed count +1; offline once it reaches
     ///   `offline_after` consecutive sweeps.
     ///
@@ -260,8 +283,8 @@ impl Db {
     /// Records a passive sighting of `mac` at `at` (between sweeps): the
     /// device is online, its missed-sweep count is reset and `last_seen` is
     /// updated, the same as if a sweep had found it. `ip`, if known, becomes
-    /// its address, unless another online device has it (see
-    /// [`SightingOutcome::ip_taken`]). An unknown MAC becomes a new device only
+    /// its address (and offline devices that had it lose it), unless another
+    /// online device has it (see [`SightingOutcome::ip_taken`]). An unknown MAC becomes a new device only
     /// if `create` and `ip` is given (and not taken); otherwise it is left
     /// for the next sweep.
     pub async fn apply_sighting(
