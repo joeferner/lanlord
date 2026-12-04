@@ -354,6 +354,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/dhcp/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * DHCP servers seen
+         * @description Every DHCP server seen answering clients (or chosen by one), by address,
+         *     with whether it is trusted. Servers not seen for the history period are
+         *     forgotten.
+         */
+        get: operations["list_dhcp_servers"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/events": {
         parameters: {
             query?: never;
@@ -640,6 +662,8 @@ export interface components {
         AlertChannel: {
             /** Format: date-time */
             created_at: string;
+            /** @description Gets alerts about DHCP servers that are not trusted. */
+            dhcp_servers: boolean;
             /** @description Disabled channels get no alerts (test messages still work). */
             enabled: boolean;
             /** @description Whether a token is stored. */
@@ -706,6 +730,7 @@ export interface components {
          */
         ChannelKind: "ntfy" | "gotify";
         CreateAlertChannel: {
+            dhcp_servers?: boolean;
             enabled?: boolean;
             kind: components["schemas"]["ChannelKind"];
             /** @example Phone */
@@ -976,6 +1001,39 @@ export interface components {
             /** @description Option 60, e.g. `MSFT 5.0`, `android-dhcp-14`. */
             vendor_class?: string | null;
         };
+        /**
+         * @description A DHCP server seen on the network: in its replies, or named by a client
+         *     that accepted its offer.
+         */
+        DhcpServer: {
+            /** @description An "unknown DHCP server" alert was sent for it. */
+            alerted: boolean;
+            /**
+             * Format: int64
+             * @description Clients it answered or was chosen by, within the history kept.
+             */
+            clients: number;
+            /**
+             * Format: int64
+             * @description The device at its address (or with its MAC), if lanlord knows it.
+             */
+            device_id?: number | null;
+            device_name?: string | null;
+            /** Format: date-time */
+            first_seen: string;
+            /** @example 192.168.1.1 */
+            ip: string;
+            /** Format: date-time */
+            last_seen: string;
+            /** @description Its MAC, from a reply it sent; `null` if only clients named it. */
+            mac?: string | null;
+            /**
+             * @description Why it is trusted: `setting` (listed in `dhcp_trusted_servers`) or
+             *     `gateway` (the default gateway, while that list is empty); `null`:
+             *     not trusted.
+             */
+            trusted?: string | null;
+        };
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
             /**
@@ -991,7 +1049,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventKind: "new" | "online" | "offline" | "ip_change" | "merged";
+        EventKind: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server";
         /** @description A page of events, newest first. */
         EventPage: {
             events: components["schemas"]["DeviceEvent"][];
@@ -1358,6 +1416,15 @@ export interface components {
              */
             dhcp_enabled: boolean;
             /**
+             * @description Addresses of the DHCP servers that belong on the network. Any other
+             *     server seen answering clients is alerted on, once. Empty: the
+             *     default gateway is the one trusted server.
+             * @example [
+             *       "192.168.1.1"
+             *     ]
+             */
+            dhcp_trusted_servers: string[];
+            /**
              * @description Active probes that are turned off, by name (`nmap`, `snmp`). The
              *     others probe each device once when it is first seen (or, for a probe
              *     turned on later, after the next sweep), and when someone asks for a
@@ -1454,9 +1521,10 @@ export interface components {
          * @description A kind of data that changed. Clients refetch what they show of it.
          * @enum {string}
          */
-        Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens" | "alerts";
+        Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens" | "alerts" | "dhcp_servers";
         /** @description Changes to a channel. Omitted fields are left as they are. */
         UpdateAlertChannel: {
+            dhcp_servers?: boolean | null;
             enabled?: boolean | null;
             kind?: components["schemas"]["ChannelKind"] | null;
             name?: string | null;
@@ -1529,6 +1597,14 @@ export interface components {
             alert_new_device_wait_minutes?: number | null;
             alert_new_devices?: boolean | null;
             dhcp_enabled?: boolean | null;
+            /**
+             * @description Replaces the list of trusted DHCP servers (IPv4 addresses); empty
+             *     trusts the default gateway.
+             * @example [
+             *       "192.168.1.1"
+             *     ]
+             */
+            dhcp_trusted_servers?: string[] | null;
             /**
              * @description Replaces the list of probes that are turned off.
              * @example [
@@ -2108,7 +2184,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only events of this kind. */
-                kind?: "new" | "online" | "offline" | "ip_change" | "merged";
+                kind?: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server";
                 /** @description Only events at or after this time (RFC 3339). */
                 since?: string;
                 /** @description Cursor from `next_before` of the previous page. */
@@ -2355,11 +2431,30 @@ export interface operations {
             };
         };
     };
+    list_dhcp_servers: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DhcpServer"][];
+                };
+            };
+        };
+    };
     list_events: {
         parameters: {
             query?: {
                 /** @description Only events of this kind. */
-                kind?: "new" | "online" | "offline" | "ip_change" | "merged";
+                kind?: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server";
                 /** @description Only events at or after this time (RFC 3339). */
                 since?: string;
                 /** @description Cursor from `next_before` of the previous page. */

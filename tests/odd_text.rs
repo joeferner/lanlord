@@ -106,6 +106,7 @@ async fn dhcp_with_a_nul() {
         parameter_list: None,
         fqdn: Some("phone\0.lan".into()),
         requested_ip: None,
+        server_id: None,
         option_codes: vec![53, 12],
     };
     assert!(db.record_dhcp(&m, Utc::now()).await.unwrap());

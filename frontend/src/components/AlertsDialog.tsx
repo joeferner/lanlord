@@ -1,11 +1,13 @@
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
+import { Link } from "react-router";
 import { Check, Pencil, Plus, Send, Trash2 } from "lucide-react";
-import type { AlertChannel, ChannelKind, Settings } from "@/api/client";
+import type { AlertChannel, ChannelKind, DhcpServer, Settings } from "@/api/client";
 import {
   handled,
   useAlertChannels,
   useCreateAlertChannel,
   useDeleteAlertChannel,
+  useDhcpServers,
   useSettings,
   useTestAlertChannel,
   useTestUnsavedAlertChannel,
@@ -20,6 +22,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { timeAgo } from "@/format";
 
 const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify" };
 
@@ -32,7 +35,8 @@ export function AlertsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         <DialogHeader>
           <DialogTitle>Alerts</DialogTitle>
           <DialogDescription>
-            Get notified about new devices and about watched devices going down and coming back up.
+            Get notified about new devices, about watched devices going down and coming back up, and about DHCP
+            servers that don't belong.
           </DialogDescription>
         </DialogHeader>
         {/* Remount when opened/closed so forms start from the saved values. */}
@@ -41,6 +45,7 @@ export function AlertsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
         ) : (
           <p className="text-sm text-muted-foreground">Loading…</p>
         )}
+        {settings && <DhcpServers settings={settings} enabled={open} />}
         <Channels key={`channels-${open}`} enabled={open} />
       </DialogContent>
     </Dialog>
@@ -217,7 +222,9 @@ function ChannelRow({ channel: c, onEdit }: { channel: AlertChannel; onEdit?: ()
             {c.has_token && " · token set"}
           </p>
           <p className="text-xs text-muted-foreground">
-            {[c.new_devices && "New devices", c.watched_devices && "Watched down/up"].filter(Boolean).join(", ") ||
+            {[c.new_devices && "New devices", c.watched_devices && "Watched down/up", c.dhcp_servers && "DHCP servers"]
+              .filter(Boolean)
+              .join(", ") ||
               "No alerts routed here"}
           </p>
         </div>
@@ -275,6 +282,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const [enabled, setEnabled] = useState(channel?.enabled ?? true);
   const [newDevices, setNewDevices] = useState(channel?.new_devices ?? true);
   const [watched, setWatched] = useState(channel?.watched_devices ?? true);
+  const [dhcpServers, setDhcpServers] = useState(channel?.dhcp_servers ?? true);
   const error = create.error ?? update.error;
 
   const submit = handled(async (e: FormEvent) => {
@@ -287,6 +295,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       enabled,
       new_devices: newDevices,
       watched_devices: watched,
+      dhcp_servers: dhcpServers,
     };
     if (channel) {
       // An empty token field keeps the stored token.
@@ -391,6 +400,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       <div className="space-y-2">
         <CheckboxField checked={newDevices} onChange={setNewDevices} label="New-device alerts" />
         <CheckboxField checked={watched} onChange={setWatched} label="Watched devices down/up" />
+        <CheckboxField checked={dhcpServers} onChange={setDhcpServers} label="Unknown DHCP servers" />
         <CheckboxField checked={enabled} onChange={setEnabled} label="Enabled" />
       </div>
       {error && <p className="text-sm text-destructive">{error.message}</p>}
@@ -415,6 +425,66 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
         </Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * DHCP servers seen, and which are trusted. Trusting one keeps the servers
+ * trusted now (the default gateway, while nothing is listed) and adds it.
+ */
+function DhcpServers({ settings, enabled }: { settings: Settings; enabled: boolean }) {
+  const { data: servers } = useDhcpServers(enabled);
+  const update = useUpdateSettings();
+  const listed = settings.dhcp_trusted_servers;
+  const setTrusted = (ips: string[]) => update.mutate({ dhcp_trusted_servers: ips });
+  const trust = (s: DhcpServer) => {
+    const trustedNow = (servers ?? []).filter((x) => x.trusted).map((x) => x.ip);
+    setTrusted([...new Set([...listed, ...trustedNow, s.ip])]);
+  };
+  const untrust = (s: DhcpServer) => setTrusted(listed.filter((ip) => ip !== s.ip));
+
+  return (
+    <div className="space-y-2 border-t pt-4">
+      <SectionTitle>DHCP servers</SectionTitle>
+      <p className="text-xs text-muted-foreground">
+        A second DHCP server can hand out wrong addresses, gateways or DNS. lanlord alerts once on any server that is not
+        trusted. {listed.length === 0 ? "Until you trust one, the default gateway is the trusted server." : null}
+      </p>
+      {servers && servers.length === 0 && (
+        <p className="text-sm text-muted-foreground">None seen yet. Servers show up when a device joins the network.</p>
+      )}
+      <ul className="space-y-1.5">
+        {servers?.map((s) => (
+          <li key={s.ip} className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-sm">
+            <span className="font-mono">{s.ip}</span>
+            {s.device_id != null ? (
+              <Link to={`/devices/${s.device_id}`} className="truncate hover:underline">
+                {s.device_name ?? s.mac ?? `Device ${s.device_id}`}
+              </Link>
+            ) : (
+              s.mac && <span className="font-mono text-xs text-muted-foreground">{s.mac}</span>
+            )}
+            {s.trusted === "gateway" && <Badge variant="secondary">trusted: gateway</Badge>}
+            {s.trusted === "setting" && <Badge variant="secondary">trusted</Badge>}
+            {!s.trusted && <Badge variant="destructive">not trusted</Badge>}
+            <span className="ml-auto text-xs text-muted-foreground">
+              {s.clients} {s.clients === 1 ? "client" : "clients"} · seen {timeAgo(s.last_seen)}
+            </span>
+            {!s.trusted && (
+              <Button size="sm" variant="outline" onClick={() => trust(s)} disabled={update.isPending}>
+                Trust
+              </Button>
+            )}
+            {s.trusted === "setting" && (
+              <Button size="sm" variant="ghost" onClick={() => untrust(s)} disabled={update.isPending}>
+                Untrust
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+      {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
+    </div>
   );
 }
 

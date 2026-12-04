@@ -47,6 +47,11 @@ pub struct Settings {
     /// Watch the DHCP messages clients broadcast: host names and operating
     /// systems (fingerprints).
     pub dhcp_enabled: bool,
+    /// Addresses of the DHCP servers that belong on the network. Any other
+    /// server seen answering clients is alerted on, once. Empty: the
+    /// default gateway is the one trusted server.
+    #[schema(example = json!(["192.168.1.1"]))]
+    pub dhcp_trusted_servers: Vec<String>,
     /// Count traffic between sweeps as a sign that a device is there: ARP
     /// packets, DHCP messages, mDNS and SSDP announcements. A sighting resets
     /// the device's missed sweeps and brings it back online at once; ARP also
@@ -77,6 +82,7 @@ impl Default for Settings {
             ssdp_enabled: true,
             mdns_enabled: true,
             dhcp_enabled: true,
+            dhcp_trusted_servers: Vec::new(),
             passive_presence_enabled: true,
             disabled_probes: vec!["nmap".into()],
         }
@@ -84,6 +90,24 @@ impl Default for Settings {
 }
 
 impl Settings {
+    /// Why the DHCP server at `ip` is trusted: `setting` if it is listed in
+    /// `dhcp_trusted_servers`, `gateway` if that list is empty and it is the
+    /// default `gateway`; `None` if it is not trusted.
+    pub fn dhcp_server_trust(
+        &self,
+        ip: std::net::Ipv4Addr,
+        gateway: Option<std::net::Ipv4Addr>,
+    ) -> Option<&'static str> {
+        if self.dhcp_trusted_servers.is_empty() {
+            (gateway == Some(ip)).then_some("gateway")
+        } else {
+            self.dhcp_trusted_servers
+                .iter()
+                .any(|s| s.parse() == Ok(ip))
+                .then_some("setting")
+        }
+    }
+
     /// Whether the probe of this name is turned on.
     pub fn probe_enabled(&self, name: &str) -> bool {
         !self.disabled_probes.iter().any(|p| p == name)
@@ -140,6 +164,14 @@ impl Settings {
             self.alert_down_grace_minutes,
             &Self::GRACE_RANGE,
         )?;
+        if self.dhcp_trusted_servers.len() > 16
+            || self
+                .dhcp_trusted_servers
+                .iter()
+                .any(|s| s.parse::<std::net::Ipv4Addr>().is_err())
+        {
+            return Err("dhcp_trusted_servers must be up to 16 IPv4 addresses".into());
+        }
         if self.disabled_probes.len() > 32
             || self
                 .disabled_probes

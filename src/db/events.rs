@@ -19,6 +19,9 @@ pub enum EventKind {
     IpChange,
     /// Another device was merged into this one; `detail` names it.
     Merged,
+    /// It answered DHCP as a server that is not trusted; `ip` is the
+    /// server's address, `detail` what it did.
+    DhcpServer,
 }
 
 impl EventKind {
@@ -29,6 +32,7 @@ impl EventKind {
             Self::Offline => "offline",
             Self::IpChange => "ip_change",
             Self::Merged => "merged",
+            Self::DhcpServer => "dhcp_server",
         }
     }
 
@@ -39,6 +43,7 @@ impl EventKind {
             "offline" => Self::Offline,
             "ip_change" => Self::IpChange,
             "merged" => Self::Merged,
+            "dhcp_server" => Self::DhcpServer,
             _ => return None,
         })
     }

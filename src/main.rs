@@ -120,6 +120,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         live.clone(),
         metrics.clone(),
         presence.clone(),
+        alerter.clone(),
     );
     let scanner = Scanner::start(
         db.clone(),

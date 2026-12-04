@@ -27,6 +27,10 @@ async fn app() -> Router {
 }
 
 async fn app_with_live(live: Live) -> Router {
+    app_and_db(live).await.0
+}
+
+async fn app_and_db(live: Live) -> (Router, Db) {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
         .with_env_filter("lanlord=debug")
@@ -41,7 +45,7 @@ async fn app_with_live(live: Live) -> Router {
         // One connection: every connection to `sqlite::memory:` is a separate database.
         None => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
     };
-    web::router(AppState {
+    let app = web::router(AppState {
         db: db.clone(),
         scanner: Scanner::disabled(),
         oui: OUI.clone(),
@@ -50,7 +54,53 @@ async fn app_with_live(live: Live) -> Router {
         auth: Auth::none(),
         alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
-    })
+    });
+    (app, db)
+}
+
+#[tokio::test]
+async fn dhcp_servers_api() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let (s, list) = call(&app, "GET", "/api/v1/dhcp/servers", None).await;
+    assert_eq!((s, list), (StatusCode::OK, json!([])));
+    for (ip, client) in [
+        ("192.168.1.50", "c0:00:00:00:00:01"),
+        ("192.168.1.1", "c0:00:00:00:00:02"),
+    ] {
+        db.record_dhcp_server(
+            &lanlord::db::DhcpServerSeen {
+                ip,
+                mac: None,
+                client_mac: client,
+                client_ip: None,
+            },
+            chrono::Utc::now(),
+        )
+        .await
+        .unwrap();
+    }
+    call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"dhcp_trusted_servers": ["192.168.1.1"]})),
+    )
+    .await;
+    let (_, list) = call(&app, "GET", "/api/v1/dhcp/servers", None).await;
+    let rows: Vec<_> = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["ip"].clone(), s["trusted"].clone(), s["clients"].clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (json!("192.168.1.1"), json!("setting"), json!(1)),
+            (json!("192.168.1.50"), Value::Null, json!(1)),
+        ],
+        "in address order"
+    );
 }
 
 async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
@@ -355,6 +405,7 @@ async fn settings_api() {
                "alert_new_devices": true, "alert_ignore_random_mac": false,
                "alert_new_device_wait_minutes": 5,
                "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
+               "dhcp_trusted_servers": [],
                "passive_presence_enabled": true, "disabled_probes": ["nmap"]})
     );
 
@@ -366,6 +417,7 @@ async fn settings_api() {
             json!({"scan_interval_secs": 120, "alert_new_devices": false,
                     "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0,
                     "alert_new_device_wait_minutes": 0,
+                    "dhcp_trusted_servers": ["192.168.1.2", " 192.168.1.1 ", "192.168.1.2"],
                     "disabled_probes": ["snmp", "nmap", "snmp"]}),
         ),
     )
@@ -377,6 +429,7 @@ async fn settings_api() {
                "alert_new_devices": false, "alert_ignore_random_mac": true,
                "alert_new_device_wait_minutes": 0,
                "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
+               "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
                "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"]})
     );
 
@@ -384,6 +437,7 @@ async fn settings_api() {
         json!({"scan_interval_secs": 5}),
         json!({"alert_down_grace_minutes": 10081}),
         json!({"alert_new_device_wait_minutes": 61}),
+        json!({"dhcp_trusted_servers": ["router"]}),
         json!({"offline_after_sweeps": 0}),
         json!({"retention_days": 0}),
         json!({"nope": 1}),

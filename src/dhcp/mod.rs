@@ -1,4 +1,5 @@
-//! DHCP fingerprinting: listening to the DHCP messages clients broadcast.
+//! DHCP fingerprinting: listening to the DHCP messages clients broadcast,
+//! and spotting DHCP servers that do not belong (see [`servers`]).
 //!
 //! lanlord is not the DHCP server; it only watches. Clients broadcast a
 //! DISCOVER and a REQUEST when they join or reconnect (and an INFORM now and
@@ -6,7 +7,8 @@
 //! the server directly and are not seen.
 //!
 //! Capture is a raw packet socket (`CAP_NET_RAW`, which the ARP sweep needs
-//! anyway) on the scan interface with a kernel filter for UDP port 67: it
+//! anyway) on the scan interface with a kernel filter for UDP ports 67 and
+//! 68 (servers' replies): it
 //! needs no privileged port and works next to a DHCP server on the same
 //! host. Messages carry the client's MAC, so they are matched to devices by
 //! MAC, not by address. A message from a MAC lanlord has not swept yet is
@@ -21,6 +23,7 @@
 
 pub mod fingerprint;
 pub mod packet;
+pub mod servers;
 
 use std::{
     collections::HashMap,
@@ -34,6 +37,7 @@ use socket2::{Domain, Protocol, SockAddr, SockAddrStorage, SockFilter, Socket, T
 use tokio::sync::mpsc;
 
 use crate::{
+    alerts::Alerter,
     config::ScanConfig,
     db::Db,
     live::{Live, Topic},
@@ -42,17 +46,32 @@ use crate::{
     scan::net::Target,
 };
 
-use packet::ClientMessage;
+use packet::{ClientMessage, Message};
+use servers::ServerWatch;
 
 /// Unchanged messages from a client are written at most this often.
 const REWRITE_AFTER: Duration = Duration::from_secs(600);
 
 /// Starts listening on the scan interface (see [`ScanConfig`]).
-pub fn start(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, presence: Presence) {
-    tokio::spawn(run(db, cfg, live, metrics, presence));
+pub fn start(
+    db: Db,
+    cfg: ScanConfig,
+    live: Live,
+    metrics: Metrics,
+    presence: Presence,
+    alerter: Alerter,
+) {
+    tokio::spawn(run(db, cfg, live, metrics, presence, alerter));
 }
 
-async fn run(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, presence: Presence) {
+async fn run(
+    db: Db,
+    cfg: ScanConfig,
+    live: Live,
+    metrics: Metrics,
+    presence: Presence,
+    alerter: Alerter,
+) {
     let target = loop {
         let cfg = cfg.clone();
         match tokio::task::spawn_blocking(move || Target::resolve(&cfg)).await {
@@ -74,14 +93,15 @@ async fn run(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, presence: Pr
         }
     };
     tracing::info!("DHCP: listening on {name}");
-    let (tx, mut rx) = mpsc::channel::<ClientMessage>(256);
+    let (tx, mut rx) = mpsc::channel::<Message>(256);
     let capture_metrics = metrics.clone();
     std::thread::Builder::new()
         .name("dhcp-capture".into())
         .spawn(move || capture(socket, tx, capture_metrics))
         .expect("spawn the DHCP capture thread");
 
-    let mut recorder = Recorder::new(db.clone(), live);
+    let mut recorder = Recorder::new(db.clone(), live.clone());
+    let mut watch = ServerWatch::new(db.clone(), alerter, live, name, target.cidr);
     let mut enabled = (true, Instant::now() - Duration::from_secs(3600));
     while let Some(m) = rx.recv().await {
         if enabled.1.elapsed() > Duration::from_secs(30) {
@@ -93,6 +113,12 @@ async fn run(db: Db, cfg: ScanConfig, live: Live, metrics: Metrics, presence: Pr
         if !enabled.0 {
             continue;
         }
+        if let Some(s) = servers::server_sighting(&m)
+            && let Err(err) = watch.seen(&s).await
+        {
+            tracing::warn!("DHCP: cannot record server {}: {err:#}", s.ip);
+        }
+        let Message::Client(m) = m else { continue };
         if let Some(s) = sighting(&m) {
             presence.sighted(s);
         }
@@ -117,7 +143,7 @@ pub fn sighting(m: &ClientMessage) -> Option<Sighting> {
 }
 
 /// A packet socket on interface `ifindex` that only receives IPv4 UDP to
-/// port 67.
+/// ports 67 and 68.
 fn capture_socket(ifindex: u32) -> std::io::Result<Socket> {
     const ETH_P_IP: u16 = 0x0800;
     let s = Socket::new(
@@ -148,7 +174,7 @@ fn capture_socket(ifindex: u32) -> std::io::Result<Socket> {
 }
 
 /// Reads frames until the receiver is gone (blocking; own thread).
-fn capture(socket: Socket, tx: mpsc::Sender<ClientMessage>, metrics: Metrics) {
+fn capture(socket: Socket, tx: mpsc::Sender<Message>, metrics: Metrics) {
     let fd = socket.as_raw_fd();
     let mut buf = vec![0u8; 2048];
     loop {
@@ -244,6 +270,7 @@ mod tests {
             parameter_list: None,
             fqdn: None,
             requested_ip: Some(Ipv4Addr::new(192, 168, 1, 40)),
+            server_id: None,
             option_codes: vec![],
         }
     }

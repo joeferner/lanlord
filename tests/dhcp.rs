@@ -28,6 +28,7 @@ fn windows(mac: &str, hostname: &str) -> ClientMessage {
             1, 3, 6, 15, 31, 33, 43, 44, 46, 47, 119, 121, 249, 252,
         ]),
         requested_ip: Some("192.168.1.24".parse().unwrap()),
+        server_id: None,
         option_codes: vec![53, 61, 50, 12, 81, 60, 55],
         ..Default::default()
     }
@@ -147,4 +148,159 @@ async fn devices_found_after_their_dhcp_messages() {
             .unwrap(),
         2
     );
+}
+
+mod servers {
+    use std::{net::Ipv4Addr, sync::Arc};
+
+    use chrono::Utc;
+    use lanlord::{
+        alerts::Alerter,
+        db::{EventFilter, EventKind, SeenHost},
+        dhcp::servers::{ServerSighting, ServerWatch},
+        live::Live,
+        metrics::Metrics,
+        oui::Oui,
+    };
+
+    use super::db;
+
+    fn ip(last: u8) -> Ipv4Addr {
+        Ipv4Addr::new(192, 168, 1, last)
+    }
+
+    fn seen(server: u8, mac: Option<&str>, client: &str, given: u8) -> ServerSighting {
+        ServerSighting {
+            ip: ip(server),
+            mac: mac.map(Into::into),
+            client_mac: client.into(),
+            client_ip: Some(ip(given)),
+        }
+    }
+
+    #[tokio::test]
+    async fn untrusted_servers_are_flagged_once() {
+        let db = db().await;
+        // The rogue is a device lanlord knows.
+        db.apply_sweep(
+            &[SeenHost {
+                mac: "50:91:e3:00:00:50".into(),
+                ip: "192.168.1.50".into(),
+            }],
+            Utc::now(),
+            3,
+        )
+        .await
+        .unwrap();
+        let alerter = Alerter::without_task(db.clone(), Arc::new(Oui::bundled()), Metrics::new());
+        let mut w = ServerWatch::new(
+            db.clone(),
+            alerter,
+            Live::new(),
+            "eth0".into(),
+            "192.168.1.0/24".parse().unwrap(),
+        );
+        let gw = Some(ip(1));
+        let flagged = async || {
+            db.dhcp_servers()
+                .await
+                .unwrap()
+                .into_iter()
+                .map(|s| (s.ip, s.alerted, s.clients))
+                .collect::<Vec<_>>()
+        };
+
+        // The gateway is trusted while the setting is empty; another
+        // server is not. A client naming the server counts too.
+        w.seen_with_gateway(
+            &seen(1, Some("aa:00:00:00:00:01"), "c0:00:00:00:00:01", 20),
+            gw,
+        )
+        .await
+        .unwrap();
+        w.seen_with_gateway(
+            &seen(50, Some("50:91:e3:00:00:50"), "c0:00:00:00:00:02", 120),
+            gw,
+        )
+        .await
+        .unwrap();
+        w.seen_with_gateway(&seen(50, None, "c0:00:00:00:00:03", 121), gw)
+            .await
+            .unwrap();
+        assert_eq!(
+            flagged().await,
+            [
+                ("192.168.1.1".to_string(), false, 1),
+                ("192.168.1.50".to_string(), true, 2)
+            ]
+        );
+        let servers = db.dhcp_servers().await.unwrap();
+        assert_eq!(servers[1].mac.as_deref(), Some("50:91:e3:00:00:50"));
+        assert!(
+            servers[1].device_id.is_some(),
+            "matched to the device at its address"
+        );
+
+        // One event, on the rogue's device, however often it is seen.
+        let events = db
+            .list_events(&EventFilter {
+                kind: Some(EventKind::DhcpServer),
+                limit: 10,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].device_id, servers[1].device_id.unwrap());
+        assert_eq!(events[0].ip.as_deref(), Some("192.168.1.50"));
+        assert_eq!(
+            events[0].detail.as_deref(),
+            Some("gave 192.168.1.120 to c0:00:00:00:00:02")
+        );
+
+        // Once the setting lists servers, only those are trusted: the
+        // gateway is judged like any other.
+        let mut s = db.settings().await.unwrap();
+        s.dhcp_trusted_servers = vec!["192.168.1.50".into()];
+        db.save_settings(&s).await.unwrap();
+        assert_eq!(s.dhcp_server_trust(ip(50), gw), Some("setting"));
+        w.seen_with_gateway(&seen(1, None, "c0:00:00:00:00:04", 22), gw)
+            .await
+            .unwrap();
+        assert!(flagged().await[0].1, "the gateway is not listed");
+
+        // Servers outside the subnet answer through a relay: ignored.
+        w.seen_with_gateway(&seen(1, None, "c0:00:00:00:00:05", 23), gw)
+            .await
+            .unwrap();
+        w.seen_with_gateway(
+            &ServerSighting {
+                ip: Ipv4Addr::new(10, 9, 0, 1),
+                ..seen(1, None, "c0:00:00:00:00:05", 23)
+            },
+            gw,
+        )
+        .await
+        .unwrap();
+        assert_eq!(db.dhcp_servers().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn without_a_gateway_or_setting_nothing_is_flagged() {
+        let db = db().await;
+        let alerter = Alerter::without_task(db.clone(), Arc::new(Oui::bundled()), Metrics::new());
+        let mut w = ServerWatch::new(
+            db.clone(),
+            alerter,
+            Live::new(),
+            "eth0".into(),
+            "192.168.1.0/24".parse().unwrap(),
+        );
+        w.seen_with_gateway(&seen(7, None, "c0:00:00:00:00:01", 20), None)
+            .await
+            .unwrap();
+        let servers = db.dhcp_servers().await.unwrap();
+        assert_eq!(servers.len(), 1, "still recorded");
+        assert!(!servers[0].alerted);
+    }
 }

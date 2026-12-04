@@ -4,6 +4,7 @@
 
 mod alerts;
 mod devices;
+mod dhcp;
 mod error;
 mod events;
 mod info;
@@ -73,6 +74,7 @@ pub struct AppState {
     tags(
         (name = "alerts", description = "Where alerts are sent (which alerts: see settings)"),
         (name = "devices", description = "Devices seen on the network"),
+        (name = "dhcp", description = "DHCP servers seen on the network"),
         (name = "events", description = "Device history: presence and IP changes"),
         (name = "locations", description = "Places devices can be assigned to"),
         (name = "scan", description = "Network sweeps"),
@@ -162,6 +164,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         OpenApiRouter::new()
             .merge(alerts::router())
             .merge(devices::router())
+            .merge(dhcp::router())
             .merge(events::router())
             .merge(locations::router())
             .merge(scan::router())

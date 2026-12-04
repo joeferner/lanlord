@@ -68,6 +68,10 @@ pub struct UpdateSettings {
     mdns_enabled: Option<bool>,
     dhcp_enabled: Option<bool>,
     passive_presence_enabled: Option<bool>,
+    /// Replaces the list of trusted DHCP servers (IPv4 addresses); empty
+    /// trusts the default gateway.
+    #[schema(example = json!(["192.168.1.1"]))]
+    dhcp_trusted_servers: Option<Vec<String>>,
     /// Replaces the list of probes that are turned off.
     #[schema(example = json!(["nmap"]))]
     disabled_probes: Option<Vec<String>>,
@@ -125,6 +129,14 @@ async fn update_settings(
     }
     if let Some(v) = req.dhcp_enabled {
         settings.dhcp_enabled = v;
+    }
+    if let Some(mut v) = req.dhcp_trusted_servers {
+        for s in &mut v {
+            *s = s.trim().to_string();
+        }
+        v.sort_by_key(|s| s.parse::<std::net::Ipv4Addr>().ok());
+        v.dedup();
+        settings.dhcp_trusted_servers = v;
     }
     if let Some(v) = req.passive_presence_enabled {
         settings.passive_presence_enabled = v;

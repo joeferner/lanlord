@@ -137,9 +137,57 @@ fn parse_default_route(table: &str) -> Option<String> {
         .map(|(_, iface)| iface)
 }
 
+/// The default gateway on interface `iface` (lowest metric), from
+/// `/proc/net/route`.
+pub fn default_gateway(iface: &str) -> Option<Ipv4Addr> {
+    let table = std::fs::read_to_string("/proc/net/route").ok()?;
+    parse_gateway(&table, iface)
+}
+
+/// Parses `/proc/net/route` (see [`parse_default_route`]) for the gateway
+/// of `iface`'s default route. Addresses are hex in host (little-endian)
+/// byte order.
+fn parse_gateway(table: &str, iface: &str) -> Option<Ipv4Addr> {
+    const RTF_UP: u32 = 0x1;
+    const RTF_GATEWAY: u32 = 0x2;
+    table
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let flags = u32::from_str_radix(f.get(3)?, 16).ok()?;
+            let metric: u32 = f.get(6)?.parse().ok()?;
+            let gateway = u32::from_str_radix(f.get(2)?, 16).ok()?;
+            (f[0] == iface
+                && f[1] == "00000000"
+                && *f.get(7)? == "00000000"
+                && flags & (RTF_UP | RTF_GATEWAY) == RTF_UP | RTF_GATEWAY)
+                .then(|| (metric, Ipv4Addr::from(gateway.swap_bytes())))
+        })
+        .min()
+        .map(|(_, gw)| gw)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gateway_of_an_interface() {
+        let table = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
+            wlo1\t00000000\t0144A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+            enp57s0u1\t00000000\tFE44A8C0\t0003\t0\t0\t100\t00000000\t0\t0\t0\n\
+            enp57s0u1\t0044A8C0\t00000000\t0001\t0\t0\t100\t00FFFFFF\t0\t0\t0\n";
+        assert_eq!(
+            parse_gateway(table, "wlo1"),
+            Some(Ipv4Addr::new(192, 168, 68, 1))
+        );
+        assert_eq!(
+            parse_gateway(table, "enp57s0u1"),
+            Some(Ipv4Addr::new(192, 168, 68, 254))
+        );
+        assert_eq!(parse_gateway(table, "eth9"), None);
+    }
 
     #[test]
     fn picks_lowest_metric_default_route() {

@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use lanlord::{
-    alerts::{Alerter, Dispatcher},
+    alerts::{Alerter, DhcpServerAlert, Dispatcher},
     api::AppState,
     auth::Auth,
     db::{AlertChannelFields, Db, DeviceChanges, NewDevice, SeenHost},
@@ -103,6 +103,7 @@ fn ntfy(url: &str) -> AlertChannelFields {
         token: Some("tk_secret".into()),
         new_devices: true,
         watched_devices: false,
+        dhcp_servers: false,
     }
 }
 
@@ -116,6 +117,7 @@ fn gotify(url: &str) -> AlertChannelFields {
         token: Some("app-token".into()),
         new_devices: false,
         watched_devices: true,
+        dhcp_servers: true,
     }
 }
 
@@ -215,6 +217,43 @@ async fn new_device_alerts() {
     assert_eq!(got.len(), 1, "{got:?}");
     let message = got[0].body["message"].as_str().unwrap();
     assert!(message.contains("Type: media player"), "{message}");
+}
+
+#[tokio::test]
+async fn unknown_dhcp_server_alert() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    // The client is a device lanlord knows; the server is not.
+    db.apply_sweep(&[host("00:03:93:00:00:01", "10.0.0.2")], Utc::now(), 3)
+        .await
+        .unwrap();
+    d.dhcp_server(&DhcpServerAlert {
+        ip: "10.0.0.50".into(),
+        mac: Some("00:03:93:00:00:50".into()),
+        client_mac: "00:03:93:00:00:01".into(),
+        client_ip: Some("10.0.0.120".into()),
+    })
+    .await
+    .unwrap();
+    let got = server.take();
+    assert_eq!(
+        got.len(),
+        1,
+        "only the channel that takes DHCP server alerts"
+    );
+    assert_eq!(got[0].body["title"], "Unknown DHCP server: 10.0.0.50");
+    let message = got[0].body["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("Server: Apple, Inc. device (00:03:93:00:00:50) at 10.0.0.50\n"),
+        "{message}"
+    );
+    assert!(
+        message.contains("Gave 10.0.0.120 to Apple, Inc. device (00:03:93:00:00:01)"),
+        "{message}"
+    );
 }
 
 #[tokio::test]
