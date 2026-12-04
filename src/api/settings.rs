@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     db::{Db, Settings},
+    live::{Live, Topic},
     probe::{ProbeInfo, Prober},
     scan::Scanner,
 };
@@ -75,6 +76,10 @@ pub struct UpdateSettings {
     /// Replaces the list of probes that are turned off.
     #[schema(example = json!(["nmap"]))]
     disabled_probes: Option<Vec<String>>,
+    /// Replaces the list of domains removed from automatic device names.
+    /// Written as `ferner.home`, `.ferner.home` or `*.ferner.home`; any case.
+    #[schema(example = json!(["ferner.home"]))]
+    local_domains: Option<Vec<String>>,
 }
 
 /// Update settings
@@ -91,6 +96,7 @@ pub struct UpdateSettings {
 async fn update_settings(
     State(db): State<Db>,
     State(scanner): State<Scanner>,
+    State(live): State<Live>,
     Json(req): Json<UpdateSettings>,
 ) -> ApiResult<Json<Settings>> {
     let mut settings = db.settings().await?;
@@ -146,10 +152,25 @@ async fn update_settings(
         v.dedup();
         settings.disabled_probes = v;
     }
+    let old_domains = settings.local_domains.clone();
+    if let Some(v) = req.local_domains {
+        // Unreadable entries are kept as typed, so validation names them.
+        let mut v: Vec<String> = v
+            .iter()
+            .filter(|d| !d.trim().is_empty())
+            .map(|d| crate::names::normalize_domain(d).unwrap_or_else(|| d.clone()))
+            .collect();
+        v.sort();
+        v.dedup();
+        settings.local_domains = v;
+    }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;
     if interval_changed {
         scanner.reschedule();
+    }
+    if settings.local_domains != old_domains && db.refresh_auto_names(None).await? > 0 {
+        live.notify(&[Topic::Devices]);
     }
     Ok(Json(settings))
 }

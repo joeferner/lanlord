@@ -3580,7 +3580,8 @@
           "dhcp_enabled",
           "dhcp_trusted_servers",
           "passive_presence_enabled",
-          "disabled_probes"
+          "disabled_probes",
+          "local_domains"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -3638,6 +3639,16 @@
             "example": 30,
             "maximum": 3650,
             "minimum": 0
+          },
+          "local_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Domains removed from the end of automatic device names\n(`pi.ferner.home` names the device `pi`), besides the built-in ones\n(`lan`, `local`, `home.arpa`, `fritz.box`, ...) and the search domains\nof this server's resolver. Lowercase, without leading or trailing\ndots.",
+            "example": [
+              "ferner.home"
+            ]
           },
           "mdns_enabled": {
             "type": "boolean",
@@ -4010,6 +4021,19 @@
             "format": "int32",
             "maximum": 3650,
             "minimum": 0
+          },
+          "local_domains": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the list of domains removed from automatic device names.\nWritten as `ferner.home`, `.ferner.home` or `*.ferner.home`; any case.",
+            "example": [
+              "ferner.home"
+            ]
           },
           "mdns_enabled": {
             "type": [
