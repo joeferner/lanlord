@@ -620,6 +620,36 @@ mod sightings {
     }
 
     #[tokio::test]
+    async fn sightings_match_macs_in_any_notation() {
+        let db = db().await;
+        let mac = "aa:00:00:00:00:31";
+        db.apply_sweep(&[host(mac, "10.0.0.31")], Utc::now(), 2)
+            .await
+            .unwrap();
+        let mut t = tracker(&db, MacResolver::stored());
+        for (i, notation) in ["AA-00-00-00-00-31", "aa00.0000.0031"]
+            .into_iter()
+            .enumerate()
+        {
+            let sighting = Sighting::dhcp(notation, None);
+            assert_eq!(sighting.mac.as_deref(), Some(mac));
+            if i == 0 {
+                let out = t.handle(&sighting).await.unwrap().unwrap();
+                assert!(out.device_id.is_some() && !out.new);
+            }
+        }
+        assert_eq!(
+            db.list_devices().await.unwrap().len(),
+            1,
+            "no second device"
+        );
+        assert_eq!(
+            Sighting::arp("not a mac", Ipv4Addr::new(10, 0, 0, 1)).mac,
+            None
+        );
+    }
+
+    #[tokio::test]
     async fn tracker_holds_back_repeats_but_not_address_changes() {
         let db = db().await;
         let mut t = tracker(&db, MacResolver::stored());

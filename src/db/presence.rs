@@ -65,6 +65,7 @@ macro_rules! see_host {
         async {
             let (mac, ip, at, create): (&str, Option<&str>, DateTime<Utc>, bool) =
                 ($mac, $ip, $at, $create);
+            debug_assert!(crate::mac::is_normalized(mac), "MAC not normalized: {mac}");
             let mut change = HostChange::default();
             // A MAC that is not known yet matches nothing.
             sqlx::query(

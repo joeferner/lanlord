@@ -422,6 +422,11 @@ impl Db {
     /// Inserts a device and its MACs. Fails with a unique violation if one of
     /// the MACs already belongs to another device.
     pub async fn create_device(&self, new: NewDevice) -> sqlx::Result<Device> {
+        debug_assert!(
+            new.macs.iter().all(|m| crate::mac::is_normalized(m)),
+            "MACs not normalized: {:?}",
+            new.macs
+        );
         let now = Utc::now();
         let id: i64 = with_pool!(self, p => {
             let mut tx = p.begin_write().await?;

@@ -333,7 +333,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case).",
+            "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case). Part of\na MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.",
             "required": false,
             "schema": {
               "type": "string"
@@ -483,7 +483,7 @@
           {
             "name": "q",
             "in": "query",
-            "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case).",
+            "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case). Part of\na MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.",
             "required": false,
             "schema": {
               "type": "string"
