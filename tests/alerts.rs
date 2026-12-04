@@ -17,7 +17,8 @@ use lanlord::{
     alerts::{Alerter, Dispatcher},
     api::AppState,
     auth::Auth,
-    db::{AlertChannelFields, Db, NewDevice, SeenHost},
+    db::{AlertChannelFields, Db, DeviceChanges, NewDevice, SeenHost},
+    device_type::DeviceType,
     live::Live,
     metrics::Metrics,
     oui::Oui,
@@ -192,6 +193,28 @@ async fn new_device_alerts() {
     let got = server.take();
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].body["title"], "5 new devices");
+
+    // While the alert waited: one device was marked known, one named by
+    // the user, and one's type set; only that one is sent, with its type.
+    let ids = &out.new_device_ids[..3];
+    for (i, &id) in ids.iter().enumerate() {
+        let dev = db.get_device(id).await.unwrap().unwrap();
+        let mut c = DeviceChanges::from(&dev);
+        match i {
+            0 => c.known = true,
+            1 => {
+                c.name = Some("Kitchen plug".into());
+                c.name_source = Some("user".into());
+            }
+            _ => c.device_type = Some(DeviceType::MediaPlayer),
+        }
+        db.update_device(id, c).await.unwrap();
+    }
+    d.new_devices(ids).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "{got:?}");
+    let message = got[0].body["message"].as_str().unwrap();
+    assert!(message.contains("Type: media player"), "{message}");
 }
 
 #[tokio::test]

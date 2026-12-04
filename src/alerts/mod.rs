@@ -2,8 +2,15 @@
 //!
 //! - **New device**: sent when a sweep finds a MAC it has never seen (setting
 //!   `alert_new_devices`; random/private MACs can be left out with
-//!   `alert_ignore_random_mac`). A sweep that finds many at once (e.g. the
-//!   first one) sends a single summary.
+//!   `alert_ignore_random_mac`). It waits up to `alert_new_device_wait_minutes`
+//!   for what is learned about the device after the sweep (mDNS and UPnP
+//!   names, then its first active probes), so that it can say what the device
+//!   is: it goes out once the device is no longer waiting for or being
+//!   probed, but not before [`MIN_NEW_DEVICE_WAIT`], or when the wait is
+//!   over. A device the user marked known or named meanwhile gets none.
+//!   Waiting alerts are kept in memory: a restart drops them. Devices that
+//!   come due together, if many (e.g. after the first sweep), are sent as a
+//!   single summary.
 //! - **Down**: a watched device has been offline for its grace period
 //!   (`alert_grace_minutes` on the device, else the `alert_down_grace_minutes`
 //!   setting), counted from when the scanner marked it offline.
@@ -28,11 +35,15 @@ use crate::{
     mac,
     metrics::Metrics,
     oui::Oui,
+    probe::{ProbeState, Prober},
 };
 
 /// How often grace periods are checked between sweeps.
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(30);
-/// More new devices than this in one sweep are sent as one summary.
+/// The shortest wait of a new-device alert (unless the wait is 0): mDNS and
+/// UPnP answers come in seconds after the sweep.
+pub const MIN_NEW_DEVICE_WAIT: chrono::Duration = chrono::Duration::minutes(1);
+/// More new devices than this at once are sent as one summary.
 const MAX_SINGLE_NEW: usize = 3;
 /// Devices listed by name in a summary.
 const MAX_LISTED: usize = 10;
@@ -84,7 +95,8 @@ impl Dispatcher {
         }
     }
 
-    /// Sends new-device alerts for these freshly created devices, if enabled.
+    /// Sends new-device alerts for these devices now, if enabled. Devices
+    /// that are gone, or that the user marked known or named, are skipped.
     pub async fn new_devices(&self, ids: &[i64]) -> anyhow::Result<()> {
         let settings = self.db.settings().await?;
         if !settings.alert_new_devices || ids.is_empty() {
@@ -97,6 +109,9 @@ impl Dispatcher {
             };
             if settings.alert_ignore_random_mac && d.random_mac {
                 continue;
+            }
+            if d.known || d.name_source.as_deref() == Some("user") {
+                continue; // someone has seen it already
             }
             devices.push(d);
         }
@@ -163,15 +178,7 @@ impl Dispatcher {
     }
 
     async fn device(&self, id: i64) -> sqlx::Result<Option<Device>> {
-        Ok(self.db.get_device(id).await?.map(|mut d| {
-            d.vendor = d
-                .macs
-                .iter()
-                .find_map(|m| self.oui.lookup(m))
-                .map(str::to_string);
-            d.random_mac = d.macs.iter().any(|m| mac::is_locally_administered(m));
-            d
-        }))
+        Ok(self.db.get_device(id).await?.map(|d| d.enrich(&self.oui)))
     }
 
     /// Sends to every enabled channel on this route. A channel that fails is
@@ -217,6 +224,48 @@ enum Command {
     Check,
 }
 
+/// New-device alerts that wait for the device to be probed.
+#[derive(Debug, Default)]
+struct PendingNew(Vec<Pending>);
+
+#[derive(Debug, Clone, Copy)]
+struct Pending {
+    device_id: i64,
+    /// Not sent before this, even if probing is done.
+    earliest: DateTime<Utc>,
+    /// Sent by this, even if probing is not done.
+    deadline: DateTime<Utc>,
+}
+
+impl PendingNew {
+    /// Devices created at `now`, whose alerts may wait `wait`.
+    fn add(&mut self, ids: &[i64], now: DateTime<Utc>, wait: chrono::Duration) {
+        for &device_id in ids {
+            if self.0.iter().all(|p| p.device_id != device_id) {
+                self.0.push(Pending {
+                    device_id,
+                    earliest: now + wait.min(MIN_NEW_DEVICE_WAIT),
+                    deadline: now + wait,
+                });
+            }
+        }
+    }
+
+    /// Removes and returns the devices whose alert is due at `now`. `busy`
+    /// says whether a device is waiting for or being probed.
+    fn take_due(&mut self, now: DateTime<Utc>, busy: impl Fn(i64) -> bool) -> Vec<i64> {
+        let mut due = Vec::new();
+        self.0.retain(|p| {
+            let ready = now >= p.deadline || (now >= p.earliest && !busy(p.device_id));
+            if ready {
+                due.push(p.device_id);
+            }
+            !ready
+        });
+        due
+    }
+}
+
 /// Handle to the alert task; cheap to clone.
 #[derive(Clone)]
 pub struct Alerter {
@@ -225,11 +274,12 @@ pub struct Alerter {
 }
 
 impl Alerter {
-    /// Starts the task that sends alerts.
-    pub fn start(db: Db, oui: Arc<Oui>, metrics: Metrics) -> Self {
+    /// Starts the task that sends alerts. New-device alerts wait for
+    /// `prober` to finish with the device.
+    pub fn start(db: Db, oui: Arc<Oui>, metrics: Metrics, prober: Prober) -> Self {
         let dispatcher = Dispatcher::new(db, oui, metrics);
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(dispatcher.clone(), rx));
+        tokio::spawn(run(dispatcher.clone(), prober, rx));
         Self {
             dispatcher,
             commands: Some(tx),
@@ -249,7 +299,8 @@ impl Alerter {
         &self.dispatcher
     }
 
-    /// A sweep created these devices.
+    /// A sweep (or a sighting) created these devices. Queue their probes
+    /// first, so that the alert waits for them.
     pub fn new_devices(&self, ids: Vec<i64>) {
         if !ids.is_empty() {
             self.command(Command::NewDevices(ids));
@@ -268,21 +319,34 @@ impl Alerter {
     }
 }
 
-async fn run(d: Dispatcher, mut rx: mpsc::UnboundedReceiver<Command>) {
+async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Command>) {
     let mut tick = tokio::time::interval(CHECK_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut pending = PendingNew::default();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
             cmd = rx.recv() => match cmd {
                 None => return,
                 Some(Command::NewDevices(ids)) => {
-                    if let Err(err) = d.new_devices(&ids).await {
-                        tracing::warn!("new-device alerts failed: {err:#}");
-                    }
+                    let wait = match d.db.settings().await {
+                        Ok(s) => s.alert_new_device_wait_minutes,
+                        Err(err) => {
+                            tracing::warn!("cannot read settings, not waiting: {err}");
+                            0
+                        }
+                    };
+                    let wait = chrono::Duration::minutes(wait.into());
+                    pending.add(&ids, Utc::now(), wait);
                 }
                 Some(Command::Check) => {}
             },
+        }
+        let due = pending.take_due(Utc::now(), |id| prober.state(id) != ProbeState::Idle);
+        if !due.is_empty()
+            && let Err(err) = d.new_devices(&due).await
+        {
+            tracing::warn!("new-device alerts failed: {err:#}");
         }
         if let Err(err) = d.check_watched(Utc::now()).await {
             tracing::warn!("checking watched devices failed: {err:#}");
@@ -302,7 +366,7 @@ fn label(d: &Device) -> String {
     }
 }
 
-/// MAC, vendor and IP, one per line.
+/// MACs, vendor, type, model, OS and IP, one per line, as far as known.
 fn details(d: &Device) -> String {
     let mut lines = Vec::new();
     for m in &d.macs {
@@ -314,6 +378,22 @@ fn details(d: &Device) -> String {
     }
     if let Some(v) = &d.vendor {
         lines.push(format!("Vendor: {v}"));
+    }
+    if let Some(t) = d.device_type {
+        lines.push(format!("Type: {}", t.as_str().replace('_', " ")));
+    }
+    let model = match (&d.manufacturer, &d.model) {
+        (Some(m), Some(model)) if model.to_lowercase().starts_with(&m.to_lowercase()) => {
+            Some(model.clone())
+        }
+        (Some(m), Some(model)) => Some(format!("{m} {model}")),
+        (m, model) => model.clone().or_else(|| m.clone()),
+    };
+    if let Some(model) = model {
+        lines.push(format!("Model: {model}"));
+    }
+    if let Some(os) = &d.os {
+        lines.push(format!("OS: {os}"));
     }
     if let Some(ip) = &d.ip {
         lines.push(format!("IP: {ip}"));
@@ -399,5 +479,36 @@ mod tests {
         assert_eq!(ago(m(180)), "3 hours");
         assert_eq!(ago(m(3 * 24 * 60)), "3 days");
         assert_eq!(ago(m(-5)), "0 minutes");
+    }
+
+    #[test]
+    fn new_device_alerts_wait_for_probes() {
+        let m = chrono::Duration::minutes;
+        let t0 = Utc::now();
+        let mut p = PendingNew::default();
+        p.add(&[1, 2, 3], t0, m(5));
+        p.add(&[1], t0 + m(1), m(5)); // already waiting: keeps its times
+        let busy = |id| id == 2;
+
+        // Probed at once: still not before the shortest wait.
+        assert!(
+            p.take_due(t0 + chrono::Duration::seconds(30), busy)
+                .is_empty()
+        );
+        assert_eq!(p.take_due(t0 + m(1), busy), [1, 3]);
+        // Still being probed: until the wait is over.
+        assert!(p.take_due(t0 + m(4), busy).is_empty());
+        assert_eq!(p.take_due(t0 + m(5), busy), [2]);
+        assert!(p.take_due(t0 + m(60), |_| false).is_empty(), "sent once");
+
+        // No wait: at once, probed or not.
+        p.add(&[4], t0, m(0));
+        assert_eq!(p.take_due(t0, |_| true), [4]);
+        // A wait shorter than the shortest one is the whole wait.
+        p.add(&[5], t0, chrono::Duration::seconds(20));
+        assert_eq!(
+            p.take_due(t0 + chrono::Duration::seconds(20), |_| false),
+            [5]
+        );
     }
 }

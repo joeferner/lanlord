@@ -406,6 +406,12 @@ every watched device. The flip side: if everything else on the network really is
 until something answers again. Alerts can't flood from a lost database either: alert channels live in the database, so
 a fresh one has none, and more than a few new devices in one sweep become a single summary alert.
 
+A new-device alert waits a little so that it can say what the device is: names from mDNS and UPnP come in seconds
+after the sweep, and the active probes' type, model and OS minutes later. It goes out once the device has been probed
+(but not before a minute has passed), or after **Wait for details** in the Alerts dialog
+(`alert_new_device_wait_minutes`, default 5; 0 sends it at once). A device you mark Known or name meanwhile gets no
+alert. Waiting alerts are kept in memory, so restarting lanlord during the wait drops them.
+
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>
 - OpenAPI spec: <http://localhost:8686/api/openapi.json>

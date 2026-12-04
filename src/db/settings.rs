@@ -27,6 +27,13 @@ pub struct Settings {
     /// No new-device alerts for random/private (locally administered) MACs,
     /// which phones and laptops change now and then.
     pub alert_ignore_random_mac: bool,
+    /// Minutes a new-device alert waits for what lanlord learns about the
+    /// device after the sweep (mDNS and UPnP names, active probes), so that
+    /// it can say what the device is. It goes out once the device's first
+    /// probes are done (after at least a minute), or when the wait is over.
+    /// 0 sends it at once.
+    #[schema(example = 5, minimum = 0, maximum = 60)]
+    pub alert_new_device_wait_minutes: u32,
     /// Minutes a watched device must be offline before a down alert. Devices
     /// can override it.
     #[schema(example = 10, minimum = 0, maximum = 10080)]
@@ -65,6 +72,7 @@ impl Default for Settings {
             forget_random_mac_days: 30,
             alert_new_devices: true,
             alert_ignore_random_mac: false,
+            alert_new_device_wait_minutes: 5,
             alert_down_grace_minutes: 10,
             ssdp_enabled: true,
             mdns_enabled: true,
@@ -85,6 +93,7 @@ impl Settings {
     pub const OFFLINE_AFTER_RANGE: std::ops::RangeInclusive<u32> = 1..=100;
     pub const RETENTION_RANGE: std::ops::RangeInclusive<u32> = 1..=3650;
     pub const FORGET_RANGE: std::ops::RangeInclusive<u32> = 0..=3650;
+    pub const NEW_DEVICE_WAIT_RANGE: std::ops::RangeInclusive<u32> = 0..=60;
     /// Up to a week; also the range of the per-device override.
     pub const GRACE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
 
@@ -120,6 +129,11 @@ impl Settings {
             "forget_random_mac_days",
             self.forget_random_mac_days,
             &Self::FORGET_RANGE,
+        )?;
+        check(
+            "alert_new_device_wait_minutes",
+            self.alert_new_device_wait_minutes,
+            &Self::NEW_DEVICE_WAIT_RANGE,
         )?;
         check(
             "alert_down_grace_minutes",

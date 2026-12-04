@@ -71,7 +71,6 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let db = Db::connect(&config.database_url, password).await?;
     let live = Live::new();
     let metrics = Metrics::new();
-    let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone());
     let router = router::from_config(&config.router)?;
     if let Some(r) = &router {
         tracing::info!("router integration: {}", r.kind());
@@ -89,6 +88,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     } else {
         Prober::disabled()
     };
+    // New-device alerts wait for the device's first probes.
+    let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone(), prober.clone());
     let presence = Presence::start(
         db.clone(),
         config.scan.clone(),

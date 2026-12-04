@@ -3460,6 +3460,7 @@
           "forget_random_mac_days",
           "alert_new_devices",
           "alert_ignore_random_mac",
+          "alert_new_device_wait_minutes",
           "alert_down_grace_minutes",
           "ssdp_enabled",
           "mdns_enabled",
@@ -3479,6 +3480,14 @@
           "alert_ignore_random_mac": {
             "type": "boolean",
             "description": "No new-device alerts for random/private (locally administered) MACs,\nwhich phones and laptops change now and then."
+          },
+          "alert_new_device_wait_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes a new-device alert waits for what lanlord learns about the\ndevice after the sweep (mDNS and UPnP names, active probes), so that\nit can say what the device is. It goes out once the device's first\nprobes are done (after at least a minute), or when the wait is over.\n0 sends it at once.",
+            "example": 5,
+            "maximum": 60,
+            "minimum": 0
           },
           "alert_new_devices": {
             "type": "boolean",
@@ -3808,6 +3817,15 @@
               "boolean",
               "null"
             ]
+          },
+          "alert_new_device_wait_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 60,
+            "minimum": 0
           },
           "alert_new_devices": {
             "type": [

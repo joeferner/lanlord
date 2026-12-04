@@ -24,35 +24,15 @@ use crate::{
         Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice, ProbeResult, RouterDetails,
         Settings, UpnpDevice,
     },
-    device_type::{self, DeviceType},
+    device_type::DeviceType,
     mac,
     oui::Oui,
     probe::{ProbeState, Prober, RescanError},
 };
 
-/// Fills in what is derived rather than stored: the vendor from the MACs and
-/// the guessed device type (also from what the device reports over UPnP and
-/// mDNS).
-fn enrich(oui: &Oui, mut device: Device) -> Device {
-    device.vendor = device
-        .macs
-        .iter()
-        .find_map(|m| oui.lookup(m))
-        .map(str::to_string);
-    device.random_mac = device.macs.iter().any(|m| mac::is_locally_administered(m));
-    device.device_type_inferred = device_type::infer_full(
-        device.name.as_deref(),
-        device.model.as_deref(),
-        device.upnp_device_type.as_deref(),
-        &[
-            device.mdns_type_hint,
-            device.probe_type_hint,
-            device.os_type_hint,
-        ],
-        &[device.vendor.as_deref(), device.manufacturer.as_deref()],
-    );
-    device.device_type = device.device_type_user.or(device.device_type_inferred);
-    device
+/// See [`Device::enrich`].
+fn enrich(oui: &Oui, device: Device) -> Device {
+    device.enrich(oui)
 }
 
 pub fn router() -> OpenApiRouter<AppState> {
