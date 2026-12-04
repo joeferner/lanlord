@@ -761,3 +761,57 @@ async fn online_devices_except_this_machine() {
         .unwrap();
     assert_eq!(db.online_device_count_except(own).await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn an_address_belongs_only_to_its_latest_holder() {
+    // Roku TVs waking up swap addresses: .63 moves from one to the other.
+    let db = db().await;
+    let (a, b) = ("c0:d2:f3:00:00:01", "34:2e:b7:00:00:02");
+    let t0 = Utc::now() - Duration::minutes(10);
+    db.apply_sweep(&[host(a, "10.0.0.63"), host(b, "10.0.0.28")], t0, 2)
+        .await
+        .unwrap();
+    let ip_of = async |mac: &str| {
+        let devices = db.list_devices().await.unwrap();
+        let d = devices.iter().find(|d| d.macs == [mac]).unwrap();
+        d.ip.clone()
+    };
+
+    // Only b answers, at a's address: a no longer holds it.
+    db.apply_sweep(&[host(b, "10.0.0.63")], t0 + Duration::minutes(1), 2)
+        .await
+        .unwrap();
+    assert_eq!(ip_of(b).await.as_deref(), Some("10.0.0.63"));
+    assert_eq!(ip_of(a).await, None);
+    assert_eq!(
+        db.device_for_ip("10.0.0.63")
+            .await
+            .unwrap()
+            .map(|(_, mac)| mac),
+        Some(b.to_string())
+    );
+
+    // A new device at b's old address takes it from nobody; a sighting of an
+    // offline device's address takes it from that device.
+    for i in 2..=3 {
+        db.apply_sweep(&[host(a, "10.0.0.28")], t0 + Duration::minutes(i), 2)
+            .await
+            .unwrap();
+    }
+    assert_eq!(ip_of(a).await.as_deref(), Some("10.0.0.28"));
+    let out = db
+        .apply_sighting(
+            "aa:00:00:00:00:09",
+            Some("10.0.0.63"),
+            t0 + Duration::minutes(4),
+            true,
+        )
+        .await
+        .unwrap();
+    assert!(out.new && !out.ip_taken);
+    assert_eq!(ip_of(b).await, None, "b is offline: its address moved on");
+    assert_eq!(
+        ip_of("aa:00:00:00:00:09").await.as_deref(),
+        Some("10.0.0.63")
+    );
+}

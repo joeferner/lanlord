@@ -31,7 +31,7 @@ use lanlord::{
     metrics::Metrics,
     oui::Oui,
     probe::{Options, Probe, ProbeOutput, ProbeState, Prober, Target, Unavailable},
-    scan::Scanner,
+    scan::{Scanner, resolve::MacResolver},
     ssdp::{Announcement, Recorder},
     web,
 };
@@ -125,6 +125,7 @@ fn fast() -> Options {
     Options {
         gap: Duration::ZERO,
         timeout: Duration::from_millis(300),
+        ..Default::default()
     }
 }
 
@@ -698,4 +699,56 @@ async fn finds_devices_some_probe_never_ran_against() {
             .unwrap()
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn devices_that_left_their_address_are_not_probed() {
+    let db = db().await;
+    let probe = FakeProbe::new(None);
+    let ids = sweep(
+        &db,
+        &[
+            ("aa:00:00:00:07:01", "192.168.1.28"),
+            ("aa:00:00:00:07:02", "192.168.1.29"),
+            ("aa:00:00:00:07:03", "192.168.1.30"),
+        ],
+    )
+    .await;
+    // .28 is held by an unrelated device now and nothing answers at .29;
+    // only .30 still has its device.
+    let resolver = MacResolver::fixed([
+        (
+            "192.168.1.28".parse().unwrap(),
+            "aa:00:00:00:07:99".to_string(),
+        ),
+        (
+            "192.168.1.30".parse().unwrap(),
+            "aa:00:00:00:07:03".to_string(),
+        ),
+    ]);
+    let prober = Prober::start_with(
+        db.clone(),
+        vec![probe.clone() as Arc<dyn Probe>],
+        Live::new(),
+        Metrics::new(),
+        Options { resolver, ..fast() },
+    );
+    prober.new_devices(&ids);
+    let p = probe.clone();
+    wait_until("the device at .30 is probed", move || p.calls().len() == 1).await;
+    wait_idle(&prober, &ids).await;
+    assert_eq!(probe.calls(), vec![ids[2]]);
+
+    let result = async |id: i64| db.probe_results(id).await.unwrap().remove(0);
+    let moved = result(ids[0]).await;
+    assert_eq!(
+        moved.error.as_deref(),
+        Some("not probed: another device holds 192.168.1.28 now (this one moved or is offline)")
+    );
+    assert!(moved.raw.is_none());
+    assert_eq!(
+        result(ids[1]).await.error.as_deref(),
+        Some("not probed: nothing answers at 192.168.1.29")
+    );
+    assert_eq!(result(ids[2]).await.error, None);
 }

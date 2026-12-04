@@ -79,7 +79,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     // Probes go out on the network like sweeps do: off along with scanning.
     let prober = if config.scan.enabled {
         let probes = probes(&config).await;
-        Prober::start(db.clone(), probes, live.clone(), metrics.clone())
+        Prober::start_with(
+            db.clone(),
+            probes,
+            live.clone(),
+            metrics.clone(),
+            lanlord::probe::Options::network(config.scan.clone()),
+        )
     } else {
         Prober::disabled()
     };

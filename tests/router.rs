@@ -885,3 +885,98 @@ async fn online_macs_use_stored_addresses() {
     );
     assert!(db.stored_ips(&[]).await.unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn router_names_of_other_devices_are_not_used() {
+    let db = db().await;
+    let now = Utc::now();
+    let (laptop, amazon, dock, roku, tv) = (
+        "34:2e:b7:00:00:01",
+        "58:a8:e8:00:00:02",
+        "9c:eb:e8:00:00:03",
+        "d8:31:34:00:00:04",
+        "c0:d2:f3:00:00:05",
+    );
+    db.apply_sweep(
+        &[
+            host(laptop, "10.0.0.1"),
+            host(amazon, "10.0.0.2"),
+            host(dock, "10.0.0.3"),
+            host(roku, "10.0.0.4"),
+            host(tv, "10.0.0.5"),
+        ],
+        now,
+        3,
+    )
+    .await
+    .unwrap();
+    // The laptop and the Roku send their host names.
+    let mut rec = lanlord::dhcp::Recorder::new(db.clone(), lanlord::live::Live::new());
+    for (mac, hostname) in [(laptop, "fernejo-laptop"), (roku, "YJ000S468892")] {
+        rec.record(&lanlord::dhcp::packet::ClientMessage {
+            mac: mac.into(),
+            message_type: 3,
+            hostname: Some(hostname.into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    }
+    let name_of = async |mac: &str| {
+        let id = db.device_for_mac(mac).await.unwrap().unwrap();
+        let d = db.get_device(id).await.unwrap().unwrap();
+        (d.name, d.name_source)
+    };
+
+    // A first poll, before the dock and the Roku sent anything: the router
+    // gives the Amazon device and the TV names of their own.
+    db.apply_router(&names(&[(amazon, "Echo"), (tv, "Mia's TV")]), None, now)
+        .await
+        .unwrap();
+    assert_eq!(name_of(amazon).await.0.as_deref(), Some("Echo"));
+
+    // The Deco gives the laptop's name to clients that sent none, and the
+    // Roku's to the TV that took its address.
+    db.apply_router(
+        &names(&[
+            (laptop, "fernejo-laptop"),
+            (amazon, "fernejo-laptop"),
+            (dock, "FERNEJO-LAPTOP"),
+            (tv, "YJ000S468892"),
+        ]),
+        None,
+        now,
+    )
+    .await
+    .unwrap();
+    let router = Some("router".to_string());
+    assert_eq!(
+        name_of(laptop).await,
+        (Some("fernejo-laptop".into()), router)
+    );
+    assert_eq!(
+        name_of(amazon).await,
+        (None, None),
+        "its own router name is gone too"
+    );
+    assert_eq!(name_of(dock).await, (None, None));
+    assert_eq!(name_of(tv).await, (None, None));
+    assert_eq!(
+        name_of(roku).await,
+        (None, None),
+        "a serial number names nothing"
+    );
+
+    // Once the dock is merged into the laptop, the name is its own.
+    let (l, d) = (
+        db.device_for_mac(laptop).await.unwrap().unwrap(),
+        db.device_for_mac(dock).await.unwrap().unwrap(),
+    );
+    db.merge_devices(l, d).await.unwrap();
+    let unreliable = db
+        .apply_router(&names(&[(dock, "fernejo-laptop")]), None, now)
+        .await
+        .unwrap();
+    assert_eq!(unreliable.renamed, 0);
+    assert_eq!(name_of(dock).await.0.as_deref(), Some("fernejo-laptop"));
+}

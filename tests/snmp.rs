@@ -263,6 +263,7 @@ async fn names_and_describes_devices() {
         Options {
             gap: Duration::ZERO,
             timeout: Duration::from_secs(5),
+            ..Default::default()
         },
     );
     let id = device_at_localhost(&db, "aa:00:00:00:06:01").await;
@@ -321,6 +322,7 @@ async fn names_and_describes_devices() {
         Options {
             gap: Duration::ZERO,
             timeout: Duration::from_secs(5),
+            ..Default::default()
         },
     );
     probe_once(&quiet, id).await;

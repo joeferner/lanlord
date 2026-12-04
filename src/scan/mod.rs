@@ -461,21 +461,27 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         // Online router clients count as seen; the ARP answer wins for the
         // IP. Clients outside the swept subnet (e.g. a guest network) are
         // out of scope.
+        // An address someone answered for is theirs: a router entry or a
+        // stored address that puts another MAC there is out of date (and
+        // would take the address away from its holder, see `apply_sweep`).
         let arp_macs: HashSet<String> = hosts.iter().map(|h| h.mac.clone()).collect();
-        hosts.extend(
-            snapshot
-                .clients
-                .iter()
-                .flatten()
-                .filter(|c| c.online && !arp_macs.contains(&c.mac))
-                .filter_map(|c| {
-                    let ip = c.ip.filter(|ip| net::is_host(cidr, *ip))?;
-                    Some(SeenHost {
-                        mac: c.mac.clone(),
-                        ip: ip.to_string(),
-                    })
-                }),
-        );
+        let mut taken: HashSet<String> = hosts.iter().map(|h| h.ip.clone()).collect();
+        let from_router: Vec<SeenHost> = snapshot
+            .clients
+            .iter()
+            .flatten()
+            .filter(|c| c.online && !arp_macs.contains(&c.mac))
+            .filter_map(|c| {
+                let ip = c.ip.filter(|ip| net::is_host(cidr, *ip))?;
+                Some(SeenHost {
+                    mac: c.mac.clone(),
+                    ip: ip.to_string(),
+                })
+            })
+            .filter(|h| !taken.contains(&h.ip))
+            .collect();
+        taken.extend(from_router.iter().map(|h| h.ip.clone()));
+        hosts.extend(from_router);
         // Without a client list, the router may still say who is online,
         // without addresses: those count as seen at their stored address.
         if let Some(macs) = &snapshot.online_macs {
@@ -489,6 +495,7 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
                     .await?
                     .into_iter()
                     .filter(|(_, ip)| ip.parse().is_ok_and(|ip| net::is_host(cidr, ip)))
+                    .filter(|(_, ip)| !taken.contains(ip))
                     .map(|(mac, ip)| SeenHost { mac, ip }),
             );
         }
