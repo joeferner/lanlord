@@ -1,7 +1,8 @@
 //! Prometheus metrics, served at `/metrics` (OpenMetrics text format).
 //!
 //! Sweep metrics are recorded by the scanner as sweeps finish. Device counts
-//! are read from the database at scrape time, so they are always current.
+//! and table row counts are read from the database at scrape time, so they
+//! are always current.
 
 use std::sync::{Arc, atomic::AtomicU64};
 
@@ -64,6 +65,11 @@ struct AlertLabels {
 }
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct TableLabels {
+    table: &'static str,
+}
+
+#[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct ProbeLabels {
     /// Probe: `nmap`, `snmp`, ...
     probe: &'static str,
@@ -99,6 +105,7 @@ struct Inner {
     probe_queue_depth: Gauge,
     probe_runs: Family<ProbeLabels, Counter>,
     sightings: Family<SightingLabels, Counter>,
+    table_rows: Family<TableLabels, Gauge>,
     /// Serializes scrapes: device counts are cleared and refilled per scrape.
     scrape: Mutex<()>,
 }
@@ -129,6 +136,7 @@ impl Metrics {
         let probe_queue_depth = Gauge::default();
         let probe_runs = Family::<ProbeLabels, Counter>::default();
         let sightings = Family::<SightingLabels, Counter>::default();
+        let table_rows = Family::<TableLabels, Gauge>::default();
 
         registry.register(
             "build",
@@ -212,6 +220,11 @@ impl Metrics {
              (arp, dhcp, mdns, ssdp); repeats within a minute are not counted",
             sightings.clone(),
         );
+        registry.register(
+            "db_table_rows",
+            "Rows in each database table, read at scrape time",
+            table_rows.clone(),
+        );
 
         Self {
             inner: Arc::new(Inner {
@@ -232,6 +245,7 @@ impl Metrics {
                 probe_queue_depth,
                 probe_runs,
                 sightings,
+                table_rows,
                 scrape: Mutex::new(()),
             }),
         }
@@ -343,6 +357,9 @@ impl Metrics {
                 })
                 .inc();
         }
+        for (table, rows) in db.table_row_counts().await? {
+            m.table_rows.get_or_create(&TableLabels { table }).set(rows);
+        }
         let mut out = String::new();
         encode(&mut out, &m.registry)?;
         Ok(out)
@@ -391,6 +408,8 @@ mod tests {
             r#"lanlord_router_polls_total{router="deco",result="ok"} 1"#,
             "lanlord_probe_queue_depth 3",
             r#"lanlord_probe_runs_total{probe="nmap",result="error"} 1"#,
+            r#"lanlord_db_table_rows{table="devices"} 0"#,
+            r#"lanlord_db_table_rows{table="mdns_services"} 0"#,
         ] {
             assert!(text.contains(line), "missing {line:?} in:\n{text}");
         }

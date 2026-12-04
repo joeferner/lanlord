@@ -11,7 +11,7 @@ use super::{Db, with_pool};
 use crate::mdns::info::{self, ServiceInfo, Summary};
 
 /// Hosts and services not announced for this long are forgotten.
-const FORGET_AFTER: TimeDelta = TimeDelta::days(30);
+pub(super) const FORGET_AFTER: TimeDelta = TimeDelta::days(30);
 
 /// What a device announces over mDNS.
 #[derive(Debug, Clone, Default, Serialize, ToSchema)]
@@ -189,14 +189,36 @@ impl Db {
     /// candidate) and refreshes the device's automatic name. Returns whether
     /// the device name changed.
     pub async fn refresh_mdns_name(&self, mac: &str) -> sqlx::Result<bool> {
-        let now = Utc::now();
-        let (services, hosts): (Vec<ServiceRow>, Vec<String>) = with_pool!(self, p => {
+        self.forget_mdns_before(mac, Utc::now() - FORGET_AFTER)
+            .await?;
+        self.set_mdns_name(mac).await
+    }
+
+    /// Forgets hosts and services of the MAC last seen before `before`.
+    /// Returns how many were forgotten.
+    pub(super) async fn forget_mdns_before(
+        &self,
+        mac: &str,
+        before: DateTime<Utc>,
+    ) -> sqlx::Result<u64> {
+        with_pool!(self, p => {
+            let mut forgotten = 0;
             for sql in [
                 "DELETE FROM mdns_hosts WHERE mac = $1 AND last_seen < $2",
                 "DELETE FROM mdns_services WHERE mac = $1 AND last_seen < $2",
             ] {
-                sqlx::query(sql).bind(mac).bind(now - FORGET_AFTER).execute(p).await?;
+                forgotten += sqlx::query(sql).bind(mac).bind(before).execute(p).await?.rows_affected();
             }
+            Ok(forgotten)
+        })
+    }
+
+    /// Makes the best name of the MAC's hosts and services its `mdns` name
+    /// candidate (or removes the candidate) and refreshes the device's
+    /// automatic name. Returns whether the device name changed.
+    pub(super) async fn set_mdns_name(&self, mac: &str) -> sqlx::Result<bool> {
+        let now = Utc::now();
+        let (services, hosts): (Vec<ServiceRow>, Vec<String>) = with_pool!(self, p => {
             let services = sqlx::query_as(
                 "SELECT mac, service, instance, hostname, port, txt, first_seen, last_seen \
                  FROM mdns_services WHERE mac = $1",
