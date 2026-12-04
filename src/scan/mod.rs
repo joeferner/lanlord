@@ -9,6 +9,10 @@
 //!
 //! The ARP socket stays open between sweeps (see [`arp::Listener`]): ARP
 //! traffic in between counts as passive sightings (see [`crate::presence`]).
+//!
+//! A sweep that panics counts as a failed sweep; the task goes on. If sweeps
+//! stop finishing anyway (a hung sweep), [`Scanner::stalled`] says so and
+//! `/healthz` fails, so that the process is restarted.
 
 pub mod arp;
 pub mod net;
@@ -21,6 +25,7 @@ use std::{
 };
 
 use chrono::{DateTime, Utc};
+use futures_util::FutureExt;
 use serde::Serialize;
 use tokio::{sync::mpsc, time::Duration};
 use utoipa::ToSchema;
@@ -37,6 +42,10 @@ use crate::{
     router::{RouterIntegration, RouterSnapshot},
     ssdp::Ssdp,
 };
+
+/// How long past its due time a sweep may take to finish before the
+/// scanner counts as stalled: far more than a sweep and a router poll need.
+const STALL_GRACE: Duration = Duration::from_secs(15 * 60);
 
 /// How long a router poll may take before the sweep goes on without it.
 const ROUTER_TIMEOUT: Duration = Duration::from_secs(120);
@@ -108,6 +117,8 @@ enum Command {
 pub struct Scanner {
     status: Arc<RwLock<ScanStatus>>,
     commands: Option<mpsc::UnboundedSender<Command>>,
+    /// By when the next sweep should have finished; see [`Scanner::stalled`].
+    due: Arc<Mutex<DateTime<Utc>>>,
 }
 
 /// Why a sweep could not be started.
@@ -125,6 +136,7 @@ impl Scanner {
         Self {
             status: Arc::default(),
             commands: None,
+            due: Arc::new(Mutex::new(DateTime::<Utc>::MAX_UTC)),
         }
     }
 
@@ -165,6 +177,7 @@ impl Scanner {
                 ..Default::default()
             })),
             commands: Some(tx),
+            due: Arc::new(Mutex::new(Utc::now() + STALL_GRACE)),
         };
         let ctx = Ctx {
             db,
@@ -178,6 +191,7 @@ impl Scanner {
             prober,
             presence,
             listener: Mutex::new(None),
+            due: scanner.due.clone(),
         };
         tokio::spawn(run(ctx, rx));
         scanner
@@ -185,6 +199,25 @@ impl Scanner {
 
     pub fn status(&self) -> ScanStatus {
         self.status.read().unwrap().clone()
+    }
+
+    /// Why the scanner is stuck at `now`, or `None` if it is working (or
+    /// disabled): its task has ended, or no sweep finished by the time one
+    /// should have (the next sweep's time, or a running sweep's start, plus
+    /// 15 minutes). A failed sweep still counts as finished: it is the
+    /// loop that must go on.
+    pub fn stalled(&self, now: DateTime<Utc>) -> Option<String> {
+        let tx = self.commands.as_ref()?;
+        if tx.is_closed() {
+            return Some("the scanner task has stopped".into());
+        }
+        let due = *self.due.lock().unwrap();
+        (now > due).then(|| {
+            format!(
+                "no sweep has finished since it was due at {}",
+                (due - STALL_GRACE).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+            )
+        })
     }
 
     pub fn scan_now(&self) -> Result<(), ScanNowError> {
@@ -245,6 +278,8 @@ struct Ctx {
     presence: Presence,
     /// The ARP listener, opened by the first sweep and kept open.
     listener: Mutex<Option<Arc<arp::Listener>>>,
+    /// By when the next sweep should have finished (see [`Scanner::stalled`]).
+    due: Arc<Mutex<DateTime<Utc>>>,
 }
 
 async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
@@ -253,12 +288,30 @@ async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
     } = &ctx;
     loop {
         let started = Instant::now();
-        sweep_once(&ctx).await;
+        *ctx.due.lock().unwrap() = Utc::now() + STALL_GRACE;
+        guarded(sweep_once(&ctx), || {
+            // Recorded as a failed sweep; the loop goes on. A panic while
+            // the status was locked poisoned it: clear that too.
+            status.clear_poison();
+            let mut s = status.write().unwrap_or_else(|e| e.into_inner());
+            s.running = false;
+            s.last_scan = Some(ScanSummary {
+                started_at: Utc::now(),
+                duration_ms: started.elapsed().as_millis() as u64,
+                hosts_found: 0,
+                new_devices: 0,
+                came_online: 0,
+                went_offline: 0,
+                error: Some("the sweep crashed (see the log)".into()),
+            });
+        })
+        .await;
 
         let mut next = started + interval(db).await;
         loop {
-            status.write().unwrap().next_scan_at =
-                Some(Utc::now() + next.saturating_duration_since(Instant::now()));
+            let next_at = Utc::now() + next.saturating_duration_since(Instant::now());
+            *ctx.due.lock().unwrap() = next_at + STALL_GRACE;
+            status.write().unwrap().next_scan_at = Some(next_at);
             live.notify(&[Topic::Scan]);
             tokio::select! {
                 _ = tokio::time::sleep_until(next.into()) => break,
@@ -275,6 +328,20 @@ async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
 /// Whether no host but this machine (`own_mac`) was seen.
 fn nobody_else(hosts: &[SeenHost], own_mac: &str) -> bool {
     hosts.iter().all(|h| h.mac == own_mac)
+}
+
+/// Runs `fut`; if it panics, logs it and calls `on_panic` instead of
+/// unwinding further, so that one bad sweep does not end the scanner task.
+async fn guarded(fut: impl std::future::Future<Output = ()>, on_panic: impl FnOnce()) {
+    if let Err(panic) = std::panic::AssertUnwindSafe(fut).catch_unwind().await {
+        let what = panic
+            .downcast_ref::<&str>()
+            .map(|s| s.to_string())
+            .or_else(|| panic.downcast_ref::<String>().cloned())
+            .unwrap_or_else(|| "unknown panic".into());
+        tracing::error!("sweep crashed: {what}");
+        on_panic();
+    }
 }
 
 async fn interval(db: &Db) -> Duration {
@@ -572,5 +639,49 @@ mod tests {
         assert!(nobody_else(&[], own));
         assert!(!nobody_else(&[host(own), host("02:00:00:00:00:02")], own));
         assert!(!nobody_else(&[host("02:00:00:00:00:02")], own));
+    }
+
+    fn scanner(due: DateTime<Utc>) -> (Scanner, mpsc::UnboundedReceiver<Command>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let scanner = Scanner {
+            status: Arc::default(),
+            commands: Some(tx),
+            due: Arc::new(Mutex::new(due)),
+        };
+        (scanner, rx)
+    }
+
+    #[test]
+    fn stalls_when_no_sweep_finishes_in_time() {
+        let now = Utc::now();
+        assert_eq!(Scanner::disabled().stalled(now), None, "disabled: fine");
+
+        let (s, _rx) = scanner(now + chrono::Duration::minutes(1));
+        assert_eq!(s.stalled(now), None);
+
+        let due = now - chrono::Duration::seconds(1);
+        let (s, _rx) = scanner(due);
+        let why = s.stalled(now).unwrap();
+        let was_due = (due - STALL_GRACE).to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        assert!(why.contains(&was_due), "{why}");
+
+        // The task has ended (its receiver is gone).
+        let (s, rx) = scanner(now + chrono::Duration::minutes(1));
+        drop(rx);
+        assert_eq!(
+            s.stalled(now).as_deref(),
+            Some("the scanner task has stopped")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_sweep_does_not_unwind() {
+        let mut crashed = false;
+        guarded(async { panic!("boom") }, || crashed = true).await;
+        assert!(crashed);
+
+        let mut crashed = false;
+        guarded(async {}, || crashed = true).await;
+        assert!(!crashed);
     }
 }
