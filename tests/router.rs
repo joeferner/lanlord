@@ -85,6 +85,8 @@ struct FakeState {
     client_list_broken: bool,
     /// The firmware has no unit list.
     units_missing: bool,
+    /// The firmware has no traffic statistics.
+    traffic_stat_missing: bool,
 }
 
 type Fake = Arc<Mutex<FakeState>>;
@@ -231,6 +233,24 @@ async fn admin_endpoint(
                      "name": STANDARD.encode("Old phone")},
                     {"mac": "AA-BB-CC-00-00-03", "ip": "UNKNOWN", "online": true, "name": "",
                      "connection_type": "band5", "client_type": "phone"},
+                ]}}),
+            )
+        }
+        ("client", Some("traffic_stat")) => {
+            assert_eq!(
+                payload,
+                json!({"operation": "list", "params": {"device_mac": "default"}})
+            );
+            if st.traffic_stat_missing {
+                return axum::Json(json!({"error_code": 1, "msg": "no such callback"}))
+                    .into_response();
+            }
+            // As a 3-unit mesh answers: the online clients' MACs, no names or IPs.
+            sealed(
+                &st,
+                json!({"error_code": 0, "result": {"client_list_speed": [
+                    {"down_speed": 84, "mac": "AA-BB-CC-00-00-01", "up_speed": 52},
+                    {"down_speed": 0, "mac": "AA-BB-CC-00-00-03", "up_speed": 0},
                 ]}}),
             )
         }
@@ -399,16 +419,26 @@ async fn deco_with_hanging_client_list() {
         .unwrap()
         .unwrap();
     for _ in 0..2 {
-        // Reservations still count; the client list is reported.
+        // Reservations still count, and the traffic statistics say who is
+        // online; the client list is reported.
         let snap = deco.poll().await.unwrap();
         assert_eq!(snap.clients, None);
         assert_eq!(
             snap.reserved_macs(),
             Some(vec!["aa:bb:cc:00:00:01".to_string()])
         );
+        assert_eq!(
+            snap.online_macs,
+            Some(vec![
+                "aa:bb:cc:00:00:01".to_string(),
+                "aa:bb:cc:00:00:03".to_string()
+            ])
+        );
         assert_eq!(snap.problems.len(), 1, "{:?}", snap.problems);
         assert!(
-            snap.problems[0].starts_with("client list") && snap.problems[0].contains("502"),
+            snap.problems[0].starts_with("client list")
+                && snap.problems[0].contains("502")
+                && snap.problems[0].contains("traffic statistics"),
             "{:?}",
             snap.problems
         );
@@ -419,7 +449,33 @@ async fn deco_with_hanging_client_list() {
         "a failing server is no reason to log in again"
     );
 
-    // Neither part readable: the poll fails.
+    // Only the traffic statistics: still a poll.
+    fake.lock().unwrap().reservations_supported = false;
+    let snap = deco.poll().await.unwrap();
+    assert_eq!(
+        (
+            snap.reservations.clone(),
+            snap.online_macs.as_ref().map(Vec::len)
+        ),
+        (None, Some(2))
+    );
+
+    // Only reservations: both failures are reported.
+    {
+        let mut st = fake.lock().unwrap();
+        st.reservations_supported = true;
+        st.traffic_stat_missing = true;
+    }
+    let snap = deco.poll().await.unwrap();
+    assert_eq!(snap.online_macs, None);
+    assert_eq!(snap.problems.len(), 2, "{:?}", snap.problems);
+    assert!(
+        snap.problems[1].starts_with("traffic statistics"),
+        "{:?}",
+        snap.problems
+    );
+
+    // Nothing readable: the poll fails with the client list's error.
     fake.lock().unwrap().reservations_supported = false;
     let err = format!("{:#}", deco.poll().await.unwrap_err());
     assert!(err.contains("502"), "{err}");
@@ -793,4 +849,39 @@ async fn wifi_links_from_the_router() {
     // deleting one is the API's to refuse; the database names the children.
     let children = db.connected_device_names(deco_b.id).await.unwrap();
     assert_eq!(children.len(), 2);
+}
+
+#[tokio::test]
+async fn online_macs_use_stored_addresses() {
+    let db = db().await;
+    let t0 = Utc::now();
+    db.apply_sweep(
+        &[
+            host("aa:bb:cc:00:00:01", "192.168.68.10"),
+            host("aa:bb:cc:00:00:03", "192.168.68.12"),
+        ],
+        t0,
+        3,
+    )
+    .await
+    .unwrap();
+    // Added by hand without an address: nothing to count it at.
+    db.create_device(NewDevice {
+        macs: vec!["aa:bb:cc:00:00:04".into()],
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+
+    let macs = [
+        "aa:bb:cc:00:00:03",
+        "aa:bb:cc:00:00:04",
+        "aa:bb:cc:00:00:99", // no device
+    ]
+    .map(String::from);
+    assert_eq!(
+        db.stored_ips(&macs).await.unwrap(),
+        vec![("aa:bb:cc:00:00:03".to_string(), "192.168.68.12".to_string())]
+    );
+    assert!(db.stored_ips(&[]).await.unwrap().is_empty());
 }

@@ -1258,8 +1258,9 @@ export interface components {
             last_poll_at?: string | null;
             /**
              * Format: int32
-             * @description Clients the router reported online at the last poll; `null` if the
-             *     router could not list them.
+             * @description Clients the router reported online at the last poll, from its client
+             *     list or, when that failed, its lighter list of online clients (e.g.
+             *     a Deco's traffic statistics); `null` if neither worked.
              */
             online?: number | null;
             /**

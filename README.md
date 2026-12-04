@@ -182,7 +182,9 @@ LANLORD_ROUTER__PASSWORD=...                 # the Deco's local admin password
 
 The Deco allows one web login at a time: lanlord keeps its session, but logging in on the Deco's web page logs lanlord
 out (it logs in again at the next sweep) and vice versa. The Deco app is not affected. Some Decos stop answering the client list
-(lanlord shows "Deco answered only in part"; reservations still work); other Deco tools suggest rebooting the main Deco when that happens. Older firmware without
+(lanlord shows "Deco answered only in part"; reservations still work); other Deco tools suggest rebooting the main
+Deco when that happens. Presence keeps working meanwhile: lanlord takes the online clients from the Deco's traffic
+statistics, which have no names or addresses, and counts each one as seen at the address it last had. Older firmware without
 reservations in its local API still provides names and presence. The scan bar shows the last poll and any error;
 `lanlord_router_polls_total{router,result}` counts polls.
 

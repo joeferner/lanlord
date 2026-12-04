@@ -216,6 +216,26 @@ impl Db {
         Ok(out)
     }
 
+    /// The stored address of the device each of `macs` belongs to, for
+    /// hosts seen without one (e.g. the router lists them online but not
+    /// where). MACs of no device, or of a device without an address, are
+    /// left out. (MAC, IP).
+    pub async fn stored_ips(&self, macs: &[String]) -> sqlx::Result<Vec<(String, String)>> {
+        let rows: Vec<(String, String)> = with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT m.mac, d.ip FROM device_macs m JOIN devices d ON d.id = m.device_id \
+                 WHERE d.ip IS NOT NULL ORDER BY m.mac",
+            )
+            .fetch_all(p)
+            .await?
+        });
+        let wanted: std::collections::HashSet<&str> = macs.iter().map(String::as_str).collect();
+        Ok(rows
+            .into_iter()
+            .filter(|(mac, _)| wanted.contains(mac.as_str()))
+            .collect())
+    }
+
     /// Records a passive sighting of `mac` at `at` (between sweeps): the
     /// device is online, its missed-sweep count is reset and `last_seen` is
     /// updated, the same as if a sweep had found it. `ip`, if known, becomes

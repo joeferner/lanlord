@@ -34,6 +34,8 @@ use crate::{config::RouterConfig, mac};
 const TIMEOUT: Duration = Duration::from_secs(20);
 /// The client list is slow on some units: it collects from every Deco.
 const CLIENT_LIST_TIMEOUT: Duration = Duration::from_secs(40);
+/// The traffic statistics: the fallback for presence when the client list hangs.
+const TRAFFIC_STAT_TIMEOUT: Duration = Duration::from_secs(20);
 /// Per-unit client lists only say which unit a client is on: given less time.
 const UNIT_CLIENTS_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -273,6 +275,13 @@ impl Deco {
         }
     }
 
+    /// Calls `path` (e.g. `admin/client?form=client_list`) with `payload`
+    /// and returns the decrypted `result`, for looking at what a form
+    /// answers (see `examples/deco_call.rs`). Use it only for forms that read.
+    pub async fn read_raw(&self, path: &str, payload: &Value) -> anyhow::Result<Value> {
+        self.call(path, payload, CLIENT_LIST_TIMEOUT).await
+    }
+
     async fn clients(&self) -> anyhow::Result<Vec<RouterClient>> {
         let result = self
             .call(
@@ -285,6 +294,20 @@ impl Deco {
             .as_array()
             .ok_or_else(|| anyhow!("the Deco's client list is missing"))?;
         Ok(list.iter().filter_map(parse_client).collect())
+    }
+
+    /// The MACs of the online clients, from the traffic statistics. On some
+    /// meshes the client list hangs (and fails with HTTP 502 after a minute)
+    /// while this answers quickly; it has no names or addresses.
+    async fn online_macs(&self) -> anyhow::Result<Vec<String>> {
+        let result = self
+            .call(
+                "admin/client?form=traffic_stat",
+                &json!({"operation": "list", "params": {"device_mac": "default"}}),
+                TRAFFIC_STAT_TIMEOUT,
+            )
+            .await?;
+        parse_traffic_stat(&result)
     }
 
     /// The mesh units; `None` if the firmware does not list them.
@@ -384,27 +407,38 @@ impl RouterIntegration for Deco {
             // the client list. Either part is used on its own.
             let mut problems = Vec::new();
             let reserved = self.reservations().await;
-            let clients = self.clients().await;
-            let (reservations, mut clients) = match (reserved, clients) {
-                (r, Ok(c)) => (
-                    r.unwrap_or_else(|e| {
-                        problems.push(format!("reservations: {e:#}"));
-                        None
-                    }),
-                    Some(c),
-                ),
-                (Ok(Some(r)), Err(e)) => {
-                    problems.push(format!("client list: {e:#}"));
-                    (Some(r), None)
-                }
-                // Nothing could be read; the client list error says the most.
-                (r, Err(e)) => {
-                    if let Err(r) = r {
-                        tracing::debug!("Deco reservations failed too: {r:#}");
+            let (mut clients, online_macs) = match self.clients().await {
+                Ok(c) => (Some(c), None),
+                Err(e) => {
+                    // Presence from the traffic statistics instead.
+                    let online = self.online_macs().await;
+                    match online {
+                        Ok(macs) => {
+                            problems.push(format!(
+                                "client list: {e:#} (online clients taken from the traffic statistics)"
+                            ));
+                            (None, Some(macs))
+                        }
+                        Err(t) if matches!(reserved, Ok(Some(_))) => {
+                            problems.push(format!("client list: {e:#}"));
+                            problems.push(format!("traffic statistics: {t:#}"));
+                            (None, None)
+                        }
+                        // Nothing could be read; the client list error says the most.
+                        Err(t) => {
+                            tracing::debug!("Deco traffic statistics failed too: {t:#}");
+                            if let Err(r) = reserved {
+                                tracing::debug!("Deco reservations failed too: {r:#}");
+                            }
+                            return Err(e);
+                        }
                     }
-                    return Err(e);
                 }
             };
+            let reservations = reserved.unwrap_or_else(|e| {
+                problems.push(format!("reservations: {e:#}"));
+                None
+            });
             // The units, and which one each client is on (only worth asking
             // when the client list answers: the per-unit lists are the same
             // call).
@@ -425,6 +459,7 @@ impl RouterIntegration for Deco {
                 clients,
                 reservations,
                 nodes,
+                online_macs,
                 problems,
             })
         })
@@ -546,6 +581,21 @@ fn parse_unit(v: &Value) -> Option<RouterNode> {
     })
 }
 
+/// The MACs in a traffic statistics answer:
+/// `{"client_list_speed": [{"mac": "AA-BB-..", "down_speed": 0, "up_speed": 0}]}`.
+fn parse_traffic_stat(result: &Value) -> anyhow::Result<Vec<String>> {
+    let list = result["client_list_speed"]
+        .as_array()
+        .ok_or_else(|| anyhow!("the Deco's traffic statistics have no client list"))?;
+    let mut macs: Vec<String> = list
+        .iter()
+        .filter_map(|c| mac::normalize(c["mac"].as_str()?))
+        .collect();
+    macs.sort();
+    macs.dedup();
+    Ok(macs)
+}
+
 /// Error 1, "no such callback": the firmware lacks the form.
 fn is_unsupported(err: &anyhow::Error) -> bool {
     matches!(
@@ -627,6 +677,24 @@ mod tests {
         .unwrap();
         assert_eq!(c.name, None);
         assert!(parse_client(&json!({"mac": "nope"})).is_none());
+    }
+
+    #[test]
+    fn parses_traffic_stat() {
+        // As a 3-unit mesh answers (MACs made up).
+        let macs = parse_traffic_stat(&json!({"client_list_speed": [
+            {"down_speed": 84, "mac": "30-E3-A4-00-00-01", "up_speed": 52},
+            {"down_speed": 0, "mac": "34-2E-B7-00-00-02", "up_speed": 0},
+            {"down_speed": 1, "mac": "30-E3-A4-00-00-01", "up_speed": 0},
+            {"down_speed": 1, "mac": "not a mac", "up_speed": 0},
+        ]}))
+        .unwrap();
+        assert_eq!(macs, vec!["30:e3:a4:00:00:01", "34:2e:b7:00:00:02"]);
+        assert_eq!(
+            parse_traffic_stat(&json!({"client_list_speed": []})).unwrap(),
+            Vec::<String>::new()
+        );
+        assert!(parse_traffic_stat(&json!({"other": []})).is_err());
     }
 
     #[test]

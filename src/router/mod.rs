@@ -82,6 +82,11 @@ pub struct RouterSnapshot {
     pub reservations: Option<Vec<Reservation>>,
     /// The router's units; `None` if it could not list them (or has none).
     pub nodes: Option<Vec<RouterNode>>,
+    /// Normalized MACs of the clients online right now, from a lighter call,
+    /// when the client list failed (`clients` is `None`). They count as seen
+    /// at their stored address; without names or addresses they change
+    /// nothing else. `None` when the client list worked or this failed too.
+    pub online_macs: Option<Vec<String>>,
     /// Parts that failed while others worked, e.g. `client list: timed out`.
     pub problems: Vec<String>,
 }

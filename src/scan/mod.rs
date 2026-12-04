@@ -71,8 +71,9 @@ pub struct RouterStatus {
     /// Clients in the router's list at the last poll, online or not; `null`
     /// if the router could not list them.
     pub clients: Option<u32>,
-    /// Clients the router reported online at the last poll; `null` if the
-    /// router could not list them.
+    /// Clients the router reported online at the last poll, from its client
+    /// list or, when that failed, its lighter list of online clients (e.g.
+    /// a Deco's traffic statistics); `null` if neither worked.
     pub online: Option<u32>,
     /// DHCP address reservations; `null` if the router could not list them.
     pub reservations: Option<u32>,
@@ -402,6 +403,22 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
                     })
                 }),
         );
+        // Without a client list, the router may still say who is online,
+        // without addresses: those count as seen at their stored address.
+        if let Some(macs) = &snapshot.online_macs {
+            let missing: Vec<String> = macs
+                .iter()
+                .filter(|m| !arp_macs.contains(*m))
+                .cloned()
+                .collect();
+            hosts.extend(
+                db.stored_ips(&missing)
+                    .await?
+                    .into_iter()
+                    .filter(|(_, ip)| ip.parse().is_ok_and(|ip| cidr.contains(ip)))
+                    .map(|(mac, ip)| SeenHost { mac, ip }),
+            );
+        }
     }
     hosts.sort_by(|a, b| a.mac.cmp(&b.mac));
 
@@ -497,7 +514,9 @@ async fn poll_router(ctx: &Ctx) -> Option<RouterSnapshot> {
         Ok(snapshot) => {
             let clients = snapshot.clients.as_deref();
             rs.clients = clients.map(|c| c.len() as u32);
-            rs.online = clients.map(|c| c.iter().filter(|c| c.online).count() as u32);
+            rs.online = clients
+                .map(|c| c.iter().filter(|c| c.online).count() as u32)
+                .or(snapshot.online_macs.as_ref().map(|m| m.len() as u32));
             rs.reservations = snapshot.reservations.as_ref().map(|m| m.len() as u32);
             rs.error = if snapshot.problems.is_empty() {
                 None

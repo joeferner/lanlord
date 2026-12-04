@@ -94,7 +94,9 @@ and a `new(cfg: &RouterConfig) -> anyhow::Result<Self>`. Things to get right in 
   part to `None` if the router could not list it (or does not support it) and add a line to `problems`, such as
   `client list: timed out`. `None` means "unknown" and leaves existing data alone: for example `reservations: None`
   leaves every Static IP flag as it is, while `Some(vec![])` clears the flags the router set. Return `Err` only when
-  nothing at all could be read (wrong password, router unreachable).
+  nothing at all could be read (wrong password, router unreachable). If the client list fails but the router has a
+  lighter call that says which clients are online, put their MACs in `online_macs` (the Deco uses its traffic
+  statistics): they count as seen at their stored address.
 - **Normalize MACs** to lowercase and colon-separated with `mac::normalize` ([`src/mac.rs`](src/mac.rs)). Everything is
   matched by MAC.
 - **Fill in what you can** of `RouterClient` and `RouterNode`. `connection` is one of `wired`, `2.4 GHz`, `5 GHz`,
