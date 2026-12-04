@@ -70,8 +70,11 @@ pub struct Device {
     pub device_type_user: Option<DeviceType>,
     /// Kind of device guessed from its name and vendor.
     pub device_type_inferred: Option<DeviceType>,
-    /// Last known IPv4 address.
+    /// Last known IPv4 address: the main one, if it holds several.
     pub ip: Option<String>,
+    /// Every address the device holds, `ip` among them, in numeric order. A
+    /// host can answer for several at once (a VM host on a trunk).
+    pub ips: Vec<String>,
     /// The address is reserved for this device (e.g. a DHCP reservation).
     pub static_ip: bool,
     /// Where `static_ip` came from: `user` (kept as is) or `router` (a DHCP
@@ -182,7 +185,8 @@ struct DeviceRow {
 }
 
 impl DeviceRow {
-    fn into_device(self, macs: Vec<String>, tags: Vec<String>) -> Device {
+    fn into_device(self, macs: Vec<String>, tags: Vec<String>, mut ips: Vec<String>) -> Device {
+        ips.sort_by_key(|ip| ip.parse::<std::net::IpAddr>().ok());
         Device {
             id: self.id,
             name: self.name,
@@ -209,6 +213,7 @@ impl DeviceRow {
             device_type_user: self.device_type.as_deref().and_then(DeviceType::parse),
             device_type_inferred: None,
             ip: self.ip,
+            ips,
             static_ip: self.static_ip,
             static_ip_source: self.static_ip_source,
             watched: self.watched,
@@ -347,18 +352,19 @@ macro_rules! select_devices {
 impl Db {
     pub async fn list_devices(&self) -> sqlx::Result<Vec<Device>> {
         type Pairs = Vec<(i64, String)>;
-        let (rows, mac_rows, tag_rows): (Vec<DeviceRow>, Pairs, Pairs) = with_pool!(self, p => {
+        let (rows, mac_rows, tag_rows, ip_rows): (Vec<DeviceRow>, Pairs, Pairs, Pairs) = with_pool!(self, p => {
             let rows = sqlx::query_as(select_devices!("ORDER BY d.id")).fetch_all(p).await?;
             let macs = sqlx::query_as("SELECT device_id, mac FROM device_macs ORDER BY mac")
                 .fetch_all(p)
                 .await?;
+            let ips = sqlx::query_as("SELECT device_id, ip FROM device_ips").fetch_all(p).await?;
             let tags = sqlx::query_as(
                 "SELECT dt.device_id, t.name FROM device_tags dt JOIN tags t ON t.id = dt.tag_id \
                  ORDER BY LOWER(t.name)",
             )
             .fetch_all(p)
             .await?;
-            (rows, macs, tags)
+            (rows, macs, tags, ips)
         });
         let group = |pairs: Pairs| {
             let mut map: HashMap<i64, Vec<String>> = HashMap::new();
@@ -367,7 +373,7 @@ impl Db {
             }
             map
         };
-        let (mut macs, mut tags) = (group(mac_rows), group(tag_rows));
+        let (mut macs, mut tags, mut ips) = (group(mac_rows), group(tag_rows), group(ip_rows));
         let mut upnp = self.upnp_summaries(None).await?;
         let mut mdns = self.mdns_summaries(None).await?;
         let mut dhcp = self.dhcp_summaries(None).await?;
@@ -377,9 +383,10 @@ impl Db {
             .map(|r| {
                 let m = macs.remove(&r.id).unwrap_or_default();
                 let t = tags.remove(&r.id).unwrap_or_default();
+                let i = ips.remove(&r.id).unwrap_or_default();
                 let (u, md, dh) = (upnp.remove(&r.id), mdns.remove(&r.id), dhcp.remove(&r.id));
                 let pr = probes.remove(&r.id);
-                r.into_device(m, t).with_reported(u, md, dh, pr)
+                r.into_device(m, t, i).with_reported(u, md, dh, pr)
             })
             .collect())
     }
@@ -417,7 +424,11 @@ impl Db {
             .bind(id)
             .fetch_all(p)
             .await?;
-            Ok(Some(row.into_device(macs, tags)))
+            let ips: Vec<String> = sqlx::query_scalar("SELECT ip FROM device_ips WHERE device_id = $1")
+                .bind(id)
+                .fetch_all(p)
+                .await?;
+            Ok(Some(row.into_device(macs, tags, ips)))
         })
     }
 
@@ -458,6 +469,20 @@ impl Db {
             for mac in &new.macs {
                 sqlx::query("INSERT INTO device_macs (mac, device_id) VALUES ($1, $2)")
                     .bind(mac)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            if let Some(ip) = &new.ip {
+                // Taken from whichever device had it, as when a host is seen there.
+                sqlx::query("DELETE FROM device_ips WHERE ip = $1").bind(ip).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO device_ips (ip, device_id) VALUES ($1, $2)")
+                    .bind(ip)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                sqlx::query(super::presence::MAIN_IP_FALLBACK)
+                    .bind(ip)
                     .bind(id)
                     .execute(&mut *tx)
                     .await?;
@@ -587,8 +612,9 @@ impl Db {
     /// router, UPnP, mDNS and DHCP data) follows its MAC. The target keeps
     /// its own user fields (name, location, comments, type, known, watched,
     /// grace period, link); the source's are dropped. Presence is combined:
-    /// online if either is, first seen and last seen from both, and the IP
-    /// of the one seen last. A `merged` event on the target records it. A
+    /// online if either is, first seen and last seen from both, the
+    /// addresses of both, and the main IP of the one seen last. A `merged`
+    /// event on the target records it. A
     /// down alert sent for either device stays open, to be followed by its
     /// "back up" alert.
     ///
@@ -620,6 +646,7 @@ impl Db {
 
             for sql in [
                 "UPDATE device_macs SET device_id = $1 WHERE device_id = $2",
+                "UPDATE device_ips SET device_id = $1 WHERE device_id = $2",
                 "UPDATE device_events SET device_id = $1 WHERE device_id = $2",
                 "INSERT INTO device_tags (device_id, tag_id) SELECT $1, tag_id FROM device_tags \
                  WHERE device_id = $2 AND tag_id NOT IN (SELECT tag_id FROM device_tags WHERE device_id = $1)",

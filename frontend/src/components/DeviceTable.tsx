@@ -201,6 +201,15 @@ export function DeviceTable({
                     top={
                       <span className="inline-flex items-center gap-1 font-mono text-xs">
                         {d.ip ?? <span className="text-muted-foreground">—</span>}
+                        {d.ips.length > 1 && (
+                          <span
+                            className="text-muted-foreground"
+                            title={d.ips.filter((ip) => ip !== d.ip).join(", ")}
+                            aria-label={`Also ${d.ips.filter((ip) => ip !== d.ip).join(", ")}`}
+                          >
+                            +{d.ips.length - 1}
+                          </span>
+                        )}
                         {d.static_ip && <Pin className="size-3 text-muted-foreground" aria-label="Static IP" />}
                         {d.ip && <CopyButton value={d.ip} label="Copy IP address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />}
                       </span>

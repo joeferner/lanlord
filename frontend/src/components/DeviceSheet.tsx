@@ -159,11 +159,21 @@ function DeviceForm({
                 </span>
               )}
             </Info>
-            <Info label="IP address">
-              <span className="inline-flex items-center gap-1">
-                <span className="font-mono">{device.ip ?? "—"}</span>
-                {device.ip && <CopyButton value={device.ip} label="Copy IP address" />}
-              </span>
+            <Info label={device.ips.length > 1 ? "IP addresses" : "IP address"}>
+              <div className="flex flex-col items-start">
+                <span className="inline-flex items-center gap-1">
+                  <span className="font-mono">{device.ip ?? "—"}</span>
+                  {device.ip && <CopyButton value={device.ip} label="Copy IP address" />}
+                </span>
+                {device.ips
+                .filter((ip) => ip !== device.ip)
+                .map((ip) => (
+                  <div key={ip} className="inline-flex items-center gap-1">
+                    <span className="font-mono">{ip}</span>
+                    <CopyButton value={ip} label="Copy IP address" />
+                  </div>
+                ))}
+              </div>
             </Info>
             <Info label={device.macs.length > 1 ? "MACs" : "MAC"}>
               {device.macs.map((m) => (

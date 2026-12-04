@@ -13,8 +13,8 @@
 //!
 //! A host with two interfaces on the subnet may answer for each of its
 //! addresses from both MACs ("ARP flux", Linux's default `arp_ignore = 0`).
-//! The sweep keeps every address each MAC claims and [`resolve_flux`] picks
-//! one per MAC.
+//! The sweep keeps every address each MAC claims and [`resolve_flux`] sorts
+//! out which are whose.
 
 use std::{
     collections::{HashMap, HashSet},
@@ -59,8 +59,9 @@ impl Default for SweepOptions {
     }
 }
 
-/// Hosts found by a sweep: MAC → IPv4. Includes this machine itself.
-pub type SweepHosts = HashMap<MacAddr, Ipv4Addr>;
+/// Hosts found by a sweep: MAC → the IPv4 addresses it holds, in numeric
+/// order. Includes this machine itself.
+pub type SweepHosts = HashMap<MacAddr, Vec<Ipv4Addr>>;
 
 /// Every address each MAC sent during a sweep, the most recent last.
 type Claims = HashMap<MacAddr, Vec<Ipv4Addr>>;
@@ -187,53 +188,58 @@ impl Listener {
         }
         let mut found = resolve_flux(found.unwrap_or_default());
         // We never answer our own requests, but this machine is on the network too.
-        found.insert(target.mac, target.ip);
+        found.insert(target.mac, vec![target.ip]);
         Ok(found)
     }
 }
 
-/// Picks one address per MAC from everything each MAC claimed in a sweep.
+/// Picks each MAC's addresses from everything each MAC claimed in a sweep.
 ///
-/// A MAC that claims one address keeps it. A MAC that claims several (ARP
-/// flux: one host answering for all its addresses on each interface) drops
-/// those that another MAC claims alone, since that MAC is the interface
-/// that owns them, then prefers what no other MAC claims at all. Ties and
-/// leftovers go to the address it sent last, as before.
+/// A MAC keeps every address that no other MAC claims: one host can hold
+/// several (a VM host on a trunk, an interface with an alias). A MAC with
+/// none of those (ARP flux: one host answering for all its addresses on
+/// each interface) gets one address: not one that another MAC claims alone,
+/// since that MAC is the interface that owns it, and of the rest the one it
+/// sent last. Addresses are in numeric order.
 fn resolve_flux(claims: Claims) -> SweepHosts {
-    let mut claimants: HashMap<Ipv4Addr, Vec<MacAddr>> = HashMap::new();
+    let mut claimants: HashMap<Ipv4Addr, HashSet<MacAddr>> = HashMap::new();
     for (mac, ips) in &claims {
         for ip in ips {
-            claimants.entry(*ip).or_default().push(*mac);
+            claimants.entry(*ip).or_default().insert(*mac);
         }
     }
     let owned: HashSet<Ipv4Addr> = claims
         .values()
-        .filter_map(|ips| match ips.as_slice() {
-            [ip] => Some(*ip),
-            _ => None,
+        .filter_map(|ips| {
+            let first = *ips.first()?;
+            ips.iter().all(|ip| *ip == first).then_some(first)
         })
         .collect();
     claims
         .into_iter()
         .filter_map(|(mac, ips)| {
             let last = *ips.last()?;
-            if ips.len() == 1 {
-                return Some((mac, last));
-            }
-            let free: Vec<Ipv4Addr> = ips
+            let mut own: Vec<Ipv4Addr> = ips
                 .iter()
                 .copied()
-                .filter(|ip| !owned.contains(ip))
+                .filter(|ip| claimants[ip].len() == 1)
                 .collect();
-            let ip = free
+            own.sort();
+            own.dedup();
+            if !own.is_empty() {
+                if own.len() < ips.len() {
+                    tracing::debug!("ARP flux: {mac} claimed {ips:?}, keeping {own:?}");
+                }
+                return Some((mac, own));
+            }
+            let ip = ips
                 .iter()
                 .rev()
-                .find(|ip| claimants[ip].len() == 1)
-                .or(free.last())
+                .find(|ip| !owned.contains(ip))
                 .copied()
                 .unwrap_or(last);
             tracing::debug!("ARP flux: {mac} claimed {ips:?}, keeping {ip}");
-            Some((mac, ip))
+            Some((mac, vec![ip]))
         })
         .collect()
 }
@@ -392,7 +398,10 @@ mod tests {
         let (eth, wifi) = (mac(1), mac(2));
         let claims = Claims::from([(eth, vec![ip(68)]), (wifi, vec![ip(62), ip(68)])]);
         let hosts = resolve_flux(claims);
-        assert_eq!(hosts, SweepHosts::from([(eth, ip(68)), (wifi, ip(62))]));
+        assert_eq!(
+            hosts,
+            SweepHosts::from([(eth, vec![ip(68)]), (wifi, vec![ip(62)])])
+        );
     }
 
     #[test]
@@ -402,7 +411,10 @@ mod tests {
         let (a, b) = (mac(1), mac(2));
         let claims = Claims::from([(a, vec![ip(20), ip(10)]), (b, vec![ip(10), ip(20)])]);
         let hosts = resolve_flux(claims);
-        assert_eq!(hosts, SweepHosts::from([(a, ip(10)), (b, ip(20))]));
+        assert_eq!(
+            hosts,
+            SweepHosts::from([(a, vec![ip(10)]), (b, vec![ip(20)])])
+        );
     }
 
     #[test]
@@ -415,15 +427,43 @@ mod tests {
         let hosts = resolve_flux(claims);
         assert_eq!(
             hosts,
-            SweepHosts::from([(mac(1), ip(1)), (mac(2), ip(2)), (mac(3), ip(3))])
+            SweepHosts::from([
+                (mac(1), vec![ip(1)]),
+                (mac(2), vec![ip(2)]),
+                (mac(3), vec![ip(3)])
+            ])
         );
     }
 
     #[test]
-    fn several_unshared_ips_keep_the_last_seen() {
-        // One interface with two addresses of its own (an alias).
-        let claims = Claims::from([(mac(1), vec![ip(5), ip(6)])]);
-        assert_eq!(resolve_flux(claims), SweepHosts::from([(mac(1), ip(6))]));
+    fn several_unshared_ips_are_all_kept() {
+        // One interface with two addresses of its own (an alias), next to a
+        // dock whose Wi-Fi also answers for the ethernet's address.
+        let (eth, wifi) = (mac(2), mac(3));
+        let claims = Claims::from([
+            (mac(1), vec![ip(6), ip(5), ip(6)]),
+            (eth, vec![ip(68)]),
+            (wifi, vec![ip(62), ip(68), ip(63)]),
+        ]);
+        assert_eq!(
+            resolve_flux(claims),
+            SweepHosts::from([
+                (mac(1), vec![ip(5), ip(6)]),
+                (eth, vec![ip(68)]),
+                (wifi, vec![ip(62), ip(63)]),
+            ])
+        );
+    }
+
+    #[test]
+    fn several_unshared_ips_do_not_depend_on_reply_order() {
+        // A Proxmox host on a trunk (or a macvlan parent) holds .5 and .6 and
+        // answers for both on every sweep, in whatever order the replies
+        // arrive. Which addresses it holds must not change from sweep to
+        // sweep, or every sweep records a fake address change.
+        let one = resolve_flux(Claims::from([(mac(1), vec![ip(5), ip(6)])]));
+        let other = resolve_flux(Claims::from([(mac(1), vec![ip(6), ip(5)])]));
+        assert_eq!(one, other);
     }
 
     #[test]

@@ -202,6 +202,7 @@ impl Db {
                 "DELETE FROM dhcp_clients",
                 "DELETE FROM tags",
                 "DELETE FROM device_macs",
+                "DELETE FROM device_ips",
                 "DELETE FROM devices",
                 "DELETE FROM locations",
                 "DELETE FROM settings",

@@ -2175,6 +2175,7 @@
           "macs",
           "tags",
           "random_mac",
+          "ips",
           "static_ip",
           "watched",
           "known",
@@ -2281,7 +2282,14 @@
               "string",
               "null"
             ],
-            "description": "Last known IPv4 address."
+            "description": "Last known IPv4 address: the main one, if it holds several."
+          },
+          "ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Every address the device holds, `ip` among them, in numeric order. A\nhost can answer for several at once (a VM host on a trunk)."
           },
           "known": {
             "type": "boolean",

@@ -815,3 +815,119 @@ async fn an_address_belongs_only_to_its_latest_holder() {
         Some("10.0.0.63")
     );
 }
+
+#[tokio::test]
+async fn one_mac_holding_several_addresses_is_not_an_address_change() {
+    // A Proxmox host on a trunk answers ARP for .40 and .41 with one MAC, on
+    // every sweep, in whatever order the replies arrive. It holds both: no
+    // sweep is an address change, and both addresses lead to it.
+    use lanlord::db::{EventFilter, EventKind};
+    let db = db().await;
+    let mac = "bc:24:11:00:00:01";
+    let t0 = Utc::now() - Duration::minutes(10);
+    for i in 0..4 {
+        let (first, second) = if i % 2 == 0 {
+            ("10.0.0.40", "10.0.0.41")
+        } else {
+            ("10.0.0.41", "10.0.0.40")
+        };
+        db.apply_sweep(
+            &[host(mac, first), host(mac, second)],
+            t0 + Duration::minutes(i),
+            2,
+        )
+        .await
+        .unwrap();
+    }
+
+    let devices = db.list_devices().await.unwrap();
+    assert_eq!(devices.len(), 1, "one MAC is one device");
+    let id = devices[0].id;
+    let changes = db
+        .list_events(&EventFilter {
+            kind: Some(EventKind::IpChange),
+            limit: 100,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let changes: Vec<_> = changes
+        .iter()
+        .map(|e| (e.previous_ip.clone(), e.ip.clone()))
+        .collect();
+    assert_eq!(
+        changes,
+        [],
+        "holding two addresses is not moving between them"
+    );
+    for ip in ["10.0.0.40", "10.0.0.41"] {
+        assert_eq!(
+            db.device_for_ip(ip).await.unwrap().map(|(id, _)| id),
+            Some(id),
+            "{ip} leads to the device that holds it"
+        );
+    }
+    let ips = async || db.get_device(id).await.unwrap().unwrap().ips;
+    let main = async || db.get_device(id).await.unwrap().unwrap().ip;
+    assert_eq!(ips().await, ["10.0.0.40", "10.0.0.41"]);
+    assert_eq!(main().await.as_deref(), Some("10.0.0.40"));
+
+    // Passive ARP from either address it holds changes nothing.
+    for ip in ["10.0.0.41", "10.0.0.40"] {
+        let out = db
+            .apply_sighting(mac, Some(ip), t0 + Duration::minutes(5), true)
+            .await
+            .unwrap();
+        assert!(!out.ip_changed);
+    }
+    assert_eq!(ips().await, ["10.0.0.40", "10.0.0.41"]);
+
+    // Another host takes .40, the main address: .41 takes over, and that
+    // is a change, whichever of the two the sweep handles first.
+    let other = "aa:00:00:00:00:41";
+    let t1 = t0 + Duration::minutes(6);
+    db.apply_sweep(&[host(other, "10.0.0.40"), host(mac, "10.0.0.41")], t1, 2)
+        .await
+        .unwrap();
+    assert_eq!(ips().await, ["10.0.0.41"]);
+    assert_eq!(main().await.as_deref(), Some("10.0.0.41"));
+    assert_eq!(changes_count(&db).await, 1);
+
+    // Gaining an address in a sweep keeps the main one, no event.
+    let t2 = t1 + Duration::minutes(1);
+    db.apply_sweep(&[host(mac, "10.0.0.41"), host(mac, "10.0.0.9")], t2, 2)
+        .await
+        .unwrap();
+    assert_eq!(ips().await, ["10.0.0.9", "10.0.0.41"], "numeric order");
+    assert_eq!(main().await.as_deref(), Some("10.0.0.41"));
+    assert_eq!(changes_count(&db).await, 1);
+
+    // Moving: the old addresses leave the list, and that is a change.
+    db.apply_sweep(&[host(mac, "10.0.0.50")], t2 + Duration::minutes(1), 2)
+        .await
+        .unwrap();
+    assert_eq!(ips().await, ["10.0.0.50"]);
+    assert_eq!(main().await.as_deref(), Some("10.0.0.50"));
+    assert_eq!(changes_count(&db).await, 2);
+    assert_eq!(db.device_for_ip("10.0.0.41").await.unwrap(), None);
+
+    // A passive sighting at a new address is a move too.
+    let out = db
+        .apply_sighting(mac, Some("10.0.0.51"), t2 + Duration::minutes(2), true)
+        .await
+        .unwrap();
+    assert!(out.ip_changed);
+    assert_eq!(ips().await, ["10.0.0.51"]);
+}
+
+async fn changes_count(db: &Db) -> usize {
+    use lanlord::db::{EventFilter, EventKind};
+    db.list_events(&EventFilter {
+        kind: Some(EventKind::IpChange),
+        limit: 100,
+        ..Default::default()
+    })
+    .await
+    .unwrap()
+    .len()
+}

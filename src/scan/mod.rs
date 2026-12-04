@@ -450,11 +450,15 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
     );
     let found = found??;
 
+    // One per address: a MAC can hold several.
     let mut hosts: Vec<SeenHost> = found
         .into_iter()
-        .map(|(mac, ip)| SeenHost {
-            mac: mac.to_string().to_ascii_lowercase(),
-            ip: ip.to_string(),
+        .flat_map(|(mac, ips)| {
+            let mac = mac.to_string().to_ascii_lowercase();
+            ips.into_iter().map(move |ip| SeenHost {
+                mac: mac.clone(),
+                ip: ip.to_string(),
+            })
         })
         .collect();
     if let Some(snapshot) = &snapshot {
