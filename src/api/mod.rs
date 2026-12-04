@@ -7,6 +7,7 @@ mod devices;
 mod dhcp;
 mod error;
 mod events;
+mod import;
 mod info;
 mod locations;
 mod me;
@@ -168,6 +169,7 @@ fn api_router() -> OpenApiRouter<AppState> {
         OpenApiRouter::new()
             .merge(alerts::router())
             .merge(devices::router())
+            .merge(import::router())
             .merge(dhcp::router())
             .merge(events::router())
             .merge(locations::router())

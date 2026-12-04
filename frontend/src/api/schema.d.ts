@@ -125,6 +125,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import devices from CSV
+         * @description Takes a CSV file with a header row, in the format of `GET /devices.csv`.
+         *     Columns are found by name (any order, case ignored; `mac` works for
+         *     `macs`, `tag` for `tags`); `name` or `macs` is needed. Imported:
+         *     `name`, `macs`, `ip` (new devices only), `type`, `location` (by name,
+         *     created if missing), `connected_to` (by device name, including devices
+         *     the file adds), `connected_port`, `tags`, `comments`, `static_ip`,
+         *     `watched` and `known`. Lists are split on `;` or `,`; booleans are
+         *     `true`/`false`, `yes`/`no` or `1`/`0`.
+         *
+         *     A row matches the device that has its MACs, or else adds one; a row
+         *     without a MAC matches a device without one by name. MACs the matched
+         *     device does not have are not added (merge devices for that). An empty
+         *     cell leaves the field as it is; tags replace the device's tags.
+         *
+         *     Without `apply=true` nothing is written and the answer is a preview.
+         *     When applied, rows with errors are skipped and the others imported.
+         */
+        post: operations["import_devices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}": {
         parameters: {
             query?: never;
@@ -1130,6 +1165,76 @@ export interface components {
              */
             next_before?: number | null;
         };
+        /**
+         * @description A field the row changes, as text: `from` is `null` for a new device or
+         *     an empty field.
+         */
+        FieldChange: {
+            field: string;
+            from?: string | null;
+            to?: string | null;
+        };
+        /** @enum {string} */
+        ImportAction: "create" | "update" | "unchanged" | "error";
+        /** @description What an import did, or would do. */
+        ImportReport: {
+            /** @description Whether the changes were written (`apply=true`). */
+            applied: boolean;
+            /**
+             * Format: int32
+             * @description Rows that add a device.
+             */
+            created: number;
+            /**
+             * Format: int32
+             * @description Rows that cannot be imported; see their `error`.
+             */
+            failed: number;
+            /**
+             * @description Columns that are not imported: ones lanlord finds out itself
+             *     (`vendor`, `os`, `online`, `first_seen`, `last_seen`) and unknown ones.
+             */
+            ignored_columns: string[];
+            /** @description Locations that do not exist yet; they are created. */
+            new_locations: string[];
+            /** @description Every row with data, in file order. */
+            rows: components["schemas"]["ImportRow"][];
+            /**
+             * Format: int32
+             * @description Rows whose device already looks like that.
+             */
+            unchanged: number;
+            /**
+             * Format: int32
+             * @description Rows that change a device.
+             */
+            updated: number;
+        };
+        ImportRow: {
+            action: components["schemas"]["ImportAction"];
+            changes: components["schemas"]["FieldChange"][];
+            /**
+             * Format: int64
+             * @description The matched device, or the new one once applied.
+             */
+            device_id?: number | null;
+            /** @description Why the row is not imported (`action` is `error`). */
+            error?: string | null;
+            /**
+             * Format: int64
+             * @description Line in the file (the header is line 1).
+             */
+            line: number;
+            /** @description The MACs in the row, normalized. */
+            macs: string[];
+            /** @description The device's name after the import. */
+            name?: string | null;
+            /**
+             * @description Parts of the row that are left out, e.g. a `connected_to` name that
+             *     matches no device.
+             */
+            warnings: string[];
+        };
         /** @description A place a device lives in (e.g. "Living room", "Office"). */
         Location: {
             /** Format: date-time */
@@ -2101,6 +2206,44 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    import_devices: {
+        parameters: {
+            query?: {
+                /**
+                 * @description Write the changes. Without it (the default) nothing is written: the
+                 *     answer is a preview of what an import would do.
+                 */
+                apply?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "text/csv": string;
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+            /** @description Not a CSV file with a `name` or `macs` column, or too many rows */
             400: {
                 headers: {
                     [name: string]: unknown;

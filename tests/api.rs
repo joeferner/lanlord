@@ -1663,3 +1663,184 @@ async fn macs_in_any_notation() {
     let (_, list) = call(&app, "GET", "/api/v1/devices?q=bed", None).await;
     assert_eq!(list, json!([]));
 }
+
+/// Posts a CSV file to the import endpoint.
+async fn import(app: &Router, csv: &str, apply: bool) -> (StatusCode, Value) {
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/api/v1/devices/import?apply={apply}"))
+        .header(header::CONTENT_TYPE, "text/csv")
+        .body(Body::from(csv.to_string()))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+async fn export(app: &Router) -> String {
+    let req = Request::builder()
+        .uri("/api/v1/devices.csv")
+        .body(Body::empty())
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn import_devices_csv() {
+    let (app, db) = app_and_db(Live::new()).await;
+    // A device found on the network with an automatic (mDNS) name, and one
+    // added by hand.
+    let now = chrono::Utc::now();
+    db.apply_sweep(
+        &[SeenHost {
+            mac: "aa:00:00:00:0d:01".into(),
+            ip: "192.168.1.40".into(),
+        }],
+        now,
+        3,
+    )
+    .await
+    .unwrap();
+    db.record_mdns_host("aa:00:00:00:0d:01", "laptop.local", now)
+        .await
+        .unwrap();
+    db.refresh_mdns_name("aa:00:00:00:0d:01").await.unwrap();
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Switch", "macs": ["aa:00:00:00:0d:02"], "tags": ["infra"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED);
+
+    // An unedited export changes nothing: the automatic name stays automatic.
+    let csv = export(&app).await;
+    let (s, r) = import(&app, &csv, false).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(
+        (&r["created"], &r["updated"], &r["unchanged"]),
+        (&json!(0), &json!(0), &json!(2)),
+        "{r}"
+    );
+    assert_eq!(
+        r["ignored_columns"],
+        json!(["vendor", "os", "online", "first_seen", "last_seen"])
+    );
+
+    let csv = "\u{feff}MAC,Name,Location,Tag,connected_to,connected_port,watched,notes\n\
+        AA-00-00-00-0D-01,Work laptop,Office,laptop; work,Switch,4,yes,x\n\
+        aa:00:00:00:0d:03,New camera,office,,Switch,,,\n\
+        ,Patch panel,,,,,,\n\
+        aa:00:00:00:0d:02,Switch,,infra,,,,\n\
+        \n\
+        bogus,Broken,,,,,,\n\
+        aa:00:00:00:0d:03,Twice,,,,,,\n\
+        aa:00:00:00:0d:04,Linked to nothing,,,Nowhere,2,,\n";
+    let (s, r) = import(&app, csv, false).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["applied"], false);
+    assert_eq!(
+        (&r["created"], &r["updated"], &r["unchanged"], &r["failed"]),
+        (&json!(3), &json!(1), &json!(1), &json!(2)),
+        "{r:#}"
+    );
+    assert_eq!(r["new_locations"], json!(["Office"]));
+    assert_eq!(r["ignored_columns"], json!(["notes"]));
+    let rows = r["rows"].as_array().unwrap();
+    let lines: Vec<_> = rows.iter().map(|r| r["line"].as_u64().unwrap()).collect();
+    assert_eq!(lines, [2, 3, 4, 5, 7, 8, 9]);
+    let laptop = &rows[0];
+    assert_eq!(laptop["action"], "update");
+    let fields: Vec<_> = laptop["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["field"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "name",
+            "location",
+            "tags",
+            "watched",
+            "connected_to",
+            "connected_port"
+        ]
+    );
+    assert_eq!(
+        laptop["changes"][0],
+        json!({"field": "name", "from": "laptop", "to": "Work laptop"})
+    );
+    assert_eq!(rows[3]["action"], "unchanged");
+    assert_eq!(rows[4]["action"], "error");
+    assert!(
+        rows[5]["error"].as_str().unwrap().contains("line 3"),
+        "{}",
+        rows[5]
+    );
+    assert_eq!(rows[6]["action"], "create");
+    assert_eq!(
+        rows[6]["warnings"],
+        json!([
+            "connected_to: no device is named Nowhere",
+            "connected_port: the device is not connected to anything"
+        ])
+    );
+    // Nothing was written.
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 2);
+
+    let (s, r) = import(&app, csv, true).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["applied"], true);
+    assert_eq!(
+        (&r["created"], &r["failed"]),
+        (&json!(3), &json!(2)),
+        "{r:#}"
+    );
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    let list = list.as_array().unwrap();
+    assert_eq!(list.len(), 5);
+    let by_name = |n: &str| {
+        list.iter()
+            .find(|d| d["name"] == n)
+            .unwrap_or_else(|| panic!("{n}"))
+    };
+    let switch_id = by_name("Switch")["id"].clone();
+    let laptop = by_name("Work laptop");
+    assert_eq!(laptop["name_source"], "user");
+    assert_eq!(laptop["location_name"], "Office");
+    assert_eq!(laptop["tags"], json!(["laptop", "work"]));
+    assert_eq!(laptop["watched"], true);
+    assert_eq!(laptop["connected_to_id"], switch_id);
+    assert_eq!(laptop["connected_port"], "4");
+    let camera = by_name("New camera");
+    assert_eq!(camera["macs"], json!(["aa:00:00:00:0d:03"]));
+    assert_eq!(camera["location_name"], "Office");
+    assert_eq!(camera["connected_to_id"], switch_id);
+    assert_eq!(camera["known"], true);
+    assert_eq!(by_name("Patch panel")["macs"], json!([]));
+    let (_, locs) = call(&app, "GET", "/api/v1/locations", None).await;
+    assert_eq!(locs.as_array().unwrap().len(), 1);
+
+    // Importing the same file again: the device without a MAC is matched
+    // by name, not added twice.
+    let (_, r) = import(&app, csv, false).await;
+    assert_eq!(
+        (&r["created"], &r["updated"]),
+        (&json!(0), &json!(0)),
+        "{r:#}"
+    );
+
+    // Not a device file.
+    let (s, _) = import(&app, "a,b\n1,2\n", false).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

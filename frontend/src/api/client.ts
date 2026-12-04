@@ -34,6 +34,8 @@ export type CreateAlertChannel = components["schemas"]["CreateAlertChannel"];
 export type UpdateAlertChannel = components["schemas"]["UpdateAlertChannel"];
 export type TestAlertChannel = components["schemas"]["TestAlertChannel"];
 export type ChannelKind = components["schemas"]["ChannelKind"];
+export type ImportReport = components["schemas"]["ImportReport"];
+export type ImportRow = components["schemas"]["ImportRow"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
 export const api = createClient<paths>({ baseUrl: "/" });
