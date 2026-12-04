@@ -242,6 +242,10 @@ unless it looks like a serial number or ID. The device page lists host names, se
 (Google Cast `md`, Apple model identifiers, printers' `usb_MDL`) and services (printing, HomeKit, Matter) help guess
 the device type. Turn it off in Settings (`mdns_enabled`).
 
+Host names, services and UPnP devices a device stops announcing are forgotten once the device has been seen for 30 days
+without them. This also clears records that ended up on the wrong device when addresses moved. A device that is away
+keeps what it announced, and so its name, until it comes back.
+
 ### DHCP fingerprints
 
 Devices broadcast a DHCP request when they join or reconnect. lanlord is not the DHCP server; it only watches these
@@ -376,7 +380,8 @@ up" alert once the merged device is online. Merging is never automatic and canno
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
   `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total`, `lanlord_mdns_responses_total`, `lanlord_dhcp_messages_total`,
-  `lanlord_sightings_total{source}`, `lanlord_probe_queue_depth` and `lanlord_probe_runs_total{probe,result}`. The chart can create a Prometheus
+  `lanlord_sightings_total{source}`, `lanlord_probe_queue_depth`, `lanlord_probe_runs_total{probe,result}` and
+  `lanlord_db_table_rows{table}` (rows in each database table, to watch the database's size). The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
 ## Development
@@ -592,7 +597,7 @@ src/
   mdns/         mDNS listener and queries, names and models from DNS-SD records
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
   probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe; nmap/: nmap probe
-  retention.rs  hourly pruning of old history and stale random-MAC devices
+  retention.rs  hourly pruning of old history, stale mDNS/UPnP records and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
 data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
