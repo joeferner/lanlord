@@ -157,6 +157,18 @@ claude mcp add --transport http lanlord https://lanlord.example.com/mcp \
   --header "Authorization: Bearer lanlord_..."
 ```
 
+### Export and import (CSV)
+
+**Export CSV** on the device list downloads the devices shown (`GET /api/v1/devices.csv`, with the list's filters).
+**Import CSV** (admins) reads a file in the same format, to bring devices over from another tool or to edit many at once
+in a spreadsheet (`POST /api/v1/devices/import`). Columns are found by name in any order (`mac` and `tag` work too);
+imported are `name`, `macs`, `ip` (new devices only), `type`, `location` (created if missing), `connected_to` (a device
+name, including devices the file adds), `connected_port`, `tags`, `comments`, `static_ip`, `watched` and `known`, and
+the others are ignored. A row updates the device that has its MACs, or else adds one; a row without a MAC matches a
+device without one by name. An empty cell leaves the field as it is, and a value the device already shows is no change,
+so importing an unedited export changes nothing and automatic names stay automatic. The dialog shows what each row would
+change, and rows it cannot import and why, before anything is written; the API does the same unless given `apply=true`.
+
 ### Device names
 
 A device you have not named takes the best name its sources give, in this order: the router, DHCP, mDNS (Bonjour),

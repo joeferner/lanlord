@@ -313,6 +313,25 @@ export function useCreateDevice() {
   });
 }
 
+/** Previews (`apply: false`) or runs a CSV import of devices. */
+export function useImportDevices() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ csv, apply }: { csv: string; apply: boolean }) =>
+      unwrap(
+        api.POST("/api/v1/devices/import", {
+          params: { query: { apply } },
+          body: csv,
+          bodySerializer: (body: string) => body,
+          headers: { "Content-Type": "text/csv" },
+        }),
+      ),
+    onSuccess: (report) => {
+      if (report.applied) void invalidate();
+    },
+  });
+}
+
 export function useUpdateDevice() {
   const invalidate = useInvalidateAll();
   return useMutation({

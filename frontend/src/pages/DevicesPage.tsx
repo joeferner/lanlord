@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Plus, Search } from "lucide-react";
+import { Download, Plus, Search, Upload } from "lucide-react";
 import type { Device } from "@/api/client";
 import { useNavigate, useSearchParams } from "react-router";
 import { useCanEdit, useDevices, useLocations, useTags } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTable } from "@/components/DeviceTable";
+import { ImportDialog } from "@/components/ImportDialog";
 import { ScanStatusBar } from "@/components/ScanStatusBar";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -57,6 +58,7 @@ export function DevicesPage() {
     if (input && input !== document.activeElement && input.value !== search) input.value = search;
   }, [search]);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [importing, setImporting] = useState(false);
   const [sheetTarget, setSheetTarget] = useState<SheetTarget>({ kind: "new" });
 
   const all = useMemo(() => devices.data ?? [], [devices.data]);
@@ -189,6 +191,9 @@ export function DevicesPage() {
           </a>
           {canEdit && (
             <>
+              <Button variant="outline" onClick={() => setImporting(true)} title="Add or update devices from a CSV file">
+                <Upload /> Import CSV
+              </Button>
               <Button onClick={() => openSheet({ kind: "new" })}>
                 <Plus /> Add device
               </Button>
@@ -223,6 +228,7 @@ export function DevicesPage() {
           <p className="py-12 text-center text-sm text-muted-foreground">No devices match the filters.</p>
         ))}
       <DeviceSheet open={sheetOpen} onOpenChange={setSheetOpen} device={sheetDevice} />
+      {canEdit && <ImportDialog open={importing} onOpenChange={setImporting} />}
     </>
   );
 }

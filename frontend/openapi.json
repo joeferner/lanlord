@@ -512,6 +512,58 @@
         }
       }
     },
+    "/api/v1/devices/import": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Import devices from CSV",
+        "description": "Takes a CSV file with a header row, in the format of `GET /devices.csv`.\nColumns are found by name (any order, case ignored; `mac` works for\n`macs`, `tag` for `tags`); `name` or `macs` is needed. Imported:\n`name`, `macs`, `ip` (new devices only), `type`, `location` (by name,\ncreated if missing), `connected_to` (by device name, including devices\nthe file adds), `connected_port`, `tags`, `comments`, `static_ip`,\n`watched` and `known`. Lists are split on `;` or `,`; booleans are\n`true`/`false`, `yes`/`no` or `1`/`0`.\n\nA row matches the device that has its MACs, or else adds one; a row\nwithout a MAC matches a device without one by name. MACs the matched\ndevice does not have are not added (merge devices for that). An empty\ncell leaves the field as it is; tags replace the device's tags.\n\nWithout `apply=true` nothing is written and the answer is a preview.\nWhen applied, rows with errors are skipped and the others imported.",
+        "operationId": "import_devices",
+        "parameters": [
+          {
+            "name": "apply",
+            "in": "query",
+            "description": "Write the changes. Without it (the default) nothing is written: the\nanswer is a preview of what an import would do.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "text/csv": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ImportReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a CSV file with a `name` or `macs` column, or too many rows",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/{id}": {
       "get": {
         "tags": [
@@ -2877,6 +2929,167 @@
             ],
             "format": "int64",
             "description": "Pass as `before` to get the next (older) page; `null` on the last page."
+          }
+        }
+      },
+      "FieldChange": {
+        "type": "object",
+        "description": "A field the row changes, as text: `from` is `null` for a new device or\nan empty field.",
+        "required": [
+          "field"
+        ],
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ImportAction": {
+        "type": "string",
+        "enum": [
+          "create",
+          "update",
+          "unchanged",
+          "error"
+        ]
+      },
+      "ImportReport": {
+        "type": "object",
+        "description": "What an import did, or would do.",
+        "required": [
+          "applied",
+          "created",
+          "updated",
+          "unchanged",
+          "failed",
+          "new_locations",
+          "ignored_columns",
+          "rows"
+        ],
+        "properties": {
+          "applied": {
+            "type": "boolean",
+            "description": "Whether the changes were written (`apply=true`)."
+          },
+          "created": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows that add a device.",
+            "minimum": 0
+          },
+          "failed": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows that cannot be imported; see their `error`.",
+            "minimum": 0
+          },
+          "ignored_columns": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Columns that are not imported: ones lanlord finds out itself\n(`vendor`, `os`, `online`, `first_seen`, `last_seen`) and unknown ones."
+          },
+          "new_locations": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Locations that do not exist yet; they are created."
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ImportRow"
+            },
+            "description": "Every row with data, in file order."
+          },
+          "unchanged": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows whose device already looks like that.",
+            "minimum": 0
+          },
+          "updated": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Rows that change a device.",
+            "minimum": 0
+          }
+        }
+      },
+      "ImportRow": {
+        "type": "object",
+        "required": [
+          "line",
+          "action",
+          "macs",
+          "changes",
+          "warnings"
+        ],
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/ImportAction"
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldChange"
+            }
+          },
+          "device_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The matched device, or the new one once applied."
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the row is not imported (`action` is `error`)."
+          },
+          "line": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Line in the file (the header is line 1).",
+            "minimum": 0
+          },
+          "macs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The MACs in the row, normalized."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's name after the import."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Parts of the row that are left out, e.g. a `connected_to` name that\nmatches no device."
           }
         }
       },

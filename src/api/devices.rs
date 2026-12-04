@@ -32,7 +32,7 @@ use crate::{
 };
 
 /// See [`Device::enrich`].
-fn enrich(oui: &Oui, device: Device) -> Device {
+pub(super) fn enrich(oui: &Oui, device: Device) -> Device {
     device.enrich(oui)
 }
 
@@ -986,13 +986,13 @@ fn port_sort_key(port: Option<&str>) -> (u8, u64, String) {
     }
 }
 
-const NO_MAC_WATCH: &str = "a device without a MAC address cannot be watched";
+pub(super) const NO_MAC_WATCH: &str = "a device without a MAC address cannot be watched";
 const NO_PORT_WITHOUT_LINK: &str = "set connected_to_id to give a port";
 const MAX_PORT_LEN: usize = 50;
 /// How far up the chain of links a loop is looked for.
 const MAX_LINK_DEPTH: usize = 32;
 
-fn check_port(port: Option<String>) -> ApiResult<Option<String>> {
+pub(super) fn check_port(port: Option<String>) -> ApiResult<Option<String>> {
     let port = clean(port);
     if port
         .as_ref()
@@ -1008,7 +1008,7 @@ fn check_port(port: Option<String>) -> ApiResult<Option<String>> {
 /// Checks that device `id` (`None`: a device being created) may be
 /// connected to `parent`: it exists, is not the device itself, and the
 /// link makes no loop.
-async fn check_connection(db: &Db, id: Option<i64>, parent: i64) -> ApiResult<()> {
+pub(super) async fn check_connection(db: &Db, id: Option<i64>, parent: i64) -> ApiResult<()> {
     if id == Some(parent) {
         return Err(ApiError::BadRequest(
             "a device cannot be connected to itself".into(),
