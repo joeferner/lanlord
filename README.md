@@ -342,7 +342,10 @@ its name, location, comments, type and alert settings. Merging is never automati
 
 ### Health and metrics
 
-- `/healthz`: the process is up (liveness).
+- `/healthz`: the process is up and, with scanning on, sweeps still finish (liveness). It fails if no sweep has
+  finished within 15 minutes of when one was due, or the scanner has stopped, so that Kubernetes restarts lanlord. A
+  sweep that fails (no raw-socket rights, no interface) still counts as finished; one that crashes is logged and
+  counted as failed, and scanning goes on.
 - `/readyz`: the database answers (readiness).
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
