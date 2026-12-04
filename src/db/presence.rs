@@ -243,6 +243,20 @@ impl Db {
             .collect())
     }
 
+    /// How many devices are online, not counting the one with `mac` (this
+    /// machine).
+    pub async fn online_device_count_except(&self, mac: &str) -> sqlx::Result<i64> {
+        with_pool!(self, p => {
+            sqlx::query_scalar(
+                "SELECT COUNT(*) FROM devices d WHERE d.online \
+                 AND NOT EXISTS (SELECT 1 FROM device_macs m WHERE m.device_id = d.id AND m.mac = $1)",
+            )
+            .bind(mac)
+            .fetch_one(p)
+            .await
+        })
+    }
+
     /// Records a passive sighting of `mac` at `at` (between sweeps): the
     /// device is online, its missed-sweep count is reset and `last_seen` is
     /// updated, the same as if a sweep had found it. `ip`, if known, becomes

@@ -391,6 +391,12 @@ page and on each device's page. The interval, the number of missed sweeps before
 between sweeps (ARP, DHCP, mDNS, SSDP) also counts as seeing a device; see
 [Between sweeps](#between-sweeps-passive-presence).
 
+A sweep that nobody answers but lanlord itself, not even the router, while devices were online fails instead of
+counting as a miss. That usually means lanlord's own network link is down, and counting it would send a down alert for
+every watched device. The flip side: if everything else on the network really is off, devices keep their last state
+until something answers again. Alerts can't flood from a lost database either: alert channels live in the database, so
+a fresh one has none, and more than a few new devices in one sweep become a single summary alert.
+
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>
 - OpenAPI spec: <http://localhost:8686/api/openapi.json>

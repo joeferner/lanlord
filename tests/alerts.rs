@@ -595,3 +595,22 @@ async fn delete_and_merge_close_down_alerts() {
             .all(|s| !s.down_alerted)
     );
 }
+
+/// A tool that lost its database (an unmounted volume) found every device
+/// new again and sent thousands of alerts. Channels live in the database,
+/// so a fresh one has none: nothing can be sent until someone sets one up.
+#[tokio::test]
+async fn a_fresh_database_sends_nothing() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    let hosts: Vec<SeenHost> = (1..=40)
+        .map(|i| host(&format!("aa:00:00:00:00:{i:02x}"), &format!("10.0.0.{i}")))
+        .collect();
+    let out = db.apply_sweep(&hosts, Utc::now(), 1).await.unwrap();
+    assert_eq!(out.new_devices, 40, "every device is new again");
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    d.check_watched(Utc::now()).await.unwrap();
+    assert!(server.take().is_empty());
+    assert!(db.list_alert_channels().await.unwrap().is_empty());
+}

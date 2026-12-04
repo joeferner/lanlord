@@ -272,6 +272,11 @@ async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
     }
 }
 
+/// Whether no host but this machine (`own_mac`) was seen.
+fn nobody_else(hosts: &[SeenHost], own_mac: &str) -> bool {
+    hosts.iter().all(|h| h.mac == own_mac)
+}
+
 async fn interval(db: &Db) -> Duration {
     let settings = db.settings().await.unwrap_or_else(|err| {
         tracing::warn!("cannot load settings, using defaults: {err}");
@@ -369,6 +374,7 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         s.cidr = Some(target.cidr.to_string());
     }
     let cidr = target.cidr;
+    let own_mac = target.mac.to_string().to_ascii_lowercase();
     let listener = listener(ctx, target).await?;
     // The router is asked while the ARP sweep runs.
     let (found, snapshot) = tokio::join!(
@@ -421,6 +427,19 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         }
     }
     hosts.sort_by(|a, b| a.mac.cmp(&b.mac));
+
+    // Nobody but this machine answered, while others were online: most
+    // likely its own link is down. Counted as a miss, every watched device
+    // would get a down alert now and a back-up alert when the link returns.
+    if nobody_else(&hosts, &own_mac) {
+        let online = db.online_device_count_except(&own_mac).await?;
+        if online > 0 {
+            anyhow::bail!(
+                "nothing answered the sweep (not even the router) while {online} devices were online; \
+                 this machine's network link may be down, so this sweep does not count as a miss"
+            );
+        }
+    }
 
     let settings = db.settings().await?;
     let now = Utc::now();
@@ -535,5 +554,23 @@ async fn poll_router(ctx: &Ctx) -> Option<RouterSnapshot> {
             rs.error = Some(format!("{err:#}"));
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_this_machine_answered() {
+        let host = |mac: &str| SeenHost {
+            mac: mac.into(),
+            ip: "10.0.0.1".into(),
+        };
+        let own = "02:00:00:00:00:01";
+        assert!(nobody_else(&[host(own)], own));
+        assert!(nobody_else(&[], own));
+        assert!(!nobody_else(&[host(own), host("02:00:00:00:00:02")], own));
+        assert!(!nobody_else(&[host("02:00:00:00:00:02")], own));
     }
 }
