@@ -139,7 +139,7 @@ impl Db {
         with_pool!(self, p => {
             match result {
                 Ok((raw, fields)) => {
-                    let raw = truncate(raw, MAX_RAW);
+                    let raw = super::text(truncate(raw, MAX_RAW));
                     let fields = serde_json::to_string(fields).expect("probe fields serialize");
                     sqlx::query(
                         "INSERT INTO probe_results (device_id, probe, ip, ran_at, error, raw, fields) \
@@ -151,7 +151,7 @@ impl Db {
                     .bind(probe)
                     .bind(ip)
                     .bind(at)
-                    .bind(raw)
+                    .bind(raw.as_ref())
                     .bind(fields)
                     .execute(p)
                     .await?;
@@ -167,7 +167,7 @@ impl Db {
                     .bind(probe)
                     .bind(ip)
                     .bind(at)
-                    .bind(err)
+                    .bind(super::text(err).as_ref())
                     .execute(p)
                     .await?;
                 }
@@ -248,7 +248,7 @@ impl Db {
                     )
                     .bind(mac)
                     .bind(source)
-                    .bind(name)
+                    .bind(super::text(name).as_ref())
                     .bind(now)
                     .execute(&mut *tx)
                     .await?;

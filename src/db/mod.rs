@@ -71,6 +71,24 @@ macro_rules! with_pool {
 }
 use with_pool;
 
+/// Text from the network (names, banners, descriptions) as both backends
+/// can store it. Postgres rejects text with a NUL character, and the error
+/// fails the whole write: one device sending a host name with a stray NUL
+/// would lose a router poll or a sweep's names for every device. NULs are
+/// dropped on SQLite too, so both store the same text.
+pub(crate) fn text(s: &str) -> std::borrow::Cow<'_, str> {
+    if s.contains('\0') {
+        s.replace('\0', "").into()
+    } else {
+        s.into()
+    }
+}
+
+/// [`text`] for an optional value.
+pub(crate) fn opt_text(s: Option<&str>) -> Option<std::borrow::Cow<'_, str>> {
+    s.map(text)
+}
+
 /// Begins a transaction that writes. On SQLite it takes the write lock at
 /// once (`BEGIN IMMEDIATE`), waiting for other writers (busy timeout). A
 /// plain `BEGIN` takes it at the first write, and if another connection wrote

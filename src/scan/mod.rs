@@ -439,27 +439,42 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
     }
     // After the sweep, so that devices it created get their names too
     // (before new-device alerts go out).
+    // A failure here is logged, not returned: the sweep itself is already
+    // recorded, and failing it would also hold back its new-device alerts.
     if let Some(snapshot) = snapshot {
         let unit_prefix = match ctx.router.as_ref().map(|r| r.kind()) {
             Some("deco") => "Deco",
             _ => "Router",
         };
-        let names = snapshot.names(unit_prefix);
-        let mut changed = db
-            .apply_router(&names, snapshot.reserved_macs().as_deref(), now)
-            .await?;
-        changed.links_changed = db.apply_router_links(&snapshot.links(), now).await?;
-        db.record_router_details(&snapshot, now).await?;
-        if changed.renamed > 0 || changed.static_ip_changed > 0 || changed.links_changed > 0 {
-            tracing::info!(
-                renamed = changed.renamed,
-                static_ip_changed = changed.static_ip_changed,
-                links_changed = changed.links_changed,
-                "applied router data"
-            );
+        if let Err(err) = apply_router(db, &snapshot, unit_prefix, now).await {
+            tracing::warn!("cannot apply the router's data: {err:#}");
         }
     }
     Ok((hosts.len() as u32, outcome))
+}
+
+/// Records a router poll: names, static IP flags, links and details.
+async fn apply_router(
+    db: &Db,
+    snapshot: &RouterSnapshot,
+    unit_prefix: &str,
+    now: DateTime<Utc>,
+) -> sqlx::Result<()> {
+    let names = snapshot.names(unit_prefix);
+    let mut changed = db
+        .apply_router(&names, snapshot.reserved_macs().as_deref(), now)
+        .await?;
+    changed.links_changed = db.apply_router_links(&snapshot.links(), now).await?;
+    db.record_router_details(snapshot, now).await?;
+    if changed.renamed > 0 || changed.static_ip_changed > 0 || changed.links_changed > 0 {
+        tracing::info!(
+            renamed = changed.renamed,
+            static_ip_changed = changed.static_ip_changed,
+            links_changed = changed.links_changed,
+            "applied router data"
+        );
+    }
+    Ok(())
 }
 
 /// The ARP listener on `target`: the open one, or a new one if there is none
