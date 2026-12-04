@@ -18,6 +18,7 @@ use crate::{
     db::Db,
     mcp,
     metrics::Metrics,
+    scan::Scanner,
 };
 
 /// The built React app (`frontend/dist`). In debug builds files are read from
@@ -28,6 +29,7 @@ struct Assets;
 
 pub fn router(state: AppState) -> Router {
     let db = state.db.clone();
+    let scanner = state.scanner.clone();
     let metrics = state.metrics.clone();
     let auth = state.auth.clone();
     let (api, openapi) = api::router(state);
@@ -42,7 +44,7 @@ pub fn router(state: AppState) -> Router {
         )
         .merge(Scalar::with_url("/api/docs", openapi))
         .route("/api/{*rest}", get(api_not_found).fallback(api_not_found))
-        .route("/healthz", get(|| async { "ok" }))
+        .route("/healthz", get(healthz).with_state(scanner))
         .route("/readyz", get(readyz).with_state(db.clone()))
         .route("/metrics", get(metrics_text).with_state((db, metrics)))
         .merge(auth::router(auth.clone()))
@@ -54,6 +56,18 @@ pub fn router(state: AppState) -> Router {
 
 async fn api_not_found(uri: Uri) -> ApiError {
     ApiError::NotFound(format!("no API endpoint at {}", uri.path()))
+}
+
+/// Liveness: the process is up and, if scanning is on, sweeps still finish
+/// (failed sweeps count). A stalled scanner is what a restart fixes.
+async fn healthz(State(scanner): State<Scanner>) -> Response {
+    match scanner.stalled(chrono::Utc::now()) {
+        None => "ok".into_response(),
+        Some(why) => {
+            tracing::warn!("liveness check failed: {why}");
+            (StatusCode::SERVICE_UNAVAILABLE, why).into_response()
+        }
+    }
 }
 
 async fn readyz(State(db): State<Db>) -> Response {
