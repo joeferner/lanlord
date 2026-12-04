@@ -1,5 +1,6 @@
-//! Deletes device history older than the `retention_days` setting, and
-//! devices left behind by random MACs (`forget_random_mac_days`).
+//! Deletes device history older than the `retention_days` setting, mDNS and
+//! UPnP records a device stopped announcing (see [`Db::prune_stale_evidence`]),
+//! and devices left behind by random MACs (`forget_random_mac_days`).
 
 use std::time::Duration;
 
@@ -21,6 +22,11 @@ pub fn start(db: Db, live: Live) {
                 Ok(_) => live.notify(&[Topic::Events]),
                 Err(err) => tracing::warn!("pruning old events failed: {err}"),
             }
+            match prune_stale_evidence(&db).await {
+                Ok(0) => {}
+                Ok(_) => live.notify(&[Topic::Devices]),
+                Err(err) => tracing::warn!("forgetting stale mDNS and UPnP records failed: {err}"),
+            }
             match forget_random_mac_devices(&db).await {
                 Ok(0) => {}
                 Ok(_) => live.notify(&[Topic::Devices, Topic::Events]),
@@ -41,6 +47,22 @@ pub async fn prune(db: &Db) -> sqlx::Result<u64> {
         tracing::info!(deleted, "pruned events older than {days} days");
     }
     Ok(deleted)
+}
+
+/// Forgets mDNS and UPnP records their MACs stopped announcing; returns how
+/// many.
+pub async fn prune_stale_evidence(db: &Db) -> sqlx::Result<u64> {
+    let pruned = db.prune_stale_evidence().await?;
+    let total = pruned.mdns + pruned.upnp;
+    if total > 0 {
+        tracing::info!(
+            mdns = pruned.mdns,
+            upnp = pruned.upnp,
+            renamed = pruned.renamed,
+            "forgot mDNS and UPnP records not announced for 30 days"
+        );
+    }
+    Ok(total)
 }
 
 /// Forgets stale devices that only had random MACs; returns how many.
