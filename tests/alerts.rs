@@ -500,3 +500,98 @@ async fn device_grace_override() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
+
+/// Deleting or merging a device leaves no alert hanging: a down alert is
+/// followed by its "back up" alert, or closed with the device.
+#[tokio::test]
+async fn delete_and_merge_close_down_alerts() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    let mk = |name: &str, mac: &str, watched: bool| NewDevice {
+        name: Some(name.into()),
+        name_source: Some("user".into()),
+        macs: vec![mac.into()],
+        watched,
+        alert_grace_minutes: Some(0),
+        known: true,
+        ..Default::default()
+    };
+    let phone = db
+        .create_device(mk("Phone", "02:00:00:00:00:01", true))
+        .await
+        .unwrap();
+    let laptop = db
+        .create_device(mk("Laptop", "02:00:00:00:00:02", true))
+        .await
+        .unwrap();
+    let tablet = db
+        .create_device(mk("Tablet", "02:00:00:00:00:03", false))
+        .await
+        .unwrap();
+    let nas = db
+        .create_device(mk("NAS", "aa:00:00:00:00:04", true))
+        .await
+        .unwrap();
+
+    // All seen, then all gone: watched ones get their down alert.
+    let t0 = Utc::now() - Duration::hours(1);
+    let all = [
+        host("02:00:00:00:00:01", "10.0.0.1"),
+        host("02:00:00:00:00:02", "10.0.0.2"),
+        host("02:00:00:00:00:03", "10.0.0.3"),
+        host("aa:00:00:00:00:04", "10.0.0.4"),
+    ];
+    db.apply_sweep(&all, t0, 1).await.unwrap();
+    let t1 = t0 + Duration::minutes(5);
+    db.apply_sweep(&[], t1, 1).await.unwrap();
+    d.check_watched(t1).await.unwrap();
+    let mut titles: Vec<String> = server
+        .take()
+        .iter()
+        .map(|r| r.body["title"].as_str().unwrap().to_string())
+        .collect();
+    titles.sort();
+    assert_eq!(titles, ["Laptop is down", "NAS is down", "Phone is down"]);
+
+    // Deleting a device with an open down alert: nothing more about it.
+    assert!(db.delete_device(nas.id).await.unwrap());
+    d.check_watched(t1 + Duration::minutes(1)).await.unwrap();
+    assert!(server.take().is_empty());
+
+    // The phone came back under a new MAC (online), merged into the old one:
+    // its down alert gets its "back up".
+    let t2 = t1 + Duration::minutes(10);
+    let new_phone = db
+        .apply_sweep(&[host("02:00:00:00:00:11", "10.0.0.11")], t2, 1)
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.merge_devices(phone.id, new_phone)
+        .await
+        .unwrap()
+        .unwrap();
+    d.check_watched(t2).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].body["title"], "Phone is back up");
+    d.check_watched(t2 + Duration::minutes(1)).await.unwrap();
+    assert!(server.take().is_empty(), "once");
+
+    // The other way round: the down-alerted laptop merged into the tablet,
+    // which is not watched. The alert is closed quietly.
+    db.merge_devices(tablet.id, laptop.id)
+        .await
+        .unwrap()
+        .unwrap();
+    d.check_watched(t2 + Duration::minutes(2)).await.unwrap();
+    assert!(server.take().is_empty());
+    assert!(
+        db.watch_states()
+            .await
+            .unwrap()
+            .iter()
+            .all(|s| !s.down_alerted)
+    );
+}

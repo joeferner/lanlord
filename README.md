@@ -338,7 +338,8 @@ any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`
 
 When a device you know comes back under a new MAC, open the new device and choose **Merge into…** to fold it into the
 one you set up. The new device's MACs, history and tags move over and it is deleted; the device you merge into keeps
-its name, location, comments, type and alert settings. Merging is never automatic and cannot be undone.
+its name, location, comments, type and alert settings. A down alert sent for either device is followed by a "back
+up" alert once the merged device is online. Merging is never automatic and cannot be undone.
 
 ### Health and metrics
 

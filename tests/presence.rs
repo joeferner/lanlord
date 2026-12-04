@@ -246,12 +246,14 @@ async fn forgets_stale_random_mac_devices() {
     let named = "f6:56:29:d1:bb:48"; // random, named by the user
     let global = "08:bf:b8:17:24:0a"; // a vendor's MAC
     let fresh = "e2:84:8c:6a:18:59"; // random, seen recently
+    let parent = "ee:e1:e5:62:47:7f"; // random, untouched, but a device is connected to it
     let ids = db
         .apply_sweep(
             &[
                 host(untouched, "10.0.0.5"),
                 host(named, "10.0.0.6"),
                 host(global, "10.0.0.7"),
+                host(parent, "10.0.0.9"),
             ],
             t0,
             1,
@@ -269,6 +271,15 @@ async fn forgets_stale_random_mac_devices() {
             ..DeviceChanges::from(&d)
         },
     )
+    .await
+    .unwrap();
+    // A switch added by hand is linked to it: forgetting it would break the link.
+    db.create_device(NewDevice {
+        name: Some("Switch".into()),
+        connected_to_id: id_of(&db, parent).await,
+        connected_source: Some("user".into()),
+        ..Default::default()
+    })
     .await
     .unwrap();
     // All go offline; a new random MAC shows up and stays online.
@@ -294,8 +305,8 @@ async fn forgets_stale_random_mac_devices() {
         .unwrap();
     assert_eq!(forgotten, vec![untouched_id]);
     assert!(db.get_device(untouched_id).await.unwrap().is_none());
-    assert_eq!(ids.len(), 3);
-    for mac in [named, global, fresh] {
+    assert_eq!(ids.len(), 4);
+    for mac in [named, global, fresh, parent] {
         assert!(id_of(&db, mac).await.is_some(), "{mac} kept");
     }
 }

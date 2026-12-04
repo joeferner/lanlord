@@ -251,7 +251,9 @@ export interface paths {
          *     whichever device ran each probe last. This device keeps its own name,
          *     location, comments, type, known and watched flags, grace period and
          *     link; the source's are dropped. Presence is combined: online if either
-         *     is, and the IP of the one seen last. A `merged` event records it.
+         *     is, and the IP of the one seen last. A `merged` event records it. A
+         *     down alert sent for either device is followed by a "back up" alert once
+         *     this device is online (right away if it is) and watched.
          *
          *     Merges are never automatic and cannot be undone: a wrong merge mixes
          *     two devices' history.

@@ -19,6 +19,7 @@ use super::{
     nullable,
 };
 use crate::{
+    alerts::Alerter,
     db::{
         Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice, ProbeResult, RouterDetails,
         Settings, UpnpDevice,
@@ -828,7 +829,9 @@ pub struct MergeDevice {
 /// whichever device ran each probe last. This device keeps its own name,
 /// location, comments, type, known and watched flags, grace period and
 /// link; the source's are dropped. Presence is combined: online if either
-/// is, and the IP of the one seen last. A `merged` event records it.
+/// is, and the IP of the one seen last. A `merged` event records it. A
+/// down alert sent for either device is followed by a "back up" alert once
+/// this device is online (right away if it is) and watched.
 ///
 /// Merges are never automatic and cannot be undone: a wrong merge mixes
 /// two devices' history.
@@ -847,6 +850,7 @@ pub struct MergeDevice {
 async fn merge_device(
     State(db): State<Db>,
     State(oui): State<Arc<Oui>>,
+    State(alerter): State<Alerter>,
     Path(id): Path<i64>,
     Json(req): Json<MergeDevice>,
 ) -> ApiResult<Json<Device>> {
@@ -864,10 +868,13 @@ async fn merge_device(
             req.source_id
         )));
     }
-    db.merge_devices(id, req.source_id)
+    let merged = db
+        .merge_devices(id, req.source_id)
         .await?
-        .map(|d| Json(enrich(&oui, d)))
-        .ok_or_else(|| not_found(id))
+        .ok_or_else(|| not_found(id))?;
+    // A down alert the merge carried over may be answered now.
+    alerter.check();
+    Ok(Json(enrich(&oui, merged)))
 }
 
 /// List the devices connected to a device

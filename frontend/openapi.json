@@ -891,7 +891,7 @@
           "devices"
         ],
         "summary": "Merge a device into this one",
-        "description": "Moves the source device's MACs, history and tags to this device, then\ndeletes the source. What is known per MAC (automatic names, router,\nUPnP, mDNS and DHCP details) moves with its MAC, and devices connected\nto the source are connected to this one. Probe results are kept from\nwhichever device ran each probe last. This device keeps its own name,\nlocation, comments, type, known and watched flags, grace period and\nlink; the source's are dropped. Presence is combined: online if either\nis, and the IP of the one seen last. A `merged` event records it.\n\nMerges are never automatic and cannot be undone: a wrong merge mixes\ntwo devices' history.",
+        "description": "Moves the source device's MACs, history and tags to this device, then\ndeletes the source. What is known per MAC (automatic names, router,\nUPnP, mDNS and DHCP details) moves with its MAC, and devices connected\nto the source are connected to this one. Probe results are kept from\nwhichever device ran each probe last. This device keeps its own name,\nlocation, comments, type, known and watched flags, grace period and\nlink; the source's are dropped. Presence is combined: online if either\nis, and the IP of the one seen last. A `merged` event records it. A\ndown alert sent for either device is followed by a \"back up\" alert once\nthis device is online (right away if it is) and watched.\n\nMerges are never automatic and cannot be undone: a wrong merge mixes\ntwo devices' history.",
         "operationId": "merge_device",
         "parameters": [
           {
