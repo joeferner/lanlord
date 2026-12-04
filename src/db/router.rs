@@ -8,8 +8,9 @@ use chrono::{DateTime, Utc};
 use super::{BeginWrite, Db, with_pool};
 
 /// Automatic name sources, best first.
-/// Probes (`snmp`) name devices by the name they report for themselves.
-pub const NAME_SOURCES: &[&str] = &["router", "dhcp", "mdns", "snmp", "ssdp"];
+/// Probes name devices by the name they report for themselves (`snmp`,
+/// `netbios`) or the name DNS has for their address (`dns`).
+pub const NAME_SOURCES: &[&str] = &["router", "dhcp", "mdns", "snmp", "ssdp", "netbios", "dns"];
 
 fn source_rank(source: &str) -> usize {
     NAME_SOURCES

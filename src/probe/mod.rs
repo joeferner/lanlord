@@ -10,7 +10,9 @@
 //! sweep, online devices that have no result yet for some probe (devices
 //! from before probing existed, or from before a probe was added) are
 //! queued as well, so each device is probed at least once without a rescan.
-//! A failed run counts as a result. Rescans go to the front of the queue
+//! Such a job runs only the probes the device has no result for, so adding
+//! a probe does not run the others again on every device. A failed run
+//! counts as a result. Rescans go to the front of the queue
 //! and also fetch the device's UPnP descriptions again. A device is queued
 //! at most once. The latest result of each probe is stored per device with
 //! its raw output. The `disabled_probes` setting turns probes off one by
@@ -26,6 +28,8 @@
 //! cannot run here (its program is missing, or the configuration turns it
 //! off) is passed as an [`Unavailable`], so the UI can say why.
 
+pub mod dns;
+pub mod netbios;
 pub mod nmap;
 pub mod snmp;
 
@@ -182,7 +186,8 @@ pub enum ProbeState {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trigger {
-    /// First seen by the sweep: probes only.
+    /// First seen by the sweep, or missing a probe's result: the probes it
+    /// has no result for.
     NewDevice,
     /// Asked for: probes and a fresh UPnP description fetch.
     Rescan,
@@ -527,11 +532,15 @@ impl Worker {
             ip,
             macs: device.macs.clone(),
         };
+        let done = match job.trigger {
+            Trigger::Rescan => Vec::new(),
+            Trigger::NewDevice => self.db.probes_run(device.id).await?,
+        };
         let probes: Vec<&dyn Probe> = self
             .probes
             .iter()
             .map(|p| p.as_ref())
-            .filter(|p| settings.probe_enabled(p.name()))
+            .filter(|p| settings.probe_enabled(p.name()) && !done.iter().any(|d| d == p.name()))
             .collect();
         let refetch = job.trigger == Trigger::Rescan && settings.ssdp_enabled;
         if probes.is_empty() && !refetch {

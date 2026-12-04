@@ -286,18 +286,36 @@ checks with an ARP request that the device still holds the address it was last s
 answers there, nothing is sent, and the run is recorded as failed with the reason. A device is probed once when
 the sweep first sees it, and again when you press **Rescan** on its page (`POST /api/v1/devices/{id}/rescan`).
 After each sweep, online devices that a probe has never run against (devices from before probing existed, or from
-before a probe was added) are queued too; a failed run counts, so they are not retried every sweep.
+before a probe was added) are queued too, for only the probes they are missing; a failed run counts, so they are not
+retried every sweep.
 Rescans go ahead of newly found devices and also read the device's UPnP descriptions again, whether or not they are
 due. The device page shows the latest result of each probe with its raw output; a failed run keeps what the run
 before found. `lanlord_probe_queue_depth` shows how many devices are waiting. Probes are off when scanning is
-(`scan.enabled = false`). Settings turns each probe on and off (`disabled_probes`); SNMP is on and nmap off by
-default. A probe turned on later runs on every online device after the next sweep. With all of them off, Rescan
+(`scan.enabled = false`). Settings turns each probe on and off (`disabled_probes`); nmap is off by default, the others
+on. A probe turned on later runs on every online device after the next sweep. With all of them off, Rescan
 only rereads UPnP descriptions. Settings also shows a probe that cannot run here, and why (nmap not installed, or turned
 off in the configuration); the log says so at startup.
 
-There are two probes, SNMP and nmap; SNMP runs first. Where both report an OS or a device type, SNMP's (what the
-device says about itself) wins over nmap's (a guess from how it answers). To write another probe, see
+There are four probes, run quickest first: DNS, NetBIOS, SNMP and nmap. Where SNMP and nmap both report an OS or a
+device type, SNMP's (what the device says about itself) wins over nmap's (a guess from how it answers). To write another probe, see
 [CONTRIBUTING.md](CONTRIBUTING.md#adding-an-active-probe).
+
+#### DNS
+
+Windows PCs and plain Linux hosts often send no mDNS or SSDP, but the router (or Pi-hole) that handed out their address
+usually has a name for it. lanlord asks its own resolver for the name of each device's address (a reverse lookup,
+`PTR`), then looks that name up again: the name counts only if it leads back to the address, since a reverse record
+can be left over from an earlier lease. The name is its first label (`nas.home.arpa` names the device `nas`), and names
+that only spell out the address (`192-168-1-5.lan`, `dhcp-5`) do not count. It names devices you have not named, after
+every other source. The device page shows the full name. Nothing is sent to the device, and each device is looked up
+once (and again on Rescan), so the DNS server sees one lookup per device, not one per sweep.
+
+#### NetBIOS
+
+Windows PCs and Samba file servers (NAS boxes, Linux hosts sharing files) answer a NetBIOS node status request on UDP
+port 137 with the names they registered. lanlord takes the computer name, which names devices you have not named after
+UPnP and before DNS, and shows the workgroup or domain and whether file sharing is on. Other devices fail quickly (the
+port is refused) or after about 3 seconds (no answer).
 
 #### SNMP
 

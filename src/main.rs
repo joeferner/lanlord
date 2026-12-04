@@ -15,7 +15,10 @@ use lanlord::{
     metrics::Metrics,
     oui::Oui,
     presence::Presence,
-    probe::{Probe, Prober, Unavailable, nmap::NmapProbe, snmp::SnmpProbe},
+    probe::{
+        Probe, Prober, Unavailable, dns::DnsProbe, netbios::NetbiosProbe, nmap::NmapProbe,
+        snmp::SnmpProbe,
+    },
     router,
     scan::{Discovery, Scanner},
     ssdp::Ssdp,
@@ -178,8 +181,14 @@ async fn probes(config: &Config) -> Vec<Arc<dyn Probe>> {
     } else {
         Arc::new(Unavailable::new("nmap", off("nmap")))
     };
-    // SNMP first: it is done in seconds, nmap takes up to minutes.
-    vec![snmp, nmap]
+    // Quickest first: DNS asks the resolver, NetBIOS and SNMP are done in
+    // seconds, nmap takes up to minutes.
+    vec![
+        Arc::new(DnsProbe),
+        Arc::new(NetbiosProbe::default()),
+        snmp,
+        nmap,
+    ]
 }
 
 async fn shutdown_signal() {
