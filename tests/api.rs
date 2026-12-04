@@ -1385,3 +1385,71 @@ async fn connected_to() {
         (&router["id"], &json!("4"))
     );
 }
+
+#[tokio::test]
+async fn merge_devices() {
+    let app = app().await;
+    let (_, keep) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Phone", "macs": ["02:00:00:00:00:01"], "watched": true, "tags": ["family"]})),
+    )
+    .await;
+    let (_, gone) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:02"], "known": false, "tags": ["new"]})),
+    )
+    .await;
+    let uri = format!("/api/v1/devices/{}/merge", keep["id"]);
+
+    let (s, body) = call(&app, "POST", &uri, Some(json!({"source_id": keep["id"]}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let (s, body) = call(&app, "POST", &uri, Some(json!({"source_id": 999}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/999/merge",
+        Some(json!({"source_id": gone["id"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(&app, "POST", &uri, Some(json!({"source": gone["id"]}))).await;
+    assert!(s.is_client_error(), "unknown fields are refused");
+
+    let (s, merged) = call(&app, "POST", &uri, Some(json!({"source_id": gone["id"]}))).await;
+    assert_eq!(s, StatusCode::OK, "{merged}");
+    assert_eq!(merged["id"], keep["id"]);
+    assert_eq!(merged["name"], "Phone");
+    assert_eq!(merged["watched"], true);
+    assert_eq!(merged["known"], true);
+    assert_eq!(
+        merged["macs"],
+        json!(["02:00:00:00:00:01", "02:00:00:00:00:02"])
+    );
+    assert_eq!(merged["tags"], json!(["family", "new"]));
+
+    let (s, _) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}", gone["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (_, page) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/events?kind=merged", keep["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 1, "{page}");
+    assert_eq!(
+        page["events"][0]["detail"],
+        format!("device {} (02:00:00:00:00:02)", gone["id"])
+    );
+}

@@ -167,12 +167,12 @@ fn tools(role: Role) -> Vec<Value> {
             "name": "list_events",
             "title": "List events",
             "description": "What happened on the network, newest first: new devices, devices going \
-                online or offline, IP changes.",
+                online or offline, IP changes, devices merged.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "device_id": { "type": "integer", "description": "Only this device's events." },
-                    "kind": { "type": "string", "enum": ["new", "online", "offline", "ip_change"] },
+                    "kind": { "type": "string", "enum": ["new", "online", "offline", "ip_change", "merged"] },
                     "since": { "type": "string", "format": "date-time" },
                     "before": { "type": "integer", "description": "next_before of the previous page." },
                     "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 100 },

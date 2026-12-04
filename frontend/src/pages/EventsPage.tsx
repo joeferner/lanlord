@@ -12,6 +12,7 @@ const kindLabels: Record<EventKind, string> = {
   online: "Online",
   offline: "Offline",
   ip_change: "IP changes",
+  merged: "Merges",
 };
 
 export function EventsPage() {
@@ -30,7 +31,7 @@ export function EventsPage() {
           onValueChange={(v) => v[0] && setFilter(v[0] as Filter)}
           aria-label="Filter by kind"
         >
-          {(["all", "new", "online", "offline", "ip_change"] as const).map((k) => (
+          {(["all", "new", "online", "offline", "ip_change", "merged"] as const).map((k) => (
             <ToggleGroupItem
               key={k}
               value={k}

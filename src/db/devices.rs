@@ -257,6 +257,69 @@ impl Device {
     }
 }
 
+/// The presence columns of a device, for merging.
+#[derive(sqlx::FromRow)]
+struct PresenceRow {
+    id: i64,
+    online: bool,
+    ip: Option<String>,
+    missed_sweeps: i32,
+    offline_since: Option<DateTime<Utc>>,
+    down_alerted: bool,
+    first_seen: Option<DateTime<Utc>>,
+    last_seen: Option<DateTime<Utc>>,
+}
+
+impl PresenceRow {
+    /// The presence of `t` and `s` as one device.
+    fn merge(t: &Self, s: &Self) -> Self {
+        // The one seen last (online first) gives the IP; a device never seen
+        // has no IP to give.
+        let key = |r: &Self| (r.online, r.last_seen);
+        let (latest, other) = if key(s) > key(t) { (s, t) } else { (t, s) };
+        let online = t.online || s.online;
+        let earliest = |a: Option<DateTime<Utc>>, b: Option<DateTime<Utc>>| match (a, b) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        Self {
+            id: t.id,
+            online,
+            ip: latest.ip.clone().or_else(|| other.ip.clone()),
+            missed_sweeps: if online {
+                [t, s]
+                    .iter()
+                    .filter(|r| r.online)
+                    .map(|r| r.missed_sweeps)
+                    .min()
+                    .unwrap_or(0)
+            } else {
+                t.missed_sweeps.min(s.missed_sweeps)
+            },
+            offline_since: if online {
+                None
+            } else {
+                t.offline_since.max(s.offline_since)
+            },
+            // Online again under the other MAC: the down alert is over. Its
+            // "back up" alert is not sent: the device came back before the merge.
+            down_alerted: t.down_alerted && !online,
+            first_seen: earliest(t.first_seen, s.first_seen),
+            last_seen: t.last_seen.max(s.last_seen),
+        }
+    }
+}
+
+/// How a merged device is named in the target's `merged` event.
+fn merge_detail(d: &Device) -> String {
+    let name = d.name.clone().unwrap_or_else(|| format!("device {}", d.id));
+    if d.macs.is_empty() {
+        name
+    } else {
+        format!("{name} ({})", d.macs.join(", "))
+    }
+}
+
 /// The grace period as stored (an `INTEGER` column). Callers keep it within
 /// `Settings::GRACE_RANGE`.
 fn grace_column(minutes: u32) -> i32 {
@@ -507,6 +570,118 @@ impl Db {
                 .await?
                 .flatten())
         })
+    }
+
+    /// Merges device `source` into device `target` and deletes `source`.
+    ///
+    /// The source's MACs, history and tags move to the target, along with
+    /// its probe results where they are newer than the target's, and the
+    /// devices connected to it. Everything kept per MAC (automatic names,
+    /// router, UPnP, mDNS and DHCP data) follows its MAC. The target keeps
+    /// its own user fields (name, location, comments, type, known, watched,
+    /// grace period, link); the source's are dropped. Presence is combined:
+    /// online if either is, first seen and last seen from both, and the IP
+    /// of the one seen last. A `merged` event on the target records it.
+    ///
+    /// Returns `None` if either device does not exist. The caller checks
+    /// that they differ.
+    pub async fn merge_devices(&self, target: i64, source: i64) -> sqlx::Result<Option<Device>> {
+        let Some(src) = self.get_device_row(source).await? else {
+            return Ok(None);
+        };
+        let detail = merge_detail(&src);
+        let now = Utc::now();
+        with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            let rows: Vec<PresenceRow> = sqlx::query_as(
+                "SELECT id, online, ip, missed_sweeps, offline_since, down_alerted, first_seen, last_seen \
+                 FROM devices WHERE id IN ($1, $2)",
+            )
+            .bind(target)
+            .bind(source)
+            .fetch_all(&mut *tx)
+            .await?;
+            let (Some(t), Some(s)) = (
+                rows.iter().find(|r| r.id == target),
+                rows.iter().find(|r| r.id == source),
+            ) else {
+                return Ok(None); // the transaction rolls back when dropped
+            };
+            let m = PresenceRow::merge(t, s);
+
+            for sql in [
+                "UPDATE device_macs SET device_id = $1 WHERE device_id = $2",
+                "UPDATE device_events SET device_id = $1 WHERE device_id = $2",
+                "INSERT INTO device_tags (device_id, tag_id) SELECT $1, tag_id FROM device_tags \
+                 WHERE device_id = $2 AND tag_id NOT IN (SELECT tag_id FROM device_tags WHERE device_id = $1)",
+                // A probe result is kept from whichever device ran it last.
+                "DELETE FROM probe_results WHERE device_id = $1 AND probe IN \
+                 (SELECT s.probe FROM probe_results s WHERE s.device_id = $2 AND s.ran_at > probe_results.ran_at)",
+                "UPDATE probe_results SET device_id = $1 WHERE device_id = $2 \
+                 AND probe NOT IN (SELECT probe FROM probe_results WHERE device_id = $1)",
+                "UPDATE devices SET connected_to_id = $1 WHERE connected_to_id = $2 AND id <> $1",
+                // The target was connected to the source: that link is gone.
+                "UPDATE devices SET connected_to_id = NULL, connected_port = NULL, connected_source = NULL \
+                 WHERE id = $1 AND connected_to_id = $2",
+            ] {
+                sqlx::query(sql).bind(target).bind(source).execute(&mut *tx).await?;
+            }
+            sqlx::query(
+                "UPDATE devices SET online = $2, ip = $3, missed_sweeps = $4, offline_since = $5, \
+                 down_alerted = $6, first_seen = $7, last_seen = $8, updated_at = $9 WHERE id = $1",
+            )
+            .bind(target)
+            .bind(m.online)
+            .bind(&m.ip)
+            .bind(m.missed_sweeps)
+            .bind(m.offline_since)
+            .bind(m.down_alerted)
+            .bind(m.first_seen)
+            .bind(m.last_seen)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query(
+                "INSERT INTO device_events (device_id, kind, at, ip, detail) VALUES ($1, 'merged', $2, $3, $4)",
+            )
+            .bind(target)
+            .bind(now)
+            .bind(&m.ip)
+            .bind(&detail)
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("DELETE FROM devices WHERE id = $1").bind(source).execute(&mut *tx).await?;
+            tx.commit().await?;
+        });
+        self.break_link_loop(target).await?;
+        // The target may have gained a better automatic name with the MACs.
+        self.refresh_auto_names(Some(target)).await?;
+        self.get_device(target).await
+    }
+
+    /// Clears device `id`'s link if following links from it leads back to
+    /// it, which a merge can cause (the source's devices move to the target).
+    async fn break_link_loop(&self, id: i64) -> sqlx::Result<()> {
+        let mut next = self.connected_to_of(id).await?;
+        for _ in 0..32 {
+            match next {
+                Some(n) if n == id => {
+                    return with_pool!(self, p => {
+                        sqlx::query(
+                            "UPDATE devices SET connected_to_id = NULL, connected_port = NULL, \
+                             connected_source = NULL WHERE id = $1",
+                        )
+                        .bind(id)
+                        .execute(p)
+                        .await
+                        .map(|_| ())
+                    });
+                }
+                Some(n) => next = self.connected_to_of(n).await?,
+                None => break,
+            }
+        }
+        Ok(())
     }
 
     /// Deletes a device and its MACs. Returns `false` if it did not exist.

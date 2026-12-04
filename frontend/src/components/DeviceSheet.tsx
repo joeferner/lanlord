@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import { History, Trash2 } from "lucide-react";
+import { Info as InfoIcon, Trash2 } from "lucide-react";
 import type { Device, DeviceType } from "@/api/client";
 import {
   useConnectedDevices,
@@ -34,14 +34,14 @@ export function DeviceSheet({
   onOpenChange,
   device,
   onDeleted,
-  historyLink = true,
+  detailsLink = true,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   device: Device | null;
   onDeleted?: () => void;
-  /** Off on the history page itself. */
-  historyLink?: boolean;
+  /** Off on the device page itself. */
+  detailsLink?: boolean;
 }) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -53,7 +53,7 @@ export function DeviceSheet({
           </SheetDescription>
         </SheetHeader>
         {/* Remount per device so the form starts from its current values. */}
-        <DeviceForm key={device?.id ?? "new"} device={device} onDone={() => onOpenChange(false)} onDeleted={onDeleted} historyLink={historyLink} />
+        <DeviceForm key={device?.id ?? "new"} device={device} onDone={() => onOpenChange(false)} onDeleted={onDeleted} detailsLink={detailsLink} />
       </SheetContent>
     </Sheet>
   );
@@ -63,12 +63,12 @@ function DeviceForm({
   device,
   onDone,
   onDeleted,
-  historyLink,
+  detailsLink,
 }: {
   device: Device | null;
   onDone: () => void;
   onDeleted?: () => void;
-  historyLink: boolean;
+  detailsLink: boolean;
 }) {
   const isNew = device === null;
   const [name, setName] = useState(device?.name ?? "");
@@ -188,9 +188,9 @@ function DeviceForm({
           </dl>
         )}
 
-        {device && historyLink && (
+        {device && detailsLink && (
           <Link to={`/devices/${device.id}`} className={buttonVariants({ variant: "outline", className: "w-full" })}>
-            <History /> History
+            <InfoIcon /> Details
           </Link>
         )}
 

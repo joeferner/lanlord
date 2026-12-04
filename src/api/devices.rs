@@ -66,6 +66,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_connected_devices))
         .routes(routes!(get_device_probes))
         .routes(routes!(rescan_device))
+        .routes(routes!(merge_device))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
@@ -807,6 +808,66 @@ async fn delete_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<S
     } else {
         Err(not_found(id))
     }
+}
+
+/// Which device to merge.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MergeDevice {
+    /// The device merged into this one and then deleted, e.g. the same phone
+    /// seen again under a new private MAC.
+    source_id: i64,
+}
+
+/// Merge a device into this one
+///
+/// Moves the source device's MACs, history and tags to this device, then
+/// deletes the source. What is known per MAC (automatic names, router,
+/// UPnP, mDNS and DHCP details) moves with its MAC, and devices connected
+/// to the source are connected to this one. Probe results are kept from
+/// whichever device ran each probe last. This device keeps its own name,
+/// location, comments, type, known and watched flags, grace period and
+/// link; the source's are dropped. Presence is combined: online if either
+/// is, and the IP of the one seen last. A `merged` event records it.
+///
+/// Merges are never automatic and cannot be undone: a wrong merge mixes
+/// two devices' history.
+#[utoipa::path(
+    post,
+    path = "/devices/{id}/merge",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID: the device that stays")),
+    request_body = MergeDevice,
+    responses(
+        (status = 200, description = "The merged device", body = Device),
+        (status = 400, description = "The source is this device or does not exist", body = ErrorBody),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn merge_device(
+    State(db): State<Db>,
+    State(oui): State<Arc<Oui>>,
+    Path(id): Path<i64>,
+    Json(req): Json<MergeDevice>,
+) -> ApiResult<Json<Device>> {
+    if req.source_id == id {
+        return Err(ApiError::BadRequest(
+            "a device cannot be merged into itself".into(),
+        ));
+    }
+    if db.get_device(id).await?.is_none() {
+        return Err(not_found(id));
+    }
+    if db.get_device(req.source_id).await?.is_none() {
+        return Err(ApiError::BadRequest(format!(
+            "device {} does not exist",
+            req.source_id
+        )));
+    }
+    db.merge_devices(id, req.source_id)
+        .await?
+        .map(|d| Json(enrich(&oui, d)))
+        .ok_or_else(|| not_found(id))
 }
 
 /// List the devices connected to a device
