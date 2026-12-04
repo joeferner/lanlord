@@ -10,8 +10,11 @@
 //!   directly ("legacy unicast", RFC 6762 §6.7).
 //!
 //! Records are matched to devices by address: a service's host name (SRV) is
-//! resolved through the address records seen; if that host is unknown, the
-//! sender is taken to be the device. Senders lanlord has not seen yet are
+//! resolved through the address records in the packet, or ones from the
+//! last few seconds. Otherwise the sender is taken to be the device, unless
+//! it is a sleep proxy (it advertises `_sleep-proxy._udp`), which answers
+//! for devices that sleep: then the service is skipped, since the address it
+//! had may be another device's by now. Senders lanlord has not seen yet are
 //! skipped until a later packet. Goodbyes (TTL 0) are ignored: devices send
 //! them when they sleep and come back. Unchanged records are written at most
 //! every 10 minutes. Every packet from the subnet is also a passive sighting
@@ -48,8 +51,15 @@ use packet::{Data, Name, Record};
 const ANSWER_WINDOW: Duration = Duration::from_secs(3);
 /// Unchanged records are written (their last-seen time) at most this often.
 const REWRITE_AFTER: Duration = Duration::from_secs(600);
-/// Address records are used to resolve service hosts for this long.
+/// An address record from an earlier packet resolves a service's host for
+/// this long: answers to one query often come in several packets. After
+/// that the address may have been handed to another device.
+const HOST_FRESH: Duration = Duration::from_secs(10);
+/// Host addresses, service hosts and sleep proxies are remembered this long.
 const HOST_CACHE: Duration = Duration::from_secs(600);
+/// A sender that advertised a sleep proxy counts as one for this long (it is
+/// asked for one every query round).
+const PROXY_FOR: Duration = Duration::from_secs(1800);
 /// Service types asked for even if nothing lists them: some devices answer
 /// for their services but not the type enumeration.
 const WELL_KNOWN_TYPES: &[&str] = &[
@@ -64,6 +74,7 @@ const WELL_KNOWN_TYPES: &[&str] = &[
     "_smb._tcp.local",
     "_workstation._tcp.local",
     "_ssh._tcp.local",
+    "_sleep-proxy._udp.local",
 ];
 /// At most this many service types are asked for per round.
 const MAX_TYPES: usize = 64;
@@ -394,6 +405,8 @@ pub struct Interpreter {
     hosts: HashMap<String, (Ipv4Addr, Instant)>,
     /// (service, instance) -> host name (lowercase)
     targets: HashMap<(String, String), String>,
+    /// Senders that advertised a sleep proxy, and when.
+    proxies: HashMap<Ipv4Addr, Instant>,
 }
 
 impl Interpreter {
@@ -402,15 +415,33 @@ impl Interpreter {
             cidr,
             hosts: HashMap::new(),
             targets: HashMap::new(),
+            proxies: HashMap::new(),
         }
     }
 
     pub fn interpret(&mut self, from: Ipv4Addr, records: &[Record]) -> Vec<Observation> {
+        self.interpret_at(from, records, Instant::now())
+    }
+
+    /// [`Self::interpret`] for a packet that arrived at `now` (tests).
+    pub fn interpret_at(
+        &mut self,
+        from: Ipv4Addr,
+        records: &[Record],
+        now: Instant,
+    ) -> Vec<Observation> {
+        let age = |at: Instant| now.saturating_duration_since(at);
         if self.hosts.len() > 4096 {
-            self.hosts.clear();
+            self.hosts.retain(|_, (_, at)| age(*at) < HOST_CACHE);
+            if self.hosts.len() > 4096 {
+                self.hosts.clear();
+            }
         }
         if self.targets.len() > 4096 {
             self.targets.clear();
+        }
+        if self.proxies.len() > 256 {
+            self.proxies.retain(|_, at| age(*at) < PROXY_FOR);
         }
         let mut out = Vec::new();
         // Hosts first, so services in the same packet resolve.
@@ -431,8 +462,7 @@ impl Interpreter {
             if !crate::scan::net::is_host(self.cidr, ip) {
                 continue; // link-local, Docker bridges, ...
             }
-            self.hosts
-                .insert(host.to_ascii_lowercase(), (ip, Instant::now()));
+            self.hosts.insert(host.to_ascii_lowercase(), (ip, now));
             let obs = Observation::Host { ip, hostname: host };
             if !out.contains(&obs) {
                 out.push(obs);
@@ -463,18 +493,32 @@ impl Interpreter {
                 _ => {}
             }
         }
+        if services.iter().any(|s| s.service == "_sleep-proxy._udp") {
+            self.proxies.insert(from, now);
+        }
+        let proxy = self
+            .proxies
+            .get(&from)
+            .is_some_and(|at| age(*at) < PROXY_FOR);
         for s in services {
             let key = (s.service.clone(), s.instance.clone());
             if let Some(h) = &s.hostname {
                 self.targets.insert(key.clone(), h.to_ascii_lowercase());
             }
-            let resolved = self
+            let host = self
                 .targets
                 .get(&key)
                 .and_then(|h| self.hosts.get(h))
-                .filter(|(_, at)| at.elapsed() < HOST_CACHE)
-                .map(|(ip, _)| *ip);
-            let ip = resolved.unwrap_or(from);
+                .filter(|(_, at)| age(*at) < HOST_CACHE);
+            let ip = match host {
+                Some((ip, at)) if age(*at) < HOST_FRESH => *ip,
+                _ if s.service == "_sleep-proxy._udp" => from,
+                // A sleep proxy answers for others: only its own services
+                // (at its own address) are the sender's.
+                Some((ip, _)) if proxy && *ip != from => continue,
+                None if proxy => continue,
+                _ => from,
+            };
             if crate::scan::net::is_host(self.cidr, ip) {
                 out.push(Observation::Service { ip, seen: s });
             }
@@ -701,16 +745,83 @@ mod tests {
             ]
         );
 
-        // A later TXT-only update still goes to .30.
-        let obs = i.interpret(
-            ip(2),
-            &[rec(
-                "Joe's Mac._airplay._tcp.local",
-                4500,
-                Data::Txt(vec![b"model=Mac14,4".to_vec()]),
-            )],
-        );
+        // A TXT-only update right after still goes to .30.
+        let t0 = Instant::now();
+        let txt = [rec(
+            "Joe's Mac._airplay._tcp.local",
+            4500,
+            Data::Txt(vec![b"model=Mac14,4".to_vec()]),
+        )];
+        let obs = i.interpret_at(ip(2), &txt, t0);
         assert_eq!(obs[0].ip(), ip(30));
+
+        // Later, .30 may be another device's. From a sender not known as a
+        // sleep proxy, the update is the sender's own (the Mac at a new
+        // address).
+        let later = t0 + HOST_FRESH + Duration::from_secs(1);
+        let obs = i.interpret_at(ip(31), &txt, later);
+        assert_eq!(obs[0].ip(), ip(31));
+    }
+
+    #[test]
+    fn sleep_proxies_answer_only_for_fresh_addresses() {
+        let mut i = Interpreter::new(CIDR.parse().unwrap());
+        let t0 = Instant::now();
+        let srv = |port| {
+            rec(
+                "Bedroom TV._airplay._tcp.local",
+                120,
+                Data::Srv {
+                    port,
+                    target: n("bedroom-tv.local"),
+                },
+            )
+        };
+        // .2 is a sleep proxy, answering for the TV at .63.
+        let obs = i.interpret_at(
+            ip(2),
+            &[
+                rec(
+                    "_sleep-proxy._udp.local",
+                    4500,
+                    Data::Ptr(n("70-35-60-63 Living Room._sleep-proxy._udp.local")),
+                ),
+                srv(7000),
+                rec("bedroom-tv.local", 120, Data::A(ip(63))),
+            ],
+            t0,
+        );
+        let ips: Vec<Ipv4Addr> = obs.iter().map(Observation::ip).collect();
+        assert_eq!(ips, [ip(63), ip(2), ip(63)]);
+
+        // Minutes later the proxy answers again without the address record:
+        // .63 may be another device's by now, and the proxy is not the TV.
+        let later = t0 + Duration::from_secs(120);
+        assert_eq!(i.interpret_at(ip(2), &[srv(7001)], later), []);
+        let unknown = rec(
+            "Kitchen._raop._tcp.local",
+            4500,
+            Data::Txt(vec![b"am=AudioAccessory5,1".to_vec()]),
+        );
+        assert_eq!(
+            i.interpret_at(ip(2), std::slice::from_ref(&unknown), later),
+            []
+        );
+
+        // Its own services, at its own address, are still its own.
+        i.interpret_at(ip(2), &[rec("living-room.local", 120, Data::A(ip(2)))], t0);
+        let own = rec(
+            "Living Room._airplay._tcp.local",
+            120,
+            Data::Srv {
+                port: 7000,
+                target: n("living-room.local"),
+            },
+        );
+        assert_eq!(i.interpret_at(ip(2), &[own], later)[0].ip(), ip(2));
+
+        // Any other sender owns what it says without an address record.
+        assert_eq!(i.interpret_at(ip(40), &[unknown], later)[0].ip(), ip(40));
     }
 
     #[test]
