@@ -742,3 +742,22 @@ mod sightings {
         assert!(db.list_devices().await.unwrap().is_empty());
     }
 }
+
+#[tokio::test]
+async fn online_devices_except_this_machine() {
+    let db = db().await;
+    let own = "02:00:00:00:00:01";
+    db.apply_sweep(
+        &[host(own, "10.0.0.1"), host("aa:00:00:00:00:02", "10.0.0.2")],
+        Utc::now() - Duration::minutes(10),
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.online_device_count_except(own).await.unwrap(), 1);
+    // Everyone else gone: only this machine is left online.
+    db.apply_sweep(&[host(own, "10.0.0.1")], Utc::now(), 1)
+        .await
+        .unwrap();
+    assert_eq!(db.online_device_count_except(own).await.unwrap(), 0);
+}
