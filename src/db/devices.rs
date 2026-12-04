@@ -301,9 +301,11 @@ impl PresenceRow {
             } else {
                 t.offline_since.max(s.offline_since)
             },
-            // Online again under the other MAC: the down alert is over. Its
-            // "back up" alert is not sent: the device came back before the merge.
-            down_alerted: t.down_alerted && !online,
+            // A down alert sent for either stays open, so the alerter follows
+            // it with "back up" once the merged device is online (at once if
+            // it is), as for any device that returns. Not watched, it is
+            // closed quietly.
+            down_alerted: t.down_alerted || s.down_alerted,
             first_seen: earliest(t.first_seen, s.first_seen),
             last_seen: t.last_seen.max(s.last_seen),
         }
@@ -586,7 +588,9 @@ impl Db {
     /// its own user fields (name, location, comments, type, known, watched,
     /// grace period, link); the source's are dropped. Presence is combined:
     /// online if either is, first seen and last seen from both, and the IP
-    /// of the one seen last. A `merged` event on the target records it.
+    /// of the one seen last. A `merged` event on the target records it. A
+    /// down alert sent for either device stays open, to be followed by its
+    /// "back up" alert.
     ///
     /// Returns `None` if either device does not exist. The caller checks
     /// that they differ.
