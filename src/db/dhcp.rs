@@ -80,6 +80,9 @@ impl Db {
         let list = m.parameter_list.as_deref().map(fingerprint::format_list);
         let codes = fingerprint::format_list(&m.option_codes);
         let ip = m.requested_ip.map(|ip| ip.to_string());
+        let hostname = super::opt_text(m.hostname.as_deref());
+        let vendor_class = super::opt_text(m.vendor_class.as_deref());
+        let fqdn = super::opt_text(m.fqdn.as_deref());
         with_pool!(self, p => {
             type Old = (Option<String>, Option<String>, Option<String>, Option<String>);
             let old: Option<Old> = sqlx::query_as(
@@ -92,7 +95,10 @@ impl Db {
             let identifying = matches!(m.message_type, 1 | 3 | 8);
             let changed = identifying
                 && old.as_ref().is_none_or(|(h, v, l, f)| {
-                    *h != m.hostname || *v != m.vendor_class || *l != list || *f != m.fqdn
+                    h.as_deref() != hostname.as_deref()
+                        || v.as_deref() != vendor_class.as_deref()
+                        || *l != list
+                        || f.as_deref() != fqdn.as_deref()
                 });
             if identifying {
                 sqlx::query(
@@ -107,11 +113,11 @@ impl Db {
                      last_seen = excluded.last_seen",
                 )
                 .bind(&m.mac)
-                .bind(&m.hostname)
-                .bind(&m.vendor_class)
+                .bind(hostname.as_deref())
+                .bind(vendor_class.as_deref())
                 .bind(&list)
                 .bind(&codes)
-                .bind(&m.fqdn)
+                .bind(fqdn.as_deref())
                 .bind(&ip)
                 .bind(m.type_name())
                 .bind(at)

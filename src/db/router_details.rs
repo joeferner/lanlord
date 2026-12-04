@@ -77,6 +77,7 @@ impl Db {
         snap: &RouterSnapshot,
         at: DateTime<Utc>,
     ) -> sqlx::Result<()> {
+        use super::opt_text;
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
             if let Some(clients) = &snap.clients {
@@ -92,11 +93,11 @@ impl Db {
                          raw = excluded.raw, seen_at = excluded.seen_at, updated_at = excluded.updated_at",
                     )
                     .bind(&c.mac)
-                    .bind(&c.name)
+                    .bind(opt_text(c.name.as_deref()))
                     .bind(c.ip.map(|ip| ip.to_string()))
                     .bind(c.online)
-                    .bind(&c.connection)
-                    .bind(&c.client_type)
+                    .bind(opt_text(c.connection.as_deref()))
+                    .bind(opt_text(c.client_type.as_deref()))
                     .bind(&c.access_point)
                     .bind(c.raw.to_string())
                     .bind(at)
@@ -141,14 +142,14 @@ impl Db {
                          backhaul = excluded.backhaul, raw = excluded.raw, updated_at = excluded.updated_at",
                     )
                     .bind(&n.mac)
-                    .bind(&n.name)
-                    .bind(&n.model)
-                    .bind(&n.role)
+                    .bind(opt_text(n.name.as_deref()))
+                    .bind(opt_text(n.model.as_deref()))
+                    .bind(opt_text(n.role.as_deref()))
                     .bind(n.ip.map(|ip| ip.to_string()))
-                    .bind(&n.firmware)
-                    .bind(&n.hardware)
+                    .bind(opt_text(n.firmware.as_deref()))
+                    .bind(opt_text(n.hardware.as_deref()))
                     .bind(n.online)
-                    .bind(&n.backhaul)
+                    .bind(opt_text(n.backhaul.as_deref()))
                     .bind(n.raw.to_string())
                     .bind(at)
                     .execute(&mut *tx)

@@ -141,6 +141,9 @@ impl Db {
         config_id: Option<&str>,
         at: DateTime<Utc>,
     ) -> sqlx::Result<()> {
+        let (uuid, location) = (super::text(uuid), super::text(location));
+        let server = super::opt_text(server);
+        let (boot_id, config_id) = (super::opt_text(boot_id), super::opt_text(config_id));
         with_pool!(self, p => {
             sqlx::query(
                 "INSERT INTO upnp_devices (mac, uuid, location, server, boot_id, config_id, first_seen, last_seen) \
@@ -150,11 +153,11 @@ impl Db {
                  config_id = excluded.config_id, last_seen = excluded.last_seen",
             )
             .bind(mac)
-            .bind(uuid)
-            .bind(location)
-            .bind(server)
-            .bind(boot_id)
-            .bind(config_id)
+            .bind(uuid.as_ref())
+            .bind(location.as_ref())
+            .bind(server.as_deref())
+            .bind(boot_id.as_deref())
+            .bind(config_id.as_deref())
             .bind(at)
             .execute(p)
             .await?;
@@ -162,8 +165,8 @@ impl Db {
                 "DELETE FROM upnp_devices WHERE mac = $1 AND uuid = $2 AND location <> $3 AND last_seen < $4",
             )
             .bind(mac)
-            .bind(uuid)
-            .bind(location)
+            .bind(uuid.as_ref())
+            .bind(location.as_ref())
             .bind(at - chrono::TimeDelta::days(1))
             .execute(p)
             .await
@@ -180,6 +183,8 @@ impl Db {
         fetch: &UpnpFetch,
         at: DateTime<Utc>,
     ) -> sqlx::Result<()> {
+        use super::{opt_text, text};
+        let location = text(location);
         with_pool!(self, p => {
             match fetch {
                 UpnpFetch::Ok {
@@ -198,14 +203,14 @@ impl Db {
                          WHERE mac = $1 AND location = $2",
                     )
                     .bind(mac)
-                    .bind(location)
-                    .bind(device_type)
-                    .bind(friendly_name)
-                    .bind(manufacturer)
-                    .bind(model_name)
-                    .bind(model_number)
-                    .bind(model_description)
-                    .bind(xml)
+                    .bind(location.as_ref())
+                    .bind(opt_text(device_type.as_deref()))
+                    .bind(opt_text(friendly_name.as_deref()))
+                    .bind(opt_text(manufacturer.as_deref()))
+                    .bind(opt_text(model_name.as_deref()))
+                    .bind(opt_text(model_number.as_deref()))
+                    .bind(opt_text(model_description.as_deref()))
+                    .bind(text(xml))
                     .bind(at)
                     .execute(p)
                     .await?;
@@ -216,9 +221,9 @@ impl Db {
                          WHERE mac = $1 AND location = $2",
                     )
                     .bind(mac)
-                    .bind(location)
+                    .bind(location.as_ref())
                     .bind(at)
-                    .bind(err)
+                    .bind(text(err))
                     .execute(p)
                     .await?;
                 }

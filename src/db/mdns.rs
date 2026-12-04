@@ -98,6 +98,8 @@ impl Db {
         hostname: &str,
         at: DateTime<Utc>,
     ) -> sqlx::Result<bool> {
+        let hostname = super::text(hostname);
+        let hostname = hostname.as_ref();
         with_pool!(self, p => {
             let updated = sqlx::query(
                 "UPDATE mdns_hosts SET last_seen = $3 WHERE mac = $1 AND hostname = $2",
@@ -137,20 +139,23 @@ impl Db {
             .as_ref()
             .map(|t| serde_json::to_string(t).expect("strings serialize"));
         let port = seen.port.map(i32::from);
+        let service = super::text(&seen.service);
+        let instance = super::text(&seen.instance);
+        let hostname = super::opt_text(seen.hostname.as_deref());
         with_pool!(self, p => {
             let old: Option<(Option<String>, Option<i32>, Option<String>)> = sqlx::query_as(
                 "SELECT hostname, port, txt FROM mdns_services \
                  WHERE mac = $1 AND service = $2 AND instance = $3",
             )
             .bind(mac)
-            .bind(&seen.service)
-            .bind(&seen.instance)
+            .bind(service.as_ref())
+            .bind(instance.as_ref())
             .fetch_optional(p)
             .await?;
             let changed = match &old {
                 None => true,
                 Some((h, po, t)) => {
-                    (seen.hostname.is_some() && seen.hostname != *h)
+                    (hostname.is_some() && hostname.as_deref() != h.as_deref())
                         || (port.is_some() && port != *po)
                         || (txt.is_some() && txt != *t)
                 }
@@ -164,9 +169,9 @@ impl Db {
                  txt = COALESCE(excluded.txt, mdns_services.txt), last_seen = excluded.last_seen",
             )
             .bind(mac)
-            .bind(&seen.service)
-            .bind(&seen.instance)
-            .bind(&seen.hostname)
+            .bind(service.as_ref())
+            .bind(instance.as_ref())
+            .bind(hostname.as_deref())
             .bind(port)
             .bind(&txt)
             .bind(at)

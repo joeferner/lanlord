@@ -62,7 +62,7 @@ impl Db {
                      ON CONFLICT (mac, source) DO UPDATE SET name = excluded.name, updated_at = excluded.updated_at",
                 )
                 .bind(mac)
-                .bind(name)
+                .bind(super::text(name).as_ref())
                 .bind(at)
                 .execute(&mut *tx)
                 .await?;
