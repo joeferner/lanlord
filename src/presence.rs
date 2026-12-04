@@ -335,6 +335,14 @@ impl Tracker {
                 )
                 .await?
         };
+        if out.ip_taken {
+            tracing::debug!(
+                mac,
+                ?ip,
+                source = s.source.as_str(),
+                "address belongs to another online device; keeping the stored one (ARP flux?)"
+            );
+        }
         let Some(id) = out.device_id else {
             return Ok(Some(out));
         };
