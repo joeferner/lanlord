@@ -40,18 +40,15 @@ export function useLiveUpdates() {
   const qc = useQueryClient();
   useEffect(() => {
     const source = new EventSource("/api/v1/stream");
-    let wasDisconnected = false;
     source.onopen = () => {
       setConnected(true);
-      // Changes made while we were disconnected are not replayed.
-      if (wasDisconnected) void qc.invalidateQueries();
-      wasDisconnected = false;
+      // Changes announced before the stream was open are not replayed: ones
+      // while it was down, and on the first open, ones since the page loaded
+      // its data. Refetch what is shown.
+      void qc.invalidateQueries();
     };
     // EventSource reconnects by itself after errors.
-    source.onerror = () => {
-      setConnected(false);
-      wasDisconnected = true;
-    };
+    source.onerror = () => setConnected(false);
     source.addEventListener("change", (e) => {
       const { topics } = JSON.parse((e as MessageEvent<string>).data) as Change;
       for (const topic of topics) void qc.invalidateQueries({ queryKey: queryKey(topic) });

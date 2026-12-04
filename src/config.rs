@@ -47,6 +47,11 @@ pub struct Config {
     /// The nmap probe (an active probe; see the `disabled_probes` setting).
     #[serde(default)]
     pub nmap: NmapConfig,
+    /// A made-up network instead of the real one, for UI tests. Only in
+    /// builds with the `fake-network` feature.
+    #[cfg(feature = "fake-network")]
+    #[serde(default)]
+    pub fake_network: crate::fake::FakeNetworkConfig,
 }
 
 /// The nmap probe: open ports, the services on them and an OS guess
@@ -361,6 +366,8 @@ impl Default for Config {
             router: RouterConfig::default(),
             snmp: SnmpConfig::default(),
             nmap: NmapConfig::default(),
+            #[cfg(feature = "fake-network")]
+            fake_network: Default::default(),
         }
     }
 }

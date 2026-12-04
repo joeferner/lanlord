@@ -5,6 +5,8 @@ pub mod config;
 pub mod db;
 pub mod device_type;
 pub mod dhcp;
+#[cfg(feature = "fake-network")]
+pub mod fake;
 pub mod health;
 pub mod live;
 pub mod mac;

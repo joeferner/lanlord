@@ -10,6 +10,9 @@
 //! The ARP socket stays open between sweeps (see [`arp::Listener`]): ARP
 //! traffic in between counts as passive sightings (see [`crate::presence`]).
 //!
+//! With the `fake-network` feature, sweeps can ask a made-up network instead
+//! (see [`Source`] and `crate::fake`), for UI tests.
+//!
 //! A sweep that panics counts as a failed sweep; the task goes on. If sweeps
 //! stop finishing anyway (a hung sweep), [`Scanner::stalled`] says so and
 //! `/healthz` fails, so that the process is restarted.
@@ -26,6 +29,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use futures_util::FutureExt;
+use ipnetwork::Ipv4Network;
 use serde::Serialize;
 use tokio::{sync::mpsc, time::Duration};
 use utoipa::ToSchema;
@@ -113,6 +117,27 @@ enum Command {
     Reschedule,
 }
 
+/// Where sweeps find hosts.
+#[derive(Clone)]
+pub enum Source {
+    /// ARP requests on the configured interface.
+    Arp,
+    /// A made-up network, for UI tests. Sweeps run only at startup and on
+    /// request, not on a schedule.
+    #[cfg(feature = "fake-network")]
+    Fake(crate::fake::FakeNetwork),
+}
+
+impl Source {
+    fn periodic(&self) -> bool {
+        match self {
+            Self::Arp => true,
+            #[cfg(feature = "fake-network")]
+            Self::Fake(_) => false,
+        }
+    }
+}
+
 /// Handle to the scanner task; cheap to clone.
 #[derive(Clone)]
 pub struct Scanner {
@@ -141,11 +166,13 @@ impl Scanner {
         }
     }
 
-    /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled` is off.
+    /// Starts the scanner task, or returns a disabled scanner if `cfg.enabled`
+    /// is off (a fake network is swept either way).
     #[allow(clippy::too_many_arguments)]
     pub fn start(
         db: Db,
         cfg: ScanConfig,
+        source: Source,
         router: Option<Arc<dyn RouterIntegration>>,
         discovery: Discovery,
         live: Live,
@@ -155,7 +182,13 @@ impl Scanner {
         presence: Presence,
         health: Health,
     ) -> Self {
-        if !cfg.enabled {
+        #[cfg(feature = "fake-network")]
+        if let Source::Fake(_) = source {
+            tracing::warn!("sweeping a FAKE network (fake_network.enabled); for tests only");
+            health.ok("interface", "fake network (for tests)");
+            health.ok("arp", "fake network (for tests)");
+        }
+        if !cfg.enabled && matches!(source, Source::Arp) {
             tracing::info!("network scanning is disabled");
             health.off(
                 "arp",
@@ -188,6 +221,7 @@ impl Scanner {
         let ctx = Ctx {
             db,
             cfg,
+            source,
             router,
             discovery,
             status: scanner.status.clone(),
@@ -275,6 +309,7 @@ impl Discovery {
 struct Ctx {
     db: Db,
     cfg: ScanConfig,
+    source: Source,
     router: Option<Arc<dyn RouterIntegration>>,
     discovery: Discovery,
     status: Arc<RwLock<ScanStatus>>,
@@ -315,14 +350,19 @@ async fn run(ctx: Ctx, mut rx: mpsc::UnboundedReceiver<Command>) {
         })
         .await;
 
+        let periodic = ctx.source.periodic();
         let mut next = started + interval(db).await;
         loop {
             let next_at = Utc::now() + next.saturating_duration_since(Instant::now());
-            *ctx.due.lock().unwrap() = next_at + STALL_GRACE;
-            status.write().unwrap().next_scan_at = Some(next_at);
+            if periodic {
+                *ctx.due.lock().unwrap() = next_at + STALL_GRACE;
+                status.write().unwrap().next_scan_at = Some(next_at);
+            } else {
+                *ctx.due.lock().unwrap() = DateTime::<Utc>::MAX_UTC;
+            }
             live.notify(&[Topic::Scan]);
             tokio::select! {
-                _ = tokio::time::sleep_until(next.into()) => break,
+                _ = tokio::time::sleep_until(next.into()), if periodic => break,
                 cmd = rx.recv() => match cmd {
                     None => return, // all handles dropped: shutting down
                     Some(Command::ScanNow) => break,
@@ -437,47 +477,42 @@ async fn sweep_once(ctx: &Ctx) {
     }
 }
 
+/// What a sweep found, before it is recorded.
+struct Swept {
+    cidr: Ipv4Network,
+    /// This machine's MAC, normalized.
+    own_mac: String,
+    /// One per address: a MAC can hold several.
+    hosts: Vec<SeenHost>,
+    /// The router's answer, if there is a router and it answered.
+    snapshot: Option<RouterSnapshot>,
+}
+
 async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOutcome)> {
-    let Ctx {
-        db, cfg, status, ..
-    } = ctx;
-    let cfg = cfg.clone();
-    let target = match tokio::task::spawn_blocking(move || net::Target::resolve(&cfg)).await? {
-        Ok(t) => {
-            ctx.health.ok("interface", describe_target(&t));
-            t
-        }
-        Err(err) => {
-            ctx.health.failed("interface", format!("{err:#}"));
-            return Err(err);
+    let db = &ctx.db;
+    let Swept {
+        cidr,
+        own_mac,
+        mut hosts,
+        snapshot,
+    } = match &ctx.source {
+        Source::Arp => arp_sweep(ctx).await?,
+        #[cfg(feature = "fake-network")]
+        Source::Fake(fake) => {
+            let found = fake.sweep();
+            {
+                let mut s = ctx.status.write().unwrap();
+                s.interface = Some("fake0".into());
+                s.cidr = Some(found.cidr.to_string());
+            }
+            Swept {
+                cidr: found.cidr,
+                own_mac: found.own_mac,
+                hosts: found.hosts,
+                snapshot: poll_router(ctx).await,
+            }
         }
     };
-    {
-        let mut s = status.write().unwrap();
-        s.interface = Some(target.interface.name.clone());
-        s.cidr = Some(target.cidr.to_string());
-    }
-    let cidr = target.cidr;
-    let own_mac = target.mac.to_string().to_ascii_lowercase();
-    let listener = listener(ctx, target).await?;
-    // The router is asked while the ARP sweep runs.
-    let (found, snapshot) = tokio::join!(
-        tokio::task::spawn_blocking(move || listener.sweep(&arp::SweepOptions::default())),
-        poll_router(ctx),
-    );
-    let found = found??;
-
-    // One per address: a MAC can hold several.
-    let mut hosts: Vec<SeenHost> = found
-        .into_iter()
-        .flat_map(|(mac, ips)| {
-            let mac = mac.to_string().to_ascii_lowercase();
-            ips.into_iter().map(move |ip| SeenHost {
-                mac: mac.clone(),
-                ip: ip.to_string(),
-            })
-        })
-        .collect();
     if let Some(snapshot) = &snapshot {
         // Online router clients count as seen; the ARP answer wins for the
         // IP. Clients outside the swept subnet (e.g. a guest network) are
@@ -565,6 +600,51 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         }
     }
     Ok((hosts.len() as u32, outcome))
+}
+
+/// Sweeps the configured interface with ARP, polling the router meanwhile.
+async fn arp_sweep(ctx: &Ctx) -> anyhow::Result<Swept> {
+    let cfg = ctx.cfg.clone();
+    let target = match tokio::task::spawn_blocking(move || net::Target::resolve(&cfg)).await? {
+        Ok(t) => {
+            ctx.health.ok("interface", describe_target(&t));
+            t
+        }
+        Err(err) => {
+            ctx.health.failed("interface", format!("{err:#}"));
+            return Err(err);
+        }
+    };
+    {
+        let mut s = ctx.status.write().unwrap();
+        s.interface = Some(target.interface.name.clone());
+        s.cidr = Some(target.cidr.to_string());
+    }
+    let cidr = target.cidr;
+    let own_mac = target.mac.to_string().to_ascii_lowercase();
+    let listener = listener(ctx, target).await?;
+    // The router is asked while the ARP sweep runs.
+    let (found, snapshot) = tokio::join!(
+        tokio::task::spawn_blocking(move || listener.sweep(&arp::SweepOptions::default())),
+        poll_router(ctx),
+    );
+    let found = found??;
+    let hosts = found
+        .into_iter()
+        .flat_map(|(mac, ips)| {
+            let mac = mac.to_string().to_ascii_lowercase();
+            ips.into_iter().map(move |ip| SeenHost {
+                mac: mac.clone(),
+                ip: ip.to_string(),
+            })
+        })
+        .collect();
+    Ok(Swept {
+        cidr,
+        own_mac,
+        hosts,
+        snapshot,
+    })
 }
 
 /// Records a router poll: names, static IP flags, links and details.

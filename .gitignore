@@ -11,3 +11,7 @@ frontend/dist/
 
 # Local settings for scripts/run-dev.sh (may hold passwords)
 .env
+
+# Playwright (frontend/e2e)
+test-results/
+playwright-report/
