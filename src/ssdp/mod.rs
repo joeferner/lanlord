@@ -137,7 +137,7 @@ async fn run(
         tokio::select! {
             res = recv(listener.as_ref(), &mut buf) => match res {
                 Ok((len, from)) => {
-                    if cidr.contains(from)
+                    if crate::scan::net::is_host(cidr, from)
                         && let Some(a) = message::parse(from, &buf[..len])
                     {
                         metrics.record_ssdp_announcement();
@@ -218,7 +218,7 @@ async fn search(
         let std::net::SocketAddr::V4(from) = from else {
             continue;
         };
-        if cidr.contains(*from.ip())
+        if crate::scan::net::is_host(cidr, *from.ip())
             && let Some(a) = message::parse(*from.ip(), &buf[..len])
         {
             answers += 1;

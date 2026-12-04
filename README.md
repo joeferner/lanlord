@@ -202,6 +202,9 @@ listening and counts the traffic devices send anyway as a sighting:
 - **mDNS and SSDP**: any announcement or answer, matched by the sender's address (resolved with an ARP request). They
   never change a device's address.
 
+Senders are only taken from the scanned subnet, and never at its network or broadcast address: some devices answer
+ARP from the broadcast address, and devices from other subnets can share the segment. This applies to sweeps too.
+
 A sighting does what a sweep finding the device does: it resets the missed-sweep count, updates last seen and brings
 an offline device back online at once. New devices and devices coming back are recorded as events and trigger the
 same alerts and probes as a sweep. Repeat sightings of a device that is already online are written at most once a

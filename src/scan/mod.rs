@@ -396,7 +396,7 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
                 .flatten()
                 .filter(|c| c.online && !arp_macs.contains(&c.mac))
                 .filter_map(|c| {
-                    let ip = c.ip.filter(|ip| cidr.contains(*ip))?;
+                    let ip = c.ip.filter(|ip| net::is_host(cidr, *ip))?;
                     Some(SeenHost {
                         mac: c.mac.clone(),
                         ip: ip.to_string(),
@@ -415,7 +415,7 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
                 db.stored_ips(&missing)
                     .await?
                     .into_iter()
-                    .filter(|(_, ip)| ip.parse().is_ok_and(|ip| cidr.contains(ip)))
+                    .filter(|(_, ip)| ip.parse().is_ok_and(|ip| net::is_host(cidr, ip)))
                     .map(|(mac, ip)| SeenHost { mac, ip }),
             );
         }
