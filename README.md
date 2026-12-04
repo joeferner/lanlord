@@ -163,7 +163,9 @@ lanlord can read your router's client list and DHCP reservations on every sweep 
 
 - counts clients the router reports online as seen, so devices that ignore ARP requests (sleeping phones) stay online,
 - names devices after the router's client names, and the Deco units themselves `Deco <unit name>` (e.g. `Deco
-  Basement`), unless you named the device yourself (clearing your name brings the router's back),
+  Basement`), unless you named the device yourself (clearing your name brings the router's back). The Deco gives
+  some clients that send no host name another client's name; a router name that another device sends as its own host
+  name, or that the router gives to several devices, is not used,
 - ticks **Static IP** for devices with a DHCP address reservation, unless you set that box yourself (**Follow the
   router** in the edit panel hands it back),
 - fills in **Connected to** for Wi-Fi clients with the Deco unit they are on (see [Connected to](#connected-to)),
@@ -229,7 +231,9 @@ Macs, iPhones, Google and Nest speakers, Chromecasts, AirPlay TVs and speakers, 
 announce their host names and services over mDNS. lanlord listens on UDP port 5353 (shared with Avahi and other mDNS
 software on the host) and asks at startup and after every sweep: which service types there are, which devices offer
 them, and each online device's host name (reverse lookup of its address). Records are matched to devices by the
-address their host name resolves to, so a sleep proxy answering for a sleeping Mac does not get the Mac's name.
+address their host name resolves to, so a sleep proxy answering for a sleeping Mac does not get the Mac's name. An
+address from an earlier packet counts only for a few seconds, since addresses move; after that, a service belongs to
+the device that sent it, or is skipped if a sleep proxy sent it.
 
 The best name a device announces names devices you have not named, after the router's name and before UPnP: the name
 set in the Google Home app, then AirPlay and other service names (`Living Room`), printer names, then the host name
@@ -255,7 +259,9 @@ seen. Turn it off in Settings (`dhcp_enabled`).
 
 Everything above comes from listening or from the router. Active probes ask a device directly what it runs (open
 ports and services, operating system, model). They run from their own queue, one device at a time with a short pause
-between devices and a 5-minute limit per probe, so they never hold up the presence sweep. A device is probed once when
+between devices and a 5-minute limit per probe, so they never hold up the presence sweep. Before probing, lanlord
+checks with an ARP request that the device still holds the address it was last seen at; if another device (or nothing)
+answers there, nothing is sent, and the run is recorded as failed with the reason. A device is probed once when
 the sweep first sees it, and again when you press **Rescan** on its page (`POST /api/v1/devices/{id}/rescan`).
 After each sweep, online devices that a probe has never run against (devices from before probing existed, or from
 before a probe was added) are queued too; a failed run counts, so they are not retried every sweep.
