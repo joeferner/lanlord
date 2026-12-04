@@ -829,7 +829,9 @@
                 "offline",
                 "ip_change",
                 "merged",
-                "dhcp_server"
+                "dhcp_server",
+                "port_opened",
+                "port_closed"
               ]
             }
           },
@@ -1282,7 +1284,9 @@
                 "offline",
                 "ip_change",
                 "merged",
-                "dhcp_server"
+                "dhcp_server",
+                "port_opened",
+                "port_closed"
               ]
             }
           },
@@ -1977,6 +1981,7 @@
           "watched_devices",
           "dhcp_servers",
           "ip_changes",
+          "open_ports",
           "created_at",
           "updated_at"
         ],
@@ -2015,6 +2020,10 @@
           "new_devices": {
             "type": "boolean",
             "description": "Gets new-device alerts."
+          },
+          "open_ports": {
+            "type": "boolean",
+            "description": "Gets alerts when a probe finds ports newly open on a device."
           },
           "topic": {
             "type": [
@@ -2193,6 +2202,9 @@
             "example": "Phone"
           },
           "new_devices": {
+            "type": "boolean"
+          },
+          "open_ports": {
             "type": "boolean"
           },
           "token": {
@@ -2631,7 +2643,7 @@
               "string",
               "null"
             ],
-            "description": "Only for `merged`: the name and MACs of the device merged into this one."
+            "description": "For `merged`: the name and MACs of the device merged into this one;\nfor `dhcp_server`: what it did; for `port_opened` and `port_closed`:\nthe port and its service."
           },
           "device_id": {
             "type": "integer",
@@ -2906,7 +2918,9 @@
           "offline",
           "ip_change",
           "merged",
-          "dhcp_server"
+          "dhcp_server",
+          "port_opened",
+          "port_closed"
         ]
       },
       "EventPage": {
@@ -3913,6 +3927,7 @@
           "dhcp_trusted_servers",
           "passive_presence_enabled",
           "disabled_probes",
+          "probe_refresh_hours",
           "local_domains"
         ],
         "properties": {
@@ -3959,7 +3974,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Active probes that are turned off, by name (`nmap`, `snmp`). The\nothers probe each device once when it is first seen (or, for a probe\nturned on later, after the next sweep), and when someone asks for a\nrescan. nmap is off by default: port scans are noisy. With every probe off, rescans only read UPnP\ndescriptions again. Names of probes this server does not have are\nkept as they are.",
+            "description": "Active probes that are turned off, by name (`nmap`, `snmp`). The\nothers probe each device when it is first seen (or, for a probe\nturned on later, after the next sweep), again every\n`probe_refresh_hours`, and when someone asks for a rescan. nmap is\noff by default: port scans are noisy. With every probe off, rescans only read UPnP\ndescriptions again. Names of probes this server does not have are\nkept as they are.",
             "example": [
               "nmap"
             ]
@@ -3997,6 +4012,14 @@
           "passive_presence_enabled": {
             "type": "boolean",
             "description": "Count traffic between sweeps as a sign that a device is there: ARP\npackets, DHCP messages, mDNS and SSDP announcements. A sighting resets\nthe device's missed sweeps and brings it back online at once; ARP also\nadds new devices before the next sweep. DHCP, mDNS and SSDP sightings\nalso need their own setting on."
+          },
+          "probe_refresh_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Hours after which an online device is probed again, so that what\nchanged (ports opened or closed, a new OS version) shows. 0 probes a\ndevice only when it is first seen and on rescans.",
+            "example": 24,
+            "maximum": 8760,
+            "minimum": 0
           },
           "retention_days": {
             "type": "integer",
@@ -4147,6 +4170,12 @@
             ]
           },
           "new_devices": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "open_ports": {
             "type": [
               "boolean",
               "null"
@@ -4387,6 +4416,15 @@
               "boolean",
               "null"
             ]
+          },
+          "probe_refresh_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 8760,
+            "minimum": 0
           },
           "retention_days": {
             "type": [

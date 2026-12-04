@@ -420,7 +420,8 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 5,
                "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": [],
-               "passive_presence_enabled": true, "disabled_probes": ["nmap"], "local_domains": []})
+               "passive_presence_enabled": true, "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
+               "local_domains": []})
     );
 
     let (s, settings) = call(
@@ -432,7 +433,7 @@ async fn settings_api() {
                     "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0,
                     "alert_new_device_wait_minutes": 0,
                     "dhcp_trusted_servers": ["192.168.1.2", " 192.168.1.1 ", "192.168.1.2"],
-                    "disabled_probes": ["snmp", "nmap", "snmp"]}),
+                    "disabled_probes": ["snmp", "nmap", "snmp"], "probe_refresh_hours": 0}),
         ),
     )
     .await;
@@ -444,7 +445,8 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 0,
                "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
-               "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"], "local_domains": []})
+               "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
+               "local_domains": []})
     );
 
     for body in [
@@ -457,6 +459,7 @@ async fn settings_api() {
         json!({"nope": 1}),
         json!({"disabled_probes": [""]}),
         json!({"disabled_probes": "nmap"}),
+        json!({"probe_refresh_hours": 8761}),
         json!({"local_domains": ["has space"]}),
         json!({"local_domains": "lan"}),
     ] {

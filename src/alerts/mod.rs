@@ -25,6 +25,11 @@
 //!   between checks are one alert, from the first address to the last; none
 //!   if it is back where it was. Changes recorded before lanlord started
 //!   are not sent.
+//! - **New open ports**: an active probe found ports open on a device that
+//!   its previous run did not (`port_opened` events, see
+//!   [`Db::record_probe_result`]). One alert per device for the ports found
+//!   together. Ports that closed are recorded but not alerted on. Ports
+//!   found before lanlord started are not sent.
 //!
 //! Whether a down alert was sent is stored on the device, so a restart
 //! neither repeats it nor loses the up alert. The check runs after every
@@ -41,7 +46,7 @@ use tokio::sync::mpsc;
 pub use notifiers::{ChannelKind, Notifier};
 
 use crate::{
-    db::{AlertChannelRow, Db, Device, StaticIpChange},
+    db::{AlertChannelRow, Db, Device, PortOpened, StaticIpChange},
     mac,
     metrics::Metrics,
     oui::Oui,
@@ -57,10 +62,10 @@ pub const MIN_NEW_DEVICE_WAIT: chrono::Duration = chrono::Duration::minutes(1);
 const MAX_SINGLE_NEW: usize = 3;
 /// Devices listed by name in a summary.
 const MAX_LISTED: usize = 10;
-/// How far back each check looks for address changes. Rather than a cursor
-/// on event IDs: a transaction can commit after a later one (Postgres), and
-/// a sweep's events carry the time the sweep started.
-const IP_CHANGE_LOOKBACK: chrono::Duration = chrono::Duration::minutes(15);
+/// How far back each check looks for address changes and opened ports.
+/// Rather than a cursor on event IDs: a transaction can commit after a later
+/// one (Postgres), and a sweep's events carry the time the sweep started.
+const EVENT_LOOKBACK: chrono::Duration = chrono::Duration::minutes(15);
 
 /// An alert, ready to send.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +91,7 @@ enum Route {
     WatchedDevices,
     DhcpServers,
     IpChanges,
+    OpenPorts,
 }
 
 /// A DHCP server that is not trusted, seen serving a client.
@@ -218,15 +224,15 @@ impl Dispatcher {
     /// since the last call. The first call only notes what is there.
     pub async fn ip_changes(
         &self,
-        watch: &mut IpChangeWatch,
+        watch: &mut EventWatch,
         now: DateTime<Utc>,
     ) -> anyhow::Result<()> {
         let events = self
             .db
-            .static_ip_changes_since(now - IP_CHANGE_LOOKBACK)
+            .static_ip_changes_since(now - EVENT_LOOKBACK)
             .await?;
         let mut moves = Vec::new();
-        for m in moves_of(&watch.take_new(&events)) {
+        for m in moves_of(&watch.take_new(&events, |e| e.id)) {
             if let Some(d) = self.device(m.device_id).await? {
                 moves.push((d, m));
             }
@@ -238,6 +244,32 @@ impl Dispatcher {
         }
         for (d, m) in &moves {
             self.deliver(Route::IpChanges, &ip_change_message(d, m))
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Sends alerts for ports found newly open since the last call, one per
+    /// device. The first call only notes what is there.
+    pub async fn open_ports(
+        &self,
+        watch: &mut EventWatch,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        let events = self.db.ports_opened_since(now - EVENT_LOOKBACK).await?;
+        let mut opened: Vec<(Device, Vec<String>)> = Vec::new();
+        for (device_id, ports) in ports_by_device(&watch.take_new(&events, |e| e.id)) {
+            if let Some(d) = self.device(device_id).await? {
+                opened.push((d, ports));
+            }
+        }
+        if opened.len() > MAX_SINGLE_NEW {
+            return self
+                .deliver(Route::OpenPorts, &open_ports_summary(&opened))
+                .await;
+        }
+        for (d, ports) in &opened {
+            self.deliver(Route::OpenPorts, &open_ports_message(d, ports))
                 .await?;
         }
         Ok(())
@@ -271,6 +303,7 @@ impl Dispatcher {
                         Route::WatchedDevices => c.watched_devices,
                         Route::DhcpServers => c.dhcp_servers,
                         Route::IpChanges => c.ip_changes,
+                        Route::OpenPorts => c.open_ports,
                     }
             })
             .collect();
@@ -346,31 +379,44 @@ impl PendingNew {
     }
 }
 
-/// Which address changes [`Dispatcher::ip_changes`] has dealt with.
+/// Which events an alert that reads them ([`Dispatcher::ip_changes`],
+/// [`Dispatcher::open_ports`]) has dealt with. One per alert.
 #[derive(Debug, Default)]
-pub struct IpChangeWatch {
+pub struct EventWatch {
     /// Events seen in the look-back window.
     seen: HashSet<i64>,
     /// The first look happened.
     primed: bool,
 }
 
-impl IpChangeWatch {
+impl EventWatch {
     /// The events not seen before, of those in the window now. The first
     /// call returns none: those happened before lanlord started.
-    fn take_new<'a>(&mut self, events: &'a [StaticIpChange]) -> Vec<&'a StaticIpChange> {
+    fn take_new<'a, T>(&mut self, events: &'a [T], id: impl Fn(&T) -> i64) -> Vec<&'a T> {
         let new = if self.primed {
             events
                 .iter()
-                .filter(|e| !self.seen.contains(&e.id))
+                .filter(|e| !self.seen.contains(&id(e)))
                 .collect()
         } else {
             Vec::new()
         };
         self.primed = true;
-        self.seen = events.iter().map(|e| e.id).collect();
+        self.seen = events.iter().map(id).collect();
         new
     }
+}
+
+/// The ports each device opened, in order of each device's first.
+fn ports_by_device(events: &[&PortOpened]) -> Vec<(i64, Vec<String>)> {
+    let mut out: Vec<(i64, Vec<String>)> = Vec::new();
+    for e in events {
+        match out.iter_mut().find(|(id, _)| *id == e.device_id) {
+            Some((_, ports)) => ports.push(e.detail.clone()),
+            None => out.push((e.device_id, vec![e.detail.clone()])),
+        }
+    }
+    out
 }
 
 /// A device's address changes between two checks, taken together.
@@ -462,7 +508,8 @@ async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Comm
     let mut tick = tokio::time::interval(CHECK_INTERVAL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut pending = PendingNew::default();
-    let mut ip_watch = IpChangeWatch::default();
+    let mut ip_watch = EventWatch::default();
+    let mut port_watch = EventWatch::default();
     loop {
         tokio::select! {
             _ = tick.tick() => {}
@@ -498,6 +545,9 @@ async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Comm
         }
         if let Err(err) = d.ip_changes(&mut ip_watch, Utc::now()).await {
             tracing::warn!("IP change alerts failed: {err:#}");
+        }
+        if let Err(err) = d.open_ports(&mut port_watch, Utc::now()).await {
+            tracing::warn!("open port alerts failed: {err:#}");
         }
     }
 }
@@ -665,6 +715,44 @@ fn ip_changes_summary(moves: &[(Device, IpMove)]) -> Message {
     }
 }
 
+fn open_ports_message(d: &Device, ports: &[String]) -> Message {
+    let title = match ports {
+        [port] => format!("{}: new open port {port}", label(d)),
+        _ => format!("{}: {} new open ports", label(d), ports.len()),
+    };
+    let mut lines: Vec<String> = ports.iter().take(MAX_LISTED).cloned().collect();
+    if ports.len() > MAX_LISTED {
+        lines.push(format!("…and {} more", ports.len() - MAX_LISTED));
+    }
+    Message {
+        title,
+        body: format!(
+            "{}\nA service started, or something new is listening.\n{}",
+            lines.join("\n"),
+            details(d)
+        ),
+        priority: Priority::Default,
+        tags: vec!["warning"],
+    }
+}
+
+fn open_ports_summary(opened: &[(Device, Vec<String>)]) -> Message {
+    let mut lines: Vec<String> = opened
+        .iter()
+        .take(MAX_LISTED)
+        .map(|(d, ports)| format!("{}: {}", label(d), ports.join(", ")))
+        .collect();
+    if opened.len() > MAX_LISTED {
+        lines.push(format!("…and {} more", opened.len() - MAX_LISTED));
+    }
+    Message {
+        title: format!("New open ports on {} devices", opened.len()),
+        body: lines.join("\n"),
+        priority: Priority::Default,
+        tags: vec!["warning"],
+    }
+}
+
 /// "5 minutes", "3 hours", "2 days".
 fn ago(d: chrono::Duration) -> String {
     let minutes = d.num_minutes().max(0);
@@ -704,9 +792,12 @@ mod tests {
 
     #[test]
     fn ip_changes_are_sent_once_and_taken_together() {
-        let mut watch = IpChangeWatch::default();
+        let mut watch = EventWatch::default();
         let before = [change(1, 7, ".2", ".3")];
-        assert!(watch.take_new(&before).is_empty(), "before the start");
+        assert!(
+            watch.take_new(&before, |e| e.id).is_empty(),
+            "before the start"
+        );
 
         let window = [
             change(1, 7, ".2", ".3"),
@@ -715,7 +806,7 @@ mod tests {
             change(4, 8, ".11", ".12"),
             change(5, 9, ".21", ".20"),
         ];
-        let new = watch.take_new(&window);
+        let new = watch.take_new(&window, |e| e.id);
         assert_eq!(new.len(), 4);
         assert_eq!(
             moves_of(&new),
@@ -726,10 +817,10 @@ mod tests {
             }],
             "device 9 is back where it was"
         );
-        assert!(watch.take_new(&window).is_empty(), "sent once");
+        assert!(watch.take_new(&window, |e| e.id).is_empty(), "sent once");
         // Event 1 left the window; event 6 is new.
         let later = [change(4, 8, ".11", ".12"), change(6, 7, ".3", ".4")];
-        assert_eq!(watch.take_new(&later).len(), 1);
+        assert_eq!(watch.take_new(&later, |e| e.id).len(), 1);
     }
 
     #[test]

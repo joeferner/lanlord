@@ -759,6 +759,8 @@ export interface components {
             name: string;
             /** @description Gets new-device alerts. */
             new_devices: boolean;
+            /** @description Gets alerts when a probe finds ports newly open on a device. */
+            open_ports: boolean;
             /**
              * @description ntfy topic; `null` for Gotify.
              * @example lanlord-alerts
@@ -842,6 +844,7 @@ export interface components {
             /** @example Phone */
             name: string;
             new_devices?: boolean;
+            open_ports?: boolean;
             /** @description ntfy access token (optional) or Gotify application token (required). */
             token?: string | null;
             /**
@@ -1033,7 +1036,11 @@ export interface components {
         DeviceEvent: {
             /** Format: date-time */
             at: string;
-            /** @description Only for `merged`: the name and MACs of the device merged into this one. */
+            /**
+             * @description For `merged`: the name and MACs of the device merged into this one;
+             *     for `dhcp_server`: what it did; for `port_opened` and `port_closed`:
+             *     the port and its service.
+             */
             detail?: string | null;
             /** Format: int64 */
             device_id: number;
@@ -1155,7 +1162,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventKind: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server";
+        EventKind: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server" | "port_opened" | "port_closed";
         /** @description A page of events, newest first. */
         EventPage: {
             events: components["schemas"]["DeviceEvent"][];
@@ -1602,9 +1609,10 @@ export interface components {
             dhcp_trusted_servers: string[];
             /**
              * @description Active probes that are turned off, by name (`nmap`, `snmp`). The
-             *     others probe each device once when it is first seen (or, for a probe
-             *     turned on later, after the next sweep), and when someone asks for a
-             *     rescan. nmap is off by default: port scans are noisy. With every probe off, rescans only read UPnP
+             *     others probe each device when it is first seen (or, for a probe
+             *     turned on later, after the next sweep), again every
+             *     `probe_refresh_hours`, and when someone asks for a rescan. nmap is
+             *     off by default: port scans are noisy. With every probe off, rescans only read UPnP
              *     descriptions again. Names of probes this server does not have are
              *     kept as they are.
              * @example [
@@ -1650,6 +1658,14 @@ export interface components {
              *     also need their own setting on.
              */
             passive_presence_enabled: boolean;
+            /**
+             * Format: int32
+             * @description Hours after which an online device is probed again, so that what
+             *     changed (ports opened or closed, a new OS version) shows. 0 probes a
+             *     device only when it is first seen and on rescans.
+             * @example 24
+             */
+            probe_refresh_hours: number;
             /**
              * Format: int32
              * @description Days of device history (events) to keep.
@@ -1717,6 +1733,7 @@ export interface components {
             kind?: components["schemas"]["ChannelKind"] | null;
             name?: string | null;
             new_devices?: boolean | null;
+            open_ports?: boolean | null;
             /** @description Omit to keep the stored token; `null` or `""` removes it. */
             token?: string | null;
             topic?: string | null;
@@ -1814,6 +1831,8 @@ export interface components {
             /** Format: int32 */
             offline_after_sweeps?: number | null;
             passive_presence_enabled?: boolean | null;
+            /** Format: int32 */
+            probe_refresh_hours?: number | null;
             /** Format: int32 */
             retention_days?: number | null;
             /** Format: int32 */
@@ -2428,7 +2447,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only events of this kind. */
-                kind?: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server";
+                kind?: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server" | "port_opened" | "port_closed";
                 /** @description Only events at or after this time (RFC 3339). */
                 since?: string;
                 /** @description Cursor from `next_before` of the previous page. */
@@ -2738,7 +2757,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only events of this kind. */
-                kind?: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server";
+                kind?: "new" | "online" | "offline" | "ip_change" | "merged" | "dhcp_server" | "port_opened" | "port_closed";
                 /** @description Only events at or after this time (RFC 3339). */
                 since?: string;
                 /** @description Cursor from `next_before` of the previous page. */

@@ -53,6 +53,8 @@ pub struct AlertChannel {
     pub dhcp_servers: bool,
     /// Gets alerts when a device with a static IP changes address.
     pub ip_changes: bool,
+    /// Gets alerts when a probe finds ports newly open on a device.
+    pub open_ports: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -76,6 +78,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             watched_devices: row.watched_devices,
             dhcp_servers: row.dhcp_servers,
             ip_changes: row.ip_changes,
+            open_ports: row.open_ports,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -106,6 +109,8 @@ pub struct CreateAlertChannel {
     dhcp_servers: bool,
     #[serde(default = "default_true")]
     ip_changes: bool,
+    #[serde(default = "default_true")]
+    open_ports: bool,
 }
 
 fn default_true() -> bool {
@@ -131,6 +136,7 @@ pub struct UpdateAlertChannel {
     watched_devices: Option<bool>,
     dhcp_servers: Option<bool>,
     ip_changes: Option<bool>,
+    open_ports: Option<bool>,
 }
 
 /// A channel to try before saving it.
@@ -240,6 +246,7 @@ async fn create_channel(
         watched_devices: req.watched_devices,
         dhcp_servers: req.dhcp_servers,
         ip_changes: req.ip_changes,
+        open_ports: req.open_ports,
     })?;
     let row = db.create_alert_channel(&fields).await?;
     Ok((StatusCode::CREATED, Json(row.try_into()?)))
@@ -297,6 +304,9 @@ async fn update_channel(
     }
     if let Some(v) = req.ip_changes {
         f.ip_changes = v;
+    }
+    if let Some(v) = req.open_ports {
+        f.open_ports = v;
     }
     let f = validate(f)?;
     let row = db
@@ -402,6 +412,7 @@ async fn test_unsaved_channel(
         watched_devices: true,
         dhcp_servers: true,
         ip_changes: true,
+        open_ports: true,
     })?;
     let now = Utc::now();
     let channel = AlertChannelRow {
@@ -416,6 +427,7 @@ async fn test_unsaved_channel(
         watched_devices: true,
         dhcp_servers: true,
         ip_changes: true,
+        open_ports: true,
         created_at: now,
         updated_at: now,
     };

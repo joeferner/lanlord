@@ -59,13 +59,19 @@ pub struct Settings {
     /// also need their own setting on.
     pub passive_presence_enabled: bool,
     /// Active probes that are turned off, by name (`nmap`, `snmp`). The
-    /// others probe each device once when it is first seen (or, for a probe
-    /// turned on later, after the next sweep), and when someone asks for a
-    /// rescan. nmap is off by default: port scans are noisy. With every probe off, rescans only read UPnP
+    /// others probe each device when it is first seen (or, for a probe
+    /// turned on later, after the next sweep), again every
+    /// `probe_refresh_hours`, and when someone asks for a rescan. nmap is
+    /// off by default: port scans are noisy. With every probe off, rescans only read UPnP
     /// descriptions again. Names of probes this server does not have are
     /// kept as they are.
     #[schema(example = json!(["nmap"]))]
     pub disabled_probes: Vec<String>,
+    /// Hours after which an online device is probed again, so that what
+    /// changed (ports opened or closed, a new OS version) shows. 0 probes a
+    /// device only when it is first seen and on rescans.
+    #[schema(example = 24, minimum = 0, maximum = 8760)]
+    pub probe_refresh_hours: u32,
     /// Domains removed from the end of automatic device names
     /// (`pi.ferner.home` names the device `pi`), besides the built-in ones
     /// (`lan`, `local`, `home.arpa`, `fritz.box`, ...) and the search domains
@@ -92,6 +98,7 @@ impl Default for Settings {
             dhcp_trusted_servers: Vec::new(),
             passive_presence_enabled: true,
             disabled_probes: vec!["nmap".into()],
+            probe_refresh_hours: 24,
             local_domains: Vec::new(),
         }
     }
@@ -116,6 +123,16 @@ impl Settings {
         }
     }
 
+    /// Probe results from before this time are due to be refreshed; `None`
+    /// if results are never refreshed.
+    pub fn probe_stale_before(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        (self.probe_refresh_hours > 0)
+            .then(|| now - chrono::Duration::hours(i64::from(self.probe_refresh_hours)))
+    }
+
     /// Whether the probe of this name is turned on.
     pub fn probe_enabled(&self, name: &str) -> bool {
         !self.disabled_probes.iter().any(|p| p == name)
@@ -126,6 +143,8 @@ impl Settings {
     pub const RETENTION_RANGE: std::ops::RangeInclusive<u32> = 1..=3650;
     pub const FORGET_RANGE: std::ops::RangeInclusive<u32> = 0..=3650;
     pub const NEW_DEVICE_WAIT_RANGE: std::ops::RangeInclusive<u32> = 0..=60;
+    /// Up to a year.
+    pub const PROBE_REFRESH_RANGE: std::ops::RangeInclusive<u32> = 0..=8760;
     /// Up to a week; also the range of the per-device override.
     pub const GRACE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
 
@@ -171,6 +190,11 @@ impl Settings {
             "alert_down_grace_minutes",
             self.alert_down_grace_minutes,
             &Self::GRACE_RANGE,
+        )?;
+        check(
+            "probe_refresh_hours",
+            self.probe_refresh_hours,
+            &Self::PROBE_REFRESH_RANGE,
         )?;
         if self.dhcp_trusted_servers.len() > 16
             || self

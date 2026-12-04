@@ -10,9 +10,12 @@
 //! sweep, online devices that have no result yet for some probe (devices
 //! from before probing existed, or from before a probe was added) are
 //! queued as well, so each device is probed at least once without a rescan.
-//! Such a job runs only the probes the device has no result for, so adding
-//! a probe does not run the others again on every device. A failed run
-//! counts as a result. Rescans go to the front of the queue
+//! So are online devices whose results are older than the
+//! `probe_refresh_hours` setting, behind everything else, so that changes
+//! show (a port opened, see [`crate::db::Db::record_probe_result`]). Such
+//! jobs run only the probes that are due (no result, or an old one), so
+//! adding a probe does not run the others again on every device. A failed
+//! run counts as a result. Rescans go to the front of the queue
 //! and also fetch the device's UPnP descriptions again. A device is queued
 //! at most once. The latest result of each probe is stored per device with
 //! its raw output. The `disabled_probes` setting turns probes off one by
@@ -207,8 +210,11 @@ pub enum ProbeState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Trigger {
     /// First seen by the sweep, or missing a probe's result: the probes it
-    /// has no result for.
+    /// has no result for (or an old one).
     NewDevice,
+    /// Results older than `probe_refresh_hours`: the probes that are due,
+    /// as for `NewDevice`. Behind everything else.
+    Refresh,
     /// Asked for: probes and a fresh UPnP description fetch.
     Rescan,
 }
@@ -412,8 +418,19 @@ impl Prober {
     }
 
     /// Queues devices for their first probe (new, or never probed),
-    /// behind what is waiting. Devices already waiting are skipped.
+    /// behind what is waiting except refreshes. Devices already waiting are
+    /// skipped.
     pub fn new_devices(&self, ids: &[i64]) {
+        self.enqueue(ids, Trigger::NewDevice);
+    }
+
+    /// Queues devices whose results are old, behind everything. Devices
+    /// already waiting are skipped.
+    pub fn refresh(&self, ids: &[i64]) {
+        self.enqueue(ids, Trigger::Refresh);
+    }
+
+    fn enqueue(&self, ids: &[i64], trigger: Trigger) {
         let Some(shared) = &self.shared else { return };
         if self.usable().next().is_none() || ids.is_empty() {
             return;
@@ -428,10 +445,18 @@ impl Prober {
                 dropped += 1;
                 continue;
             }
-            q.jobs.push_back(Job {
-                device_id,
-                trigger: Trigger::NewDevice,
-            });
+            let job = Job { device_id, trigger };
+            match trigger {
+                Trigger::NewDevice => {
+                    let pos = q
+                        .jobs
+                        .iter()
+                        .position(|j| j.trigger == Trigger::Refresh)
+                        .unwrap_or(q.jobs.len());
+                    q.jobs.insert(pos, job);
+                }
+                _ => q.jobs.push_back(job),
+            }
         }
         if dropped > 0 {
             tracing::warn!("probe queue is full: {dropped} devices are not probed for now");
@@ -441,9 +466,10 @@ impl Prober {
 
     /// Queues online devices that some probe that is turned on has never
     /// run against: devices from before probing existed, or from before a
-    /// probe was added or turned on. Called after every sweep. Only probes
-    /// that are turned on count, so devices are not queued for nothing
-    /// every sweep.
+    /// probe was added or turned on. Then, behind everything, online devices
+    /// whose result of such a probe is older than `probe_refresh_hours`.
+    /// Called after every sweep. Only probes that are turned on count, so
+    /// devices are not queued for nothing every sweep.
     pub async fn queue_unprobed(&self, db: &Db) {
         if self.shared.is_none() || self.usable().next().is_none() {
             return;
@@ -451,16 +477,26 @@ impl Prober {
         let result = async {
             let settings = db.settings().await?;
             let probes = self.enabled_probe_names(&settings);
-            db.devices_missing_probes(&probes).await
+            let missing = db.devices_missing_probes(&probes).await?;
+            let stale = match settings.probe_stale_before(Utc::now()) {
+                Some(before) => db.devices_with_stale_probes(&probes, before).await?,
+                None => Vec::new(),
+            };
+            Ok::<_, sqlx::Error>((missing, stale))
         }
         .await;
         match result {
-            Ok(ids) if !ids.is_empty() => {
-                tracing::debug!("{} devices not probed yet: queued", ids.len());
-                self.new_devices(&ids);
+            Ok((missing, stale)) => {
+                if !missing.is_empty() {
+                    tracing::debug!("{} devices not probed yet: queued", missing.len());
+                    self.new_devices(&missing);
+                }
+                if !stale.is_empty() {
+                    tracing::debug!("{} devices due to be probed again: queued", stale.len());
+                    self.refresh(&stale);
+                }
             }
-            Ok(_) => {}
-            Err(err) => tracing::warn!("cannot list devices not probed yet: {err}"),
+            Err(err) => tracing::warn!("cannot list devices to probe: {err}"),
         }
     }
 
@@ -474,11 +510,11 @@ impl Prober {
         if let Some(pos) = q.jobs.iter().position(|j| j.device_id == device_id) {
             q.jobs.remove(pos);
         }
-        // Behind earlier rescans, ahead of new devices.
+        // Behind earlier rescans, ahead of new devices and refreshes.
         let pos = q
             .jobs
             .iter()
-            .position(|j| j.trigger == Trigger::NewDevice)
+            .position(|j| j.trigger != Trigger::Rescan)
             .unwrap_or(q.jobs.len());
         q.jobs.insert(
             pos,
@@ -588,9 +624,14 @@ impl Worker {
             ip,
             macs: device.macs.clone(),
         };
+        // Probes with a recent enough result are not due (a rescan may have
+        // run them since this job was queued).
         let done = match job.trigger {
             Trigger::Rescan => Vec::new(),
-            Trigger::NewDevice => self.db.probes_run(device.id).await?,
+            Trigger::NewDevice | Trigger::Refresh => {
+                let since = settings.probe_stale_before(Utc::now());
+                self.db.probes_run(device.id, since).await?
+            }
         };
         let probes: Vec<&dyn Probe> = self
             .probes
@@ -680,7 +721,15 @@ impl Worker {
                 )
             }
         }
-        self.record(name, target, &result).await?;
+        let changes = self.record(name, target, &result).await?;
+        if changes > 0 {
+            tracing::info!(
+                device_id = target.device_id,
+                "{name}: {changes} ports opened or closed on {}",
+                target.ip
+            );
+            self.live.notify(&[Topic::Events]);
+        }
         if let Some(candidate) = candidate {
             self.db
                 .set_probe_name(target.device_id, name, candidate)
@@ -690,13 +739,15 @@ impl Worker {
     }
 
     /// Stores a run's result; an error keeps what earlier runs found.
+    /// Returns how many ports opened or closed.
     async fn record(
         &self,
         name: &str,
         target: &Target,
         result: &Result<(String, ProbeFields), String>,
-    ) -> anyhow::Result<()> {
-        self.db
+    ) -> anyhow::Result<usize> {
+        let changes = self
+            .db
             .record_probe_result(
                 target.device_id,
                 name,
@@ -706,7 +757,7 @@ impl Worker {
             )
             .await?;
         self.live.notify(&[Topic::Devices]);
-        Ok(())
+        Ok(changes)
     }
 }
 
