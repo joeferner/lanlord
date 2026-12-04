@@ -38,7 +38,7 @@ export function MergeDialog({
   const byId = new Map(devices.filter((d) => d.id !== device.id).map((d) => [String(d.id), d]));
   const q = query.trim().toLowerCase();
   const items = [...byId.values()]
-    .filter((d) => !q || [displayName(d), d.ip ?? "", ...d.macs].some((v) => v.toLowerCase().includes(q)))
+    .filter((d) => !q || [displayName(d), ...d.ips, ...d.macs].some((v) => v.toLowerCase().includes(q)))
     .sort((a, b) => displayName(a).localeCompare(displayName(b), undefined, { numeric: true, sensitivity: "base" }))
     .map((d) => String(d.id));
   const target = targetId ? byId.get(targetId) : undefined;

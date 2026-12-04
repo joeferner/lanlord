@@ -85,7 +85,10 @@ impl Db {
     /// Addresses of online devices (asked for their host names).
     pub async fn online_ips(&self) -> sqlx::Result<Vec<String>> {
         with_pool!(self, p => {
-            sqlx::query_scalar("SELECT ip FROM devices WHERE online AND ip IS NOT NULL ORDER BY id")
+            sqlx::query_scalar(
+                "SELECT i.ip FROM device_ips i JOIN devices d ON d.id = i.device_id \
+                 WHERE d.online ORDER BY d.id, i.ip",
+            )
                 .fetch_all(p)
                 .await
         })

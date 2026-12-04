@@ -108,6 +108,8 @@ async fn phone_with_a_new_mac() {
     // Presence: online with the new IP, seen since the old device was.
     assert!(merged.online);
     assert_eq!(merged.ip.as_deref(), Some("10.0.0.11"));
+    // Both addresses come along; the next sweep keeps the ones still held.
+    assert_eq!(merged.ips, ["10.0.0.10", "10.0.0.11"]);
     assert_eq!(
         merged.first_seen.map(|t| t.timestamp()),
         Some(t0.timestamp())
@@ -177,6 +179,8 @@ async fn phone_with_a_new_mac() {
         .await
         .unwrap();
     assert_eq!(out.new_devices, 0);
+    let merged = db.get_device(merged.id).await.unwrap().unwrap();
+    assert_eq!(merged.ips, ["10.0.0.11"]);
 }
 
 #[tokio::test]

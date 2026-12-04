@@ -212,7 +212,8 @@ an offline device back online at once. New devices and devices coming back are r
 same alerts and probes as a sweep. Repeat sightings of a device that is already online are written at most once a
 minute. A sighting never takes an address that another online device holds: a host with two interfaces on the
 subnet (a laptop on a dock with Wi-Fi on) sends ARP with either address from either interface, and the sweep sorts out
-which is whose. `lanlord_sightings_total{source}` counts the sightings that were applied. Turn it off in Settings
+which is whose. A sighting from an address the device already holds changes nothing; one from a new address means it
+moved there, and until the next sweep that is its only address. `lanlord_sightings_total{source}` counts the sightings that were applied. Turn it off in Settings
 (`passive_presence_enabled`); DHCP, mDNS and SSDP sightings also stop when those listeners are turned off.
 
 ### UPnP devices (SSDP)
@@ -399,6 +400,13 @@ page and on each device's page. The interval, the number of missed sweeps before
 (default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI. Traffic
 between sweeps (ARP, DHCP, mDNS, SSDP) also counts as seeing a device; see
 [Between sweeps](#between-sweeps-passive-presence).
+
+A device can hold several addresses at once: a VM host on a trunk, or a container host whose containers share its MAC,
+answers ARP for each of them. A sweep gives a device every address it answered for that no other device answered for,
+and drops the ones it no longer answers for. An address belongs to one device at a time: when another device answers
+for it, the old holder loses it. The device list and API show one main address (`ip`) and all of them (`ips`). The
+main address stays while the device holds it, so answering for several is not an IP change. A device that moves
+(its main address is gone, or a sighting comes from an address it did not hold) records one.
 
 A sweep that nobody answers but lanlord itself, not even the router, while devices were online fails instead of
 counting as a miss. That usually means lanlord's own network link is down, and counting it would send a down alert for

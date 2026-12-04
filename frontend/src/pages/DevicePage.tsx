@@ -179,11 +179,21 @@ function DetailsCard({ device }: { device: Device }) {
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-          <Item label="IP address">
-            <span className="inline-flex items-center gap-1">
-              <span className="font-mono">{device.ip ?? "—"}</span>
-              {device.ip && <CopyButton value={device.ip} label="Copy IP address" />}
-            </span>
+          <Item label={device.ips.length > 1 ? "IP addresses" : "IP address"}>
+            <div className="flex flex-col items-start">
+              <span className="inline-flex items-center gap-1">
+                <span className="font-mono">{device.ip ?? "—"}</span>
+                {device.ip && <CopyButton value={device.ip} label="Copy IP address" />}
+              </span>
+              {device.ips
+                .filter((ip) => ip !== device.ip)
+                .map((ip) => (
+                  <div key={ip} className="inline-flex items-center gap-1">
+                    <span className="font-mono">{ip}</span>
+                    <CopyButton value={ip} label="Copy IP address" />
+                  </div>
+                ))}
+            </div>
           </Item>
           <Item label={device.macs.length > 1 ? "MACs" : "MAC"}>
             {device.macs.length === 0 && "—"}

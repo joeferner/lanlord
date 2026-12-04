@@ -105,8 +105,9 @@ impl Db {
     pub async fn device_for_ip(&self, ip: &str) -> sqlx::Result<Option<(i64, String)>> {
         with_pool!(self, p => {
             sqlx::query_as(
-                "SELECT d.id, m.mac FROM devices d JOIN device_macs m ON m.device_id = d.id \
-                 WHERE d.ip = $1 ORDER BY d.last_seen DESC, m.last_seen DESC LIMIT 1",
+                "SELECT d.id, m.mac FROM device_ips i JOIN devices d ON d.id = i.device_id \
+                 JOIN device_macs m ON m.device_id = d.id \
+                 WHERE i.ip = $1 ORDER BY m.last_seen DESC LIMIT 1",
             )
             .bind(ip)
             .fetch_optional(p)

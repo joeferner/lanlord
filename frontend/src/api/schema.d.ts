@@ -838,8 +838,13 @@ export interface components {
             first_seen?: string | null;
             /** Format: int64 */
             id: number;
-            /** @description Last known IPv4 address. */
+            /** @description Last known IPv4 address: the main one, if it holds several. */
             ip?: string | null;
+            /**
+             * @description Every address the device holds, `ip` among them, in numeric order. A
+             *     host can answer for several at once (a VM host on a trunk).
+             */
+            ips: string[];
             /** @description The user recognizes this device. Devices found by the scanner start unknown. */
             known: boolean;
             /** Format: date-time */
