@@ -82,18 +82,22 @@ pub struct Sighting {
 }
 
 impl Sighting {
+    /// An ARP sender. The MAC may be in any notation (see
+    /// [`crate::mac::normalize`]); one that is not a MAC leaves only the
+    /// address.
     pub fn arp(mac: &str, ip: Ipv4Addr) -> Self {
         Self {
             source: Source::Arp,
-            mac: Some(mac.to_ascii_lowercase()),
+            mac: crate::mac::normalize(mac),
             ip: Some(ip),
         }
     }
 
+    /// A DHCP client message; the MAC as for [`Sighting::arp`].
     pub fn dhcp(mac: &str, ip: Option<Ipv4Addr>) -> Self {
         Self {
             source: Source::Dhcp,
-            mac: Some(mac.to_ascii_lowercase()),
+            mac: crate::mac::normalize(mac),
             ip,
         }
     }

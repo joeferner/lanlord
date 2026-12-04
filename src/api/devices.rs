@@ -95,7 +95,8 @@ pub struct DeviceQuery {
     /// Only devices with (`true`) or without (`false`) a location.
     has_location: Option<bool>,
     /// Only devices whose name, IP, MAC, vendor, manufacturer, model,
-    /// location, tags or comments contain this text (ignoring case).
+    /// location, tags or comments contain this text (ignoring case). Part of
+    /// a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
     q: Option<String>,
 }
 
@@ -131,8 +132,28 @@ impl DeviceQuery {
                 .chain(&d.macs)
                 .chain(&d.tags)
                 .any(|v| v.to_lowercase().contains(&q))
+                    || mac_search(&q)
+                        .is_some_and(|hex| d.macs.iter().any(|m| m.replace(':', "").contains(&hex)))
             })
     }
+}
+
+/// The hex digits of a search that looks like (part of) a MAC in any
+/// notation, `AA-BB-CC`, `aabb.ccdd` or `AABBCC`, to match MACs whatever
+/// their separators. It needs a separator or at least 6 digits, so that
+/// words such as `cafe` or `bed` still only match as text, and digits and
+/// dots alone are an IP address search.
+fn mac_search(q: &str) -> Option<String> {
+    if q.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return None;
+    }
+    let hex: String = q
+        .chars()
+        .filter(|c| !matches!(c, ':' | '-' | '.'))
+        .collect();
+    let separated = hex.len() != q.len();
+    (hex.len() >= 2 && hex.chars().all(|c| c.is_ascii_hexdigit()) && (separated || hex.len() >= 6))
+        .then(|| hex.to_ascii_lowercase())
 }
 
 /// The devices that match `q`, enriched.
@@ -1026,4 +1047,29 @@ async fn check_location(db: &Db, id: i64) -> ApiResult<()> {
 
 fn not_found(id: i64) -> ApiError {
     ApiError::NotFound(format!("device {id} not found"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mac_search;
+
+    #[test]
+    fn searches_that_look_like_macs() {
+        assert_eq!(mac_search("aa-bb-cc").as_deref(), Some("aabbcc"));
+        assert_eq!(mac_search("aabb.ccdd").as_deref(), Some("aabbccdd"));
+        assert_eq!(mac_search("aabbcc").as_deref(), Some("aabbcc"));
+        assert_eq!(mac_search("aa:b").as_deref(), Some("aab"));
+        // Words that happen to be hex stay text.
+        assert_eq!(mac_search("cafe"), None);
+        assert_eq!(mac_search("bed"), None);
+        assert_eq!(mac_search("printer"), None);
+        assert_eq!(mac_search("192.168.1.5"), None);
+        assert_eq!(mac_search("192.168"), None);
+        assert_eq!(
+            mac_search("123456"),
+            None,
+            "digits alone: an address search"
+        );
+        assert_eq!(mac_search("-"), None);
+    }
 }

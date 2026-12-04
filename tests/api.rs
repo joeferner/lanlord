@@ -1453,3 +1453,43 @@ async fn merge_devices() {
         format!("device {} (02:00:00:00:00:02)", gone["id"])
     );
 }
+
+#[tokio::test]
+async fn macs_in_any_notation() {
+    let app = app().await;
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Printer", "macs": ["AA-BB-CC-00-BE-D1"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["macs"], json!(["aa:bb:cc:00:be:d1"]));
+
+    // The same MAC in another notation is the same MAC.
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aabb.cc00.bed1"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+
+    // Search finds it whatever the notation.
+    for q in [
+        "AA-BB-CC",
+        "aabbcc00",
+        "aa:bb:cc:00:be:d1",
+        "AABB.CC00",
+        "be-d1",
+    ] {
+        let (s, list) = call(&app, "GET", &format!("/api/v1/devices?q={q}"), None).await;
+        assert_eq!(s, StatusCode::OK);
+        assert_eq!(list.as_array().unwrap().len(), 1, "q={q}");
+    }
+    // A short hex word is still only text: "bed" spans a separator here.
+    let (_, list) = call(&app, "GET", "/api/v1/devices?q=bed", None).await;
+    assert_eq!(list, json!([]));
+}

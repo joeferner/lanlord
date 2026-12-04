@@ -1796,7 +1796,8 @@ export interface operations {
                 has_location?: boolean;
                 /**
                  * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
-                 *     location, tags or comments contain this text (ignoring case).
+                 *     location, tags or comments contain this text (ignoring case). Part of
+                 *     a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
                  */
                 q?: string;
             };
@@ -1885,7 +1886,8 @@ export interface operations {
                 has_location?: boolean;
                 /**
                  * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
-                 *     location, tags or comments contain this text (ignoring case).
+                 *     location, tags or comments contain this text (ignoring case). Part of
+                 *     a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
                  */
                 q?: string;
             };
