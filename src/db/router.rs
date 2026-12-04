@@ -39,10 +39,57 @@ pub struct RouterOutcome {
     pub links_changed: u32,
 }
 
+/// MACs whose router name is not theirs. Some routers (the Deco) give a
+/// client that sent no host name the name of another client, such as the
+/// one that had its address before. A name counts as another device's if
+/// that device sent it (DHCP or mDNS host name, mDNS name) or the router gives it to
+/// clients of more than one device, unless the client's own device sent it
+/// too. `owners` is (MAC, device ID), `claims` (MAC, name) sent by devices.
+fn unreliable_names<'a>(
+    names: &'a [(String, String)],
+    owners: &[(String, i64)],
+    claims: &[(String, String)],
+) -> HashSet<&'a str> {
+    let owner: HashMap<&str, i64> = owners.iter().map(|(m, id)| (m.as_str(), *id)).collect();
+    // name (lowercase) -> devices that sent it / the router gives it to
+    let mut sent: HashMap<String, HashSet<i64>> = HashMap::new();
+    for (mac, name) in claims {
+        if let Some(&id) = owner.get(mac.as_str()) {
+            sent.entry(name.trim().to_lowercase())
+                .or_default()
+                .insert(id);
+        }
+    }
+    let mut given: HashMap<String, HashSet<i64>> = HashMap::new();
+    for (mac, name) in names {
+        if let Some(&id) = owner.get(mac.as_str()) {
+            given
+                .entry(name.trim().to_lowercase())
+                .or_default()
+                .insert(id);
+        }
+    }
+    names
+        .iter()
+        .filter(|(mac, name)| {
+            let Some(&id) = owner.get(mac.as_str()) else {
+                return false;
+            };
+            let name = name.trim().to_lowercase();
+            let sent = sent.get(&name);
+            let others =
+                |ids: Option<&HashSet<i64>>| ids.is_some_and(|ids| ids.iter().any(|&o| o != id));
+            !sent.is_some_and(|ids| ids.contains(&id)) && (others(sent) || others(given.get(&name)))
+        })
+        .map(|(mac, _)| mac.as_str())
+        .collect()
+}
+
 impl Db {
     /// Records the router's view at `at`:
     /// - `names` (normalized MAC, name) for MACs lanlord knows; devices without
-    ///   a user-set name take them,
+    ///   a user-set name take them, unless the name is another device's (see
+    ///   [`unreliable_names`]),
     /// - `reserved_macs` (if the router listed them): devices whose static IP
     ///   flag was not set by the user get `static_ip` = one of their MACs has a
     ///   DHCP reservation.
@@ -55,7 +102,41 @@ impl Db {
         let mut out = RouterOutcome::default();
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
+            let owners: Vec<(String, i64)> =
+                sqlx::query_as("SELECT mac, device_id FROM device_macs")
+                    .fetch_all(&mut *tx)
+                    .await?;
+            // Host names as sent, including ones too generated to name a
+            // device (serial numbers): a router copies those too.
+            let claims: Vec<(String, String)> = sqlx::query_as(
+                "SELECT mac, hostname FROM dhcp_clients WHERE hostname IS NOT NULL \
+                 UNION SELECT mac, hostname FROM mdns_hosts \
+                 UNION SELECT mac, name FROM mac_names WHERE source IN ('dhcp', 'mdns')",
+            )
+            .fetch_all(&mut *tx)
+            .await?;
+            let unreliable = unreliable_names(names, &owners, &claims);
             for (mac, name) in names {
+                if unreliable.contains(mac.as_str()) {
+                    // Also off the device, if it had it: the best name left
+                    // takes its place below.
+                    sqlx::query("DELETE FROM mac_names WHERE mac = $1 AND source = 'router'")
+                        .bind(mac)
+                        .execute(&mut *tx)
+                        .await?;
+                    sqlx::query(
+                        "UPDATE devices SET name = NULL, name_source = NULL, updated_at = $2 \
+                         WHERE name_source = 'router' \
+                         AND id = (SELECT device_id FROM device_macs WHERE mac = $1) \
+                         AND NOT EXISTS (SELECT 1 FROM device_macs m JOIN mac_names n ON n.mac = m.mac \
+                                         WHERE m.device_id = devices.id AND n.source = 'router')",
+                    )
+                    .bind(mac)
+                    .bind(at)
+                    .execute(&mut *tx)
+                    .await?;
+                    continue;
+                }
                 sqlx::query(
                     "INSERT INTO mac_names (mac, source, name, updated_at) \
                      SELECT $1, 'router', $2, $3 WHERE EXISTS (SELECT 1 FROM device_macs WHERE mac = $1) \
