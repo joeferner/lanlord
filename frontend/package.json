@@ -8,7 +8,8 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
-    "gen:api": "cargo run -q --manifest-path ../Cargo.toml -- openapi > openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts"
+    "gen:api": "cargo run -q --manifest-path ../Cargo.toml -- openapi > openapi.json && openapi-typescript openapi.json -o src/api/schema.d.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -26,6 +27,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/vite": "^4.3.5",
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.3",

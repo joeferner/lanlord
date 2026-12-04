@@ -28,8 +28,45 @@ cargo fmt --check
 cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked                       # unit and integration tests on in-memory SQLite
 (cd frontend && npm run lint && npm run build)
+(cd frontend && npm run test:e2e)         # UI tests (see below)
 helm lint --strict charts/lanlord         # if you changed the chart
 ```
+
+### UI tests
+
+[`frontend/e2e/`](frontend/e2e) holds Playwright tests that click through the real UI against a real lanlord. Run
+them with `npm run test:e2e` in `frontend/`. That builds the frontend and lanlord first; the first time, also run
+`npx playwright install chromium`. To run one file or test: `npx playwright test csv-import` or `-g "cancelling"`.
+Add `--ui` or `--headed` to watch them.
+
+Each test gets its own lanlord on a free port, with an empty SQLite database and no login (see
+[`frontend/e2e/fixtures.ts`](frontend/e2e/fixtures.ts)). That lanlord is built with the `fake-network` cargo feature
+into `target/e2e`, so it does not replace your normal debug build. It sweeps a **fake network**
+([`src/fake.rs`](src/fake.rs)) instead of the real one and sends nothing out: no ARP, probes or listeners. The test
+says who answers, and everything after that is the real code: devices are added, come online, go offline and change
+address, and events and alerts follow. The fake network has no schedule: a sweep runs only at startup, from the
+Rescan button, or when the test asks for one:
+
+```ts
+test.use({ router: true }); // also poll a fake router (names, reservations, failures)
+
+test("...", async ({ page, network, request }) => {
+  await network.sweepWith({
+    hosts: [{ mac: "aa:00:00:00:00:10", ip: "192.168.1.10" }],
+    router: { clients: [{ mac: "aa:00:00:00:00:10", name: "Kitchen speaker" }] },
+  });
+  await page.goto("/");
+  // `request` calls the same lanlord, for setup or checks: request.post("/api/v1/devices", ...)
+});
+```
+
+`network.sweep()` returns when the sweep is recorded. Pages pick it up through live updates, so wait for what should
+appear with `expect(...).toBeVisible()`, not with timeouts. When a test fails, its report has the server's log
+(`lanlord.log`) and a trace (`npx playwright show-trace <path>`). In CI they are uploaded as the `playwright-report`
+artifact.
+
+The `fake-network` feature is only for tests: never build a release with it. A build without it refuses to start when
+`LANLORD_FAKE_NETWORK__*` is set.
 
 ### On Postgres
 

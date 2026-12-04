@@ -6,6 +6,11 @@ description = "Network device presence monitor"
 license = "MIT"
 publish = false
 
+[features]
+# A made-up network for the UI tests (frontend/e2e): see src/fake.rs. Never
+# in release builds.
+fake-network = []
+
 [dependencies]
 aes = "0.9.4"
 anyhow = "1"

@@ -21,7 +21,7 @@ use lanlord::{
         snmp::SnmpProbe,
     },
     router,
-    scan::{Discovery, Scanner},
+    scan::{Discovery, Scanner, Source},
     ssdp::Ssdp,
     wake::Waker,
     web,
@@ -77,12 +77,20 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     let live = Live::new();
     let metrics = Metrics::new();
     let health = start_checks(&config).await;
-    let router = router::from_config(&config.router)?;
+    let source = source(&config);
+    // A fake network has a fake router or none, and nothing else may go out
+    // on the real network.
+    let fake = !matches!(source, Source::Arp);
+    let router = match &source {
+        Source::Arp => router::from_config(&config.router)?,
+        #[cfg(feature = "fake-network")]
+        Source::Fake(f) => config.fake_network.router.then(|| f.router()),
+    };
     if let Some(r) = &router {
         tracing::info!("router integration: {}", r.kind());
     }
     // Probes go out on the network like sweeps do: off along with scanning.
-    let prober = if config.scan.enabled {
+    let prober = if config.scan.enabled && !fake {
         let probes = probes(&config).await;
         Prober::start_with(
             db.clone(),
@@ -99,44 +107,55 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     }
     // New-device alerts wait for the device's first probes.
     let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone(), prober.clone());
-    let presence = Presence::start(
-        db.clone(),
-        config.scan.clone(),
-        live.clone(),
-        metrics.clone(),
-        alerter.clone(),
-        prober.clone(),
-    );
-    let discovery = Discovery {
-        ssdp: Ssdp::start(
+    let presence = if fake {
+        Presence::disabled()
+    } else {
+        Presence::start(
             db.clone(),
             config.scan.clone(),
             live.clone(),
             metrics.clone(),
-            presence.clone(),
-            health.clone(),
-        ),
-        mdns: Mdns::start(
-            db.clone(),
-            config.scan.clone(),
-            live.clone(),
-            metrics.clone(),
-            presence.clone(),
-            health.clone(),
-        ),
+            alerter.clone(),
+            prober.clone(),
+        )
     };
-    lanlord::dhcp::start(
-        db.clone(),
-        config.scan.clone(),
-        live.clone(),
-        metrics.clone(),
-        presence.clone(),
-        alerter.clone(),
-        health.clone(),
-    );
+    let discovery = if fake {
+        Discovery::disabled()
+    } else {
+        Discovery {
+            ssdp: Ssdp::start(
+                db.clone(),
+                config.scan.clone(),
+                live.clone(),
+                metrics.clone(),
+                presence.clone(),
+                health.clone(),
+            ),
+            mdns: Mdns::start(
+                db.clone(),
+                config.scan.clone(),
+                live.clone(),
+                metrics.clone(),
+                presence.clone(),
+                health.clone(),
+            ),
+        }
+    };
+    if !fake {
+        lanlord::dhcp::start(
+            db.clone(),
+            config.scan.clone(),
+            live.clone(),
+            metrics.clone(),
+            presence.clone(),
+            alerter.clone(),
+            health.clone(),
+        );
+    }
     let scanner = Scanner::start(
         db.clone(),
         config.scan.clone(),
+        source.clone(),
         router,
         discovery,
         live.clone(),
@@ -152,7 +171,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     auth.start_pruning();
     let app = web::router(AppState {
         db,
-        scanner,
+        scanner: scanner.clone(),
         oui,
         live: live.clone(),
         metrics,
@@ -162,6 +181,14 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         health,
         waker: Waker::new(config.scan.clone()),
     });
+
+    #[cfg(feature = "fake-network")]
+    let app = match &source {
+        Source::Fake(f) => app.merge(f.routes(scanner)),
+        Source::Arp => app,
+    };
+    #[cfg(not(feature = "fake-network"))]
+    let _ = scanner;
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
@@ -175,6 +202,16 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         })
         .await?;
     Ok(())
+}
+
+/// Where sweeps find hosts: the real network, or a fake one for UI tests.
+fn source(config: &Config) -> Source {
+    #[cfg(feature = "fake-network")]
+    if config.fake_network.enabled {
+        return Source::Fake(lanlord::fake::FakeNetwork::new());
+    }
+    let _ = config;
+    Source::Arp
 }
 
 /// The active probes. Ones that cannot run are listed as [`Unavailable`],
