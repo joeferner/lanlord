@@ -95,14 +95,18 @@ fn ipv4_networks(i: &NetworkInterface) -> impl Iterator<Item = Ipv4Network> + '_
     })
 }
 
-/// The addresses to probe: all of `cidr` except the network and broadcast
-/// addresses (which /31 and /32 do not have).
+/// The addresses to probe: every host address of `cidr` (see [`is_host`]).
 pub fn hosts(cidr: Ipv4Network) -> impl Iterator<Item = Ipv4Addr> {
-    let network = cidr.network();
-    let broadcast = cidr.broadcast();
-    let skip_edges = cidr.prefix() <= 30;
-    cidr.iter()
-        .filter(move |ip| !skip_edges || (*ip != network && *ip != broadcast))
+    cidr.iter().filter(move |ip| is_host(cidr, *ip))
+}
+
+/// Whether `ip` can be a host's address in `cidr`: inside it, and not its
+/// network or broadcast address (which /31 and /32 do not have). Senders
+/// claiming any other address are ignored: a confused device can answer ARP
+/// from the broadcast address, and devices from other subnets show up on a
+/// shared segment.
+pub fn is_host(cidr: Ipv4Network, ip: Ipv4Addr) -> bool {
+    cidr.contains(ip) && (cidr.prefix() > 30 || (ip != cidr.network() && ip != cidr.broadcast()))
 }
 
 pub fn in_subnet(cidr: Ipv4Network, ip: IpAddr) -> bool {
@@ -157,5 +161,24 @@ mod tests {
 
         assert_eq!(hosts("10.0.0.0/31".parse().unwrap()).count(), 2);
         assert_eq!(hosts("10.0.0.5/32".parse().unwrap()).count(), 1);
+    }
+
+    #[test]
+    fn host_addresses() {
+        let net: Ipv4Network = "192.168.68.0/22".parse().unwrap();
+        let ip = |s: &str| s.parse::<Ipv4Addr>().unwrap();
+        assert!(is_host(net, ip("192.168.68.1")));
+        // Inside a /22, .255 and .0 of the middle /24s are host addresses.
+        assert!(is_host(net, ip("192.168.69.255")));
+        assert!(is_host(net, ip("192.168.70.0")));
+        assert!(!is_host(net, ip("192.168.68.0")), "network address");
+        assert!(!is_host(net, ip("192.168.71.255")), "broadcast address");
+        assert!(!is_host(net, ip("192.168.72.1")), "another subnet");
+        assert!(!is_host(net, ip("255.255.255.255")));
+
+        let p2p: Ipv4Network = "10.0.0.0/31".parse().unwrap();
+        assert!(is_host(p2p, ip("10.0.0.0")) && is_host(p2p, ip("10.0.0.1")));
+        let single: Ipv4Network = "10.0.0.5/32".parse().unwrap();
+        assert!(is_host(single, ip("10.0.0.5")) && !is_host(single, ip("10.0.0.6")));
     }
 }

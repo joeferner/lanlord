@@ -178,7 +178,7 @@ fn forward(
     tx: &mpsc::Sender<Received>,
     metrics: &Metrics,
 ) {
-    if !cidr.contains(from) {
+    if !crate::scan::net::is_host(cidr, from) {
         return;
     }
     if let Some(records) = packet::parse_response(datagram)
@@ -313,7 +313,7 @@ async fn collect(
             continue;
         };
         let from = *from.ip();
-        if !cidr.contains(from) {
+        if !crate::scan::net::is_host(cidr, from) {
             continue;
         }
         if let Some(records) = packet::parse_response(&buf[..len]) {
@@ -428,7 +428,7 @@ impl Interpreter {
                 }
                 _ => continue,
             };
-            if !self.cidr.contains(ip) {
+            if !crate::scan::net::is_host(self.cidr, ip) {
                 continue; // link-local, Docker bridges, ...
             }
             self.hosts
@@ -475,7 +475,7 @@ impl Interpreter {
                 .filter(|(_, at)| at.elapsed() < HOST_CACHE)
                 .map(|(ip, _)| *ip);
             let ip = resolved.unwrap_or(from);
-            if self.cidr.contains(ip) {
+            if crate::scan::net::is_host(self.cidr, ip) {
                 out.push(Observation::Service { ip, seen: s });
             }
         }

@@ -574,6 +574,52 @@ mod sightings {
     }
 
     #[tokio::test]
+    async fn tracker_ignores_addresses_no_host_can_have() {
+        let db = db().await;
+        let mut t = tracker(&db, MacResolver::stored())
+            .with_subnet("10.0.0.0/24".parse().unwrap(), "02:00:00:00:00:99");
+        // Senders claiming the broadcast or network address, or one from
+        // another subnet, are not added.
+        // (A MAC each: repeats of one MAC are held back.)
+        for (mac, ip) in [
+            ("aa:00:00:00:00:21", Ipv4Addr::new(10, 0, 0, 255)),
+            ("aa:00:00:00:00:23", Ipv4Addr::new(10, 0, 0, 0)),
+            ("aa:00:00:00:00:24", Ipv4Addr::new(192, 168, 1, 5)),
+        ] {
+            let out = t.handle(&Sighting::arp(mac, ip)).await.unwrap().unwrap();
+            assert_eq!(out.device_id, None, "{ip}");
+        }
+        assert!(db.list_devices().await.unwrap().is_empty());
+
+        // A known device claiming one still counts as seen, at its own address.
+        let mac = "aa:00:00:00:00:22";
+        db.apply_sweep(&[host(mac, "10.0.0.5")], Utc::now(), 2)
+            .await
+            .unwrap();
+        let out = t
+            .handle(&Sighting::dhcp(mac, Some(Ipv4Addr::new(10, 0, 0, 255))))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(out.device_id.is_some() && !out.ip_changed);
+        assert_eq!(
+            db.list_devices().await.unwrap()[0].ip.as_deref(),
+            Some("10.0.0.5")
+        );
+
+        // This machine is never a sighting.
+        assert_eq!(
+            t.handle(&Sighting::arp(
+                "02:00:00:00:00:99",
+                Ipv4Addr::new(10, 0, 0, 2)
+            ))
+            .await
+            .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
     async fn tracker_holds_back_repeats_but_not_address_changes() {
         let db = db().await;
         let mut t = tracker(&db, MacResolver::stored());

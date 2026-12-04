@@ -2,7 +2,8 @@
 //! passive listener.
 //!
 //! A [`Listener`] reads every ARP packet on the interface for as long as it
-//! is open. Each sender in the subnet (a device asking for the gateway, an
+//! is open. Each sender with a host address in the subnet (see
+//! [`super::net::is_host`]) (a device asking for the gateway, an
 //! answer to anyone's request, a gratuitous announcement) is passed to its
 //! callback as a passive sighting. A sweep sends a who-has request to every
 //! address in the subnet through the listener and collects the senders the
@@ -35,7 +36,7 @@ use pnet_packet::{
     ethernet::{EtherTypes, EthernetPacket, MutableEthernetPacket},
 };
 
-use super::net::{Target, hosts};
+use super::net::{Target, hosts, is_host};
 
 /// Tuning for one sweep.
 #[derive(Debug, Clone)]
@@ -112,8 +113,7 @@ impl Listener {
                         match rx.next() {
                             Ok(frame) => {
                                 if let Some((mac, ip)) = parse_arp_sender(frame)
-                                    && mac != own_mac
-                                    && cidr.contains(ip)
+                                    && counts(own_mac, cidr, mac, ip)
                                 {
                                     let mut sweep = shared.sweep.lock().unwrap();
                                     match sweep.as_mut() {
@@ -246,6 +246,13 @@ impl Drop for Listener {
             let _ = thread.join();
         }
     }
+}
+
+/// Whether an ARP sender counts as a device: not this machine, and with a
+/// host address in the subnet (not its network or broadcast address, see
+/// [`is_host`]).
+fn counts(own_mac: MacAddr, cidr: ipnetwork::Ipv4Network, mac: MacAddr, ip: Ipv4Addr) -> bool {
+    mac != own_mac && is_host(cidr, ip)
 }
 
 /// Opens a raw Ethernet channel on the target interface; reads time out
@@ -417,6 +424,23 @@ mod tests {
         // One interface with two addresses of its own (an alias).
         let claims = Claims::from([(mac(1), vec![ip(5), ip(6)])]);
         assert_eq!(resolve_flux(claims), SweepHosts::from([(mac(1), ip(6))]));
+    }
+
+    #[test]
+    fn senders_that_count() {
+        let own = MacAddr::new(2, 0, 0, 0, 0, 1);
+        let other = MacAddr::new(2, 0, 0, 0, 0, 2);
+        let cidr = "192.168.68.0/24".parse().unwrap();
+        let ip = |last: u8| Ipv4Addr::new(192, 168, 68, last);
+        assert!(counts(own, cidr, other, ip(20)));
+        assert!(!counts(own, cidr, own, ip(20)), "this machine");
+        // A Google Home hub was seen answering from the broadcast address.
+        assert!(!counts(own, cidr, other, ip(255)));
+        assert!(!counts(own, cidr, other, ip(0)));
+        assert!(
+            !counts(own, cidr, other, Ipv4Addr::new(10, 0, 0, 5)),
+            "another subnet"
+        );
     }
 
     #[test]

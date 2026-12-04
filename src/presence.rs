@@ -267,6 +267,13 @@ impl Tracker {
         }
     }
 
+    /// Checks addresses against `cidr` and ignores sightings of `own_mac`,
+    /// as the running tracker does once it knows the interface (tests).
+    pub fn with_subnet(mut self, cidr: Ipv4Network, own_mac: &str) -> Self {
+        self.subnet = Some((cidr, own_mac.to_ascii_lowercase()));
+        self
+    }
+
     /// Applies one sighting. `None` if it was skipped: turned off, held back
     /// as a repeat, outside the subnet, or from an address that is not a
     /// known device.
@@ -276,7 +283,7 @@ impl Tracker {
         }
         let mut ip = s.ip;
         if let Some((cidr, own_mac)) = &self.subnet {
-            ip = ip.filter(|ip| cidr.contains(*ip));
+            ip = ip.filter(|ip| crate::scan::net::is_host(*cidr, *ip));
             if s.mac.as_ref() == Some(own_mac) {
                 return Ok(None);
             }
