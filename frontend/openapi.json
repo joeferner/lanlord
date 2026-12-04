@@ -1131,6 +1131,59 @@
         }
       }
     },
+    "/api/v1/devices/{id}/wake": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Wake a device",
+        "description": "Sends a Wake-on-LAN magic packet for each of the device's MACs as a UDP\nbroadcast to port 9 on the scanned subnet. The device must have\nWake-on-LAN turned on (in its BIOS or network settings) and be on the\nsame network segment; there is no answer, so whether it woke shows only\nwhen it next comes online.",
+        "operationId": "wake_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WakeSent"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The device has no MAC address, or the network interface or subnet cannot be found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/dhcp/servers": {
       "get": {
         "tags": [
@@ -4245,6 +4298,28 @@
           "uuid": {
             "type": "string",
             "description": "Root device UUID."
+          }
+        }
+      },
+      "WakeSent": {
+        "type": "object",
+        "description": "Where a Wake-on-LAN packet went.",
+        "required": [
+          "sent_to",
+          "macs"
+        ],
+        "properties": {
+          "macs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The MACs a magic packet was sent for: all of the device's."
+          },
+          "sent_to": {
+            "type": "string",
+            "description": "The broadcast address and port the packets were sent to.",
+            "example": "192.168.1.255:9"
           }
         }
       }

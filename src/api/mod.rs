@@ -47,6 +47,7 @@ use crate::{
     oui::Oui,
     probe::Prober,
     scan::Scanner,
+    wake::Waker,
 };
 
 pub use error::{ApiError, ErrorBody};
@@ -64,6 +65,7 @@ pub struct AppState {
     pub alerter: Alerter,
     pub prober: Prober,
     pub health: Health,
+    pub waker: Waker,
 }
 
 #[derive(OpenApi)]

@@ -354,6 +354,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/wake": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Wake a device
+         * @description Sends a Wake-on-LAN magic packet for each of the device's MACs as a UDP
+         *     broadcast to port 9 on the scanned subnet. The device must have
+         *     Wake-on-LAN turned on (in its BIOS or network settings) and be on the
+         *     same network segment; there is no answer, so whether it woke shows only
+         *     when it next comes online.
+         */
+        post: operations["wake_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/dhcp/servers": {
         parameters: {
             query?: never;
@@ -1722,6 +1746,16 @@ export interface components {
             /** @description Root device UUID. */
             uuid: string;
         };
+        /** @description Where a Wake-on-LAN packet went. */
+        WakeSent: {
+            /** @description The MACs a magic packet was sent for: all of the device's. */
+            macs: string[];
+            /**
+             * @description The broadcast address and port the packets were sent to.
+             * @example 192.168.1.255:9
+             */
+            sent_to: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -2489,6 +2523,46 @@ export interface operations {
                 };
             };
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    wake_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Sent */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WakeSent"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            /** @description The device has no MAC address, or the network interface or subnet cannot be found */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

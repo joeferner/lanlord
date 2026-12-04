@@ -290,6 +290,14 @@ your Pi-hole keeps the gateway trusted; **Untrust** the gateway if its DHCP shou
 answer through a relay agent and are ignored. Servers not seen for the history period (`retention_days`) are forgotten,
 and alerted on again if they come back. `GET /api/v1/dhcp/servers` lists them.
 
+### Wake-on-LAN
+
+**Wake** on a device's page (`POST /api/v1/devices/{id}/wake`, admins only) sends a Wake-on-LAN magic packet for each of
+the device's MACs, as a UDP broadcast to port 9 on the scanned subnet (e.g. `192.168.1.255`). It needs no special
+permission and works with scanning turned off. The device must have Wake-on-LAN turned on (in its BIOS or network
+settings, usually only for a wired connection) and be on the scanned network: routers do not pass broadcasts to other
+subnets. Nothing answers the packet, so the device shows as online once a sweep or a passive sighting finds it.
+
 ### Active probes and Rescan
 
 Everything above comes from listening or from the router. Active probes ask a device directly what it runs (open
@@ -641,6 +649,7 @@ src/
   mdns/         mDNS listener and queries, names and models from DNS-SD records
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
   probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe; nmap/: nmap probe
+  wake.rs       Wake-on-LAN magic packets
   retention.rs  hourly pruning of old history, stale mDNS/UPnP records and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)

@@ -28,6 +28,7 @@ use crate::{
     mac,
     oui::Oui,
     probe::{ProbeState, Prober, RescanError},
+    wake::{WakeError, Waker},
 };
 
 /// See [`Device::enrich`].
@@ -47,6 +48,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(get_connected_devices))
         .routes(routes!(get_device_probes))
         .routes(routes!(rescan_device))
+        .routes(routes!(wake_device))
         .routes(routes!(merge_device))
 }
 
@@ -486,6 +488,56 @@ async fn rescan_device(
         StatusCode::ACCEPTED,
         Json(device_probes(&db, &prober, id).await?),
     ))
+}
+
+/// Where a Wake-on-LAN packet went.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct WakeSent {
+    /// The broadcast address and port the packets were sent to.
+    #[schema(example = "192.168.1.255:9")]
+    pub sent_to: String,
+    /// The MACs a magic packet was sent for: all of the device's.
+    pub macs: Vec<String>,
+}
+
+/// Wake a device
+///
+/// Sends a Wake-on-LAN magic packet for each of the device's MACs as a UDP
+/// broadcast to port 9 on the scanned subnet. The device must have
+/// Wake-on-LAN turned on (in its BIOS or network settings) and be on the
+/// same network segment; there is no answer, so whether it woke shows only
+/// when it next comes online.
+#[utoipa::path(
+    post,
+    path = "/devices/{id}/wake",
+    tag = "devices",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, description = "Sent", body = WakeSent),
+        (status = 404, body = ErrorBody),
+        (status = 409, description = "The device has no MAC address, or the network interface or subnet cannot be found", body = ErrorBody),
+    ),
+)]
+async fn wake_device(
+    State(db): State<Db>,
+    State(waker): State<Waker>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<WakeSent>> {
+    let device = db.get_device(id).await?.ok_or_else(|| not_found(id))?;
+    if device.macs.is_empty() {
+        return Err(ApiError::Conflict(
+            "the device has no MAC address to wake".into(),
+        ));
+    }
+    let to = waker.wake(&device.macs).await.map_err(|e| match e {
+        WakeError::NoNetwork(_) => ApiError::Conflict(e.to_string()),
+        WakeError::BadMac(_) | WakeError::Send(_) => ApiError::Internal(e.into()),
+    })?;
+    tracing::info!(device = id, macs = ?device.macs, %to, "sent Wake-on-LAN packet");
+    Ok(Json(WakeSent {
+        sent_to: to.to_string(),
+        macs: device.macs,
+    }))
 }
 
 /// A device added by hand, e.g. one that is rarely online.

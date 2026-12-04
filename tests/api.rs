@@ -24,6 +24,7 @@ use lanlord::{
     metrics::Metrics,
     oui::Oui,
     scan::Scanner,
+    wake::{Waker, magic_packet},
     web,
 };
 
@@ -38,6 +39,10 @@ async fn app_with_live(live: Live) -> Router {
 }
 
 async fn app_and_db(live: Live) -> (Router, Db) {
+    app_with_waker(live, Waker::to("127.0.0.1:9".parse().unwrap())).await
+}
+
+async fn app_with_waker(live: Live, waker: Waker) -> (Router, Db) {
     let _ = tracing_subscriber::fmt()
         .with_test_writer()
         .with_env_filter("lanlord=debug")
@@ -62,6 +67,7 @@ async fn app_and_db(live: Live) -> (Router, Db) {
         alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
+        waker,
     });
     (app, db)
 }
@@ -1345,6 +1351,56 @@ async fn devices_without_macs() {
     assert_eq!(offline[0]["name"], "Printer");
     let (_, online) = call(&app, "GET", "/api/v1/devices?status=online", None).await;
     assert_eq!(online, json!([]));
+}
+
+#[tokio::test]
+async fn wake_device() {
+    let rx = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    rx.set_read_timeout(Some(std::time::Duration::from_secs(5)))
+        .unwrap();
+    let std::net::SocketAddr::V4(addr) = rx.local_addr().unwrap() else {
+        unreachable!()
+    };
+    let (app, _) = app_with_waker(Live::new(), Waker::to(addr)).await;
+    let (s, d) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Desktop", "macs": ["AA-BB-CC-00-11-22"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    let id = d["id"].as_i64().unwrap();
+
+    let (s, body) = call(&app, "POST", &format!("/api/v1/devices/{id}/wake"), None).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        json!({"sent_to": addr.to_string(), "macs": ["aa:bb:cc:00:11:22"]})
+    );
+    let mut buf = [0u8; 200];
+    let n = rx.recv(&mut buf).unwrap();
+    assert_eq!(buf[..n], magic_packet("aa:bb:cc:00:11:22").unwrap());
+
+    // A device without a MAC, and one that does not exist.
+    let (_, d) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Switch"})),
+    )
+    .await;
+    let no_mac = d["id"].as_i64().unwrap();
+    let (s, body) = call(
+        &app,
+        "POST",
+        &format!("/api/v1/devices/{no_mac}/wake"),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{body}");
+    let (s, _) = call(&app, "POST", "/api/v1/devices/9999/wake", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]
