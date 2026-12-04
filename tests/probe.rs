@@ -421,8 +421,7 @@ async fn a_probe_turned_on_later_runs_after_the_next_sweep() {
     assert_eq!(snmp.calls().len(), 2);
 
     // Turned on: the step after the next sweep queues every online device
-    // that has no nmap result. A queued device runs every probe that is on,
-    // so SNMP (cheap) runs on them again too.
+    // that has no nmap result. Only nmap runs: SNMP has a result already.
     let mut settings = db.settings().await.unwrap();
     settings.disabled_probes.clear();
     db.save_settings(&settings).await.unwrap();
@@ -433,7 +432,7 @@ async fn a_probe_turned_on_later_runs_after_the_next_sweep() {
     let mut probed = nmap.calls();
     probed.sort();
     assert_eq!(probed, ids);
-    assert_eq!(snmp.calls().len(), 4);
+    assert_eq!(snmp.calls().len(), 2);
 
     // Done once: later sweeps queue nothing.
     prober.queue_unprobed(&db).await;
@@ -751,4 +750,32 @@ async fn devices_that_left_their_address_are_not_probed() {
         Some("not probed: nothing answers at 192.168.1.29")
     );
     assert_eq!(result(ids[2]).await.error, None);
+}
+
+#[tokio::test]
+async fn dns_and_netbios_names_come_last() {
+    let db = db().await;
+    let ids = sweep(&db, &[("aa:00:00:00:0b:01", "192.168.1.111")]).await;
+    let id = ids[0];
+    let name = |db: Db| async move {
+        let d = db.get_device(id).await.unwrap().unwrap();
+        (d.name, d.name_source)
+    };
+    let named = |n: &str, s: &str| (Some(n.to_string()), Some(s.to_string()));
+
+    db.set_probe_name(id, "dns", Some("nas")).await.unwrap();
+    assert_eq!(name(db.clone()).await, named("nas", "dns"));
+    // NetBIOS (what the host calls itself) beats DNS.
+    db.set_probe_name(id, "netbios", Some("NAS-01"))
+        .await
+        .unwrap();
+    assert_eq!(name(db.clone()).await, named("NAS-01", "netbios"));
+    // Every other source beats both.
+    db.set_probe_name(id, "snmp", Some("storage"))
+        .await
+        .unwrap();
+    assert_eq!(name(db.clone()).await, named("storage", "snmp"));
+    // And when it goes, the next one takes over.
+    db.set_probe_name(id, "snmp", None).await.unwrap();
+    assert_eq!(name(db.clone()).await, named("NAS-01", "netbios"));
 }

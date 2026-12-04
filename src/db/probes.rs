@@ -259,6 +259,16 @@ impl Db {
         self.refresh_auto_names(Some(device_id)).await.map(|_| ())
     }
 
+    /// The probes that have a result (failed or not) for the device.
+    pub async fn probes_run(&self, device_id: i64) -> sqlx::Result<Vec<String>> {
+        with_pool!(self, p => {
+            sqlx::query_scalar("SELECT probe FROM probe_results WHERE device_id = $1 ORDER BY probe")
+                .bind(device_id)
+                .fetch_all(p)
+                .await
+        })
+    }
+
     /// Online devices with an address that have no result yet for at
     /// least one of `probes` (never probed, or probed before a probe was
     /// added), oldest first. A failed run counts as a result.

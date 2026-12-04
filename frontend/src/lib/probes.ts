@@ -1,5 +1,15 @@
 /** How the active probes are shown: name and, for Settings, what each does. Unknown probes use their own name. */
 export const probeInfo: Record<string, { label: string; description: string }> = {
+  dns: {
+    label: "DNS",
+    description:
+      "Looks up each device's address in DNS (a reverse lookup through this server's resolver, usually the router or a Pi-hole) and names it after the answer, if a lookup of that name leads back to the address. Nothing is sent to the device.",
+  },
+  netbios: {
+    label: "NetBIOS",
+    description:
+      "Asks devices for their NetBIOS names (UDP port 137): Windows PCs and Samba file servers answer with their computer name and workgroup.",
+  },
   snmp: {
     label: "SNMP",
     description:
