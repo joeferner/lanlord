@@ -20,7 +20,7 @@ use std::{
 };
 
 use super::{arp, net::Target};
-use crate::db::Db;
+use crate::{config::ScanConfig, db::Db};
 
 /// How long an answer (or the lack of one) is trusted.
 const FRESH_FOR: Duration = Duration::from_secs(30);
@@ -37,7 +37,37 @@ pub struct MacResolver {
 enum Source {
     Stored,
     Arp(Arc<Arp>),
+    /// ARP on the scan interface, found on first use.
+    Later(Arc<Later>),
     Fixed(Arc<HashMap<Ipv4Addr, String>>),
+}
+
+struct Later {
+    cfg: ScanConfig,
+    arp: Mutex<Option<Arc<Arp>>>,
+}
+
+/// Who holds an address, as far as the resolver can tell.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Holder {
+    /// The device asked about, or the resolver cannot tell (no raw sockets
+    /// and no other device stored at the address, or the request failed).
+    Device,
+    /// Another MAC answered (or the stored addresses give it to another
+    /// device).
+    Other,
+    /// Nothing answered.
+    Nobody,
+}
+
+/// What the resolver found out about an address.
+enum Answer {
+    /// The MAC that answered on the network, if any.
+    Network(Option<String>),
+    /// The device the stored addresses give it to.
+    Stored(Option<(i64, String)>),
+    /// The request failed.
+    Failed,
 }
 
 struct Arp {
@@ -66,10 +96,17 @@ impl MacResolver {
     /// Asks the network on `target`'s interface.
     pub fn arp(target: Target) -> Self {
         Self {
-            source: Source::Arp(Arc::new(Arp {
-                target,
-                answers: Mutex::new(HashMap::new()),
-                denied: AtomicBool::new(false),
+            source: Source::Arp(Arc::new(Arp::new(target))),
+        }
+    }
+
+    /// Asks the network on the scan interface, which is looked up when it is
+    /// first needed (and again while it cannot be found).
+    pub fn arp_later(cfg: ScanConfig) -> Self {
+        Self {
+            source: Source::Later(Arc::new(Later {
+                cfg,
+                arp: Mutex::new(None),
             })),
         }
     }
@@ -82,33 +119,92 @@ impl MacResolver {
         db: &Db,
         ip: Ipv4Addr,
     ) -> anyhow::Result<Option<(i64, String)>> {
+        match self.answer(db, ip).await? {
+            Answer::Network(mac) => device_for_mac(db, mac).await,
+            Answer::Stored(device) => Ok(device),
+            Answer::Failed => Ok(None),
+        }
+    }
+
+    /// Whether device `device_id`, with MACs `macs`, holds `ip` now: check
+    /// before going to a device at its stored address, which may have been
+    /// handed to another device since it was seen there.
+    pub async fn holder(
+        &self,
+        db: &Db,
+        ip: Ipv4Addr,
+        device_id: i64,
+        macs: &[String],
+    ) -> anyhow::Result<Holder> {
+        Ok(match self.answer(db, ip).await? {
+            Answer::Network(Some(mac)) if macs.contains(&mac) => Holder::Device,
+            Answer::Network(Some(_)) => Holder::Other,
+            Answer::Network(None) => Holder::Nobody,
+            Answer::Stored(Some((id, _))) if id != device_id => Holder::Other,
+            Answer::Stored(_) | Answer::Failed => Holder::Device,
+        })
+    }
+
+    async fn answer(&self, db: &Db, ip: Ipv4Addr) -> anyhow::Result<Answer> {
         let arp = match &self.source {
-            Source::Arp(arp) if !arp.denied.load(Ordering::Relaxed) => arp,
-            Source::Fixed(answers) => return device_for_mac(db, answers.get(&ip).cloned()).await,
-            Source::Stored | Source::Arp(_) => {
-                return Ok(db.device_for_ip(&ip.to_string()).await?);
-            }
-        };
-        let mac = match arp.cached(ip) {
-            Some(mac) => mac,
-            None => match arp.ask(ip).await {
-                Ok(mac) => mac,
-                Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
-                    tracing::warn!(
-                        "cannot send ARP requests ({err}); senders are matched by the addresses \
-                         sweeps stored, which are wrong for a while after addresses change"
-                    );
-                    arp.denied.store(true, Ordering::Relaxed);
-                    return Ok(db.device_for_ip(&ip.to_string()).await?);
-                }
-                Err(err) => {
-                    // Not stored: the next packet asks again.
-                    tracing::debug!("ARP request for {ip} failed: {err}");
-                    return Ok(None);
-                }
+            Source::Arp(arp) => arp.clone(),
+            Source::Later(later) => match later.arp().await {
+                Some(arp) => arp,
+                None => return stored(db, ip).await,
             },
+            Source::Fixed(answers) => return Ok(Answer::Network(answers.get(&ip).cloned())),
+            Source::Stored => return stored(db, ip).await,
         };
-        device_for_mac(db, mac).await
+        if arp.denied.load(Ordering::Relaxed) {
+            return stored(db, ip).await;
+        }
+        if let Some(mac) = arp.cached(ip) {
+            return Ok(Answer::Network(mac));
+        }
+        match arp.ask(ip).await {
+            Ok(mac) => Ok(Answer::Network(mac)),
+            Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+                tracing::warn!(
+                    "cannot send ARP requests ({err}); senders are matched by the addresses \
+                     sweeps stored, which are wrong for a while after addresses change"
+                );
+                arp.denied.store(true, Ordering::Relaxed);
+                stored(db, ip).await
+            }
+            Err(err) => {
+                // Not stored: the next packet asks again.
+                tracing::debug!("ARP request for {ip} failed: {err}");
+                Ok(Answer::Failed)
+            }
+        }
+    }
+}
+
+async fn stored(db: &Db, ip: Ipv4Addr) -> anyhow::Result<Answer> {
+    Ok(Answer::Stored(db.device_for_ip(&ip.to_string()).await?))
+}
+
+impl Later {
+    async fn arp(&self) -> Option<Arc<Arp>> {
+        if let Some(arp) = self.arp.lock().unwrap().clone() {
+            return Some(arp);
+        }
+        let cfg = self.cfg.clone();
+        match tokio::task::spawn_blocking(move || Target::resolve(&cfg)).await {
+            Ok(Ok(target)) => {
+                let arp = Arc::new(Arp::new(target));
+                *self.arp.lock().unwrap() = Some(arp.clone());
+                Some(arp)
+            }
+            Ok(Err(err)) => {
+                tracing::debug!("no interface to send ARP requests on yet: {err:#}");
+                None
+            }
+            Err(err) => {
+                tracing::debug!("{err}");
+                None
+            }
+        }
     }
 }
 
@@ -120,6 +216,14 @@ async fn device_for_mac(db: &Db, mac: Option<String>) -> anyhow::Result<Option<(
 }
 
 impl Arp {
+    fn new(target: Target) -> Self {
+        Self {
+            target,
+            answers: Mutex::new(HashMap::new()),
+            denied: AtomicBool::new(false),
+        }
+    }
+
     fn cached(&self, ip: Ipv4Addr) -> Option<Option<String>> {
         let answers = self.answers.lock().unwrap();
         answers

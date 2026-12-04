@@ -16,6 +16,12 @@
 //! its raw output. The `disabled_probes` setting turns probes off one by
 //! one; with all of them off, rescans only refetch UPnP descriptions.
 //!
+//! Probes go to the address the device had when it was last seen. Before
+//! they do, an ARP request checks that the device still holds it: after
+//! addresses move, another device may answer there, and its answers would be
+//! stored as this device's. If another device (or nothing) answers, the
+//! probes are recorded as failed runs that say so, and nothing goes out.
+//!
 //! A probe implements [`Probe`] and is passed to [`Prober::start`]. One that
 //! cannot run here (its program is missing, or the configuration turns it
 //! off) is passed as an [`Unavailable`], so the UI can say why.
@@ -40,6 +46,7 @@ use crate::{
     db::{Db, ProbeFields},
     live::{Live, Topic},
     metrics::Metrics,
+    scan::resolve::{Holder, MacResolver},
     ssdp::{self, Describer},
 };
 
@@ -194,20 +201,34 @@ pub enum RescanError {
     Disabled,
 }
 
-/// Timing of the queue; the defaults suit real networks, tests go faster.
-#[derive(Debug, Clone, Copy)]
+/// How the queue works; the defaults suit tests, see [`Options::network`].
+#[derive(Clone)]
 pub struct Options {
     /// Pause after each device that was probed.
     pub gap: Duration,
     /// How long one probe may run against one device.
     pub timeout: Duration,
+    /// Says whether a device still holds its stored address.
+    pub resolver: MacResolver,
 }
 
 impl Default for Options {
+    /// Real timing; addresses are checked against the stored ones only.
     fn default() -> Self {
         Self {
             gap: GAP,
             timeout: PROBE_TIMEOUT,
+            resolver: MacResolver::stored(),
+        }
+    }
+}
+
+impl Options {
+    /// Real timing; addresses are checked with ARP on the scan interface.
+    pub fn network(cfg: crate::config::ScanConfig) -> Self {
+        Self {
+            resolver: MacResolver::arp_later(cfg),
+            ..Self::default()
         }
     }
 }
@@ -242,10 +263,6 @@ impl Prober {
     }
 
     /// Starts the worker with these probes.
-    pub fn start(db: Db, probes: Vec<Arc<dyn Probe>>, live: Live, metrics: Metrics) -> Self {
-        Self::start_with(db, probes, live, metrics, Options::default())
-    }
-
     pub fn start_with(
         db: Db,
         probes: Vec<Arc<dyn Probe>>,
@@ -505,19 +522,50 @@ impl Worker {
             return Ok(false);
         };
         let settings = self.db.settings().await?;
-        let mut worked = false;
         let target = Target {
             device_id: device.id,
             ip,
             macs: device.macs.clone(),
         };
-        for probe in self.probes.iter() {
-            if settings.probe_enabled(probe.name()) {
-                self.run_probe(probe.as_ref(), &target).await?;
-                worked = true;
-            }
+        let probes: Vec<&dyn Probe> = self
+            .probes
+            .iter()
+            .map(|p| p.as_ref())
+            .filter(|p| settings.probe_enabled(p.name()))
+            .collect();
+        let refetch = job.trigger == Trigger::Rescan && settings.ssdp_enabled;
+        if probes.is_empty() && !refetch {
+            return Ok(false);
         }
-        if job.trigger == Trigger::Rescan && settings.ssdp_enabled {
+        // The address is the one the device had when it was last seen; by
+        // now it may be another device's, whose answers would be stored as
+        // this one's.
+        let elsewhere = match self
+            .options
+            .resolver
+            .holder(&self.db, ip, device.id, &device.macs)
+            .await?
+        {
+            Holder::Device => None,
+            Holder::Other => Some(format!(
+                "not probed: another device holds {ip} now (this one moved or is offline)"
+            )),
+            Holder::Nobody => Some(format!("not probed: nothing answers at {ip}")),
+        };
+        if let Some(why) = elsewhere {
+            tracing::debug!(device_id = device.id, "{why}");
+            for probe in probes {
+                self.record(probe.name(), &target, &Err(why.clone()))
+                    .await?;
+            }
+            return Ok(false);
+        }
+        let mut worked = false;
+        for probe in probes {
+            self.run_probe(probe, &target).await?;
+            worked = true;
+        }
+        if refetch {
             let (ok, failed) =
                 ssdp::refresh_device(&self.db, &self.describer, &self.metrics, device.id).await?;
             if ok + failed > 0 {
@@ -567,20 +615,31 @@ impl Worker {
                 )
             }
         }
-        self.db
-            .record_probe_result(
-                target.device_id,
-                name,
-                &target.ip.to_string(),
-                &result,
-                Utc::now(),
-            )
-            .await?;
+        self.record(name, target, &result).await?;
         if let Some(candidate) = candidate {
             self.db
                 .set_probe_name(target.device_id, name, candidate)
                 .await?;
         }
+        Ok(())
+    }
+
+    /// Stores a run's result; an error keeps what earlier runs found.
+    async fn record(
+        &self,
+        name: &str,
+        target: &Target,
+        result: &Result<(String, ProbeFields), String>,
+    ) -> anyhow::Result<()> {
+        self.db
+            .record_probe_result(
+                target.device_id,
+                name,
+                &target.ip.to_string(),
+                result,
+                Utc::now(),
+            )
+            .await?;
         self.live.notify(&[Topic::Devices]);
         Ok(())
     }
