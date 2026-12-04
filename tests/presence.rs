@@ -355,6 +355,70 @@ mod sightings {
     }
 
     #[tokio::test]
+    async fn arp_flux_does_not_move_addresses() {
+        // A laptop on a dock with Wi-Fi still on: the sweep gave each
+        // interface its own address.
+        let db = db().await;
+        let (eth, wifi) = ("9c:eb:e8:00:00:01", "34:2e:b7:00:00:02");
+        let t0 = Utc::now() - Duration::minutes(10);
+        db.apply_sweep(&[host(eth, "10.0.0.68"), host(wifi, "10.0.0.62")], t0, 2)
+            .await
+            .unwrap();
+        let ip_of = async |mac: &str| {
+            let devices = db.list_devices().await.unwrap();
+            let d = devices.iter().find(|d| d.macs == [mac]).unwrap();
+            d.ip.clone()
+        };
+
+        // The Wi-Fi MAC sends ARP with the dock's address: ignored.
+        let out = db
+            .apply_sighting(wifi, Some("10.0.0.68"), t0 + Duration::minutes(1), true)
+            .await
+            .unwrap();
+        assert!(out.ip_taken && !out.ip_changed && out.device_id.is_some());
+        assert_eq!(ip_of(wifi).await.as_deref(), Some("10.0.0.62"));
+        assert_eq!(ip_of(eth).await.as_deref(), Some("10.0.0.68"));
+
+        // A MAC not seen yet claiming a taken address waits for the sweep.
+        let out = db
+            .apply_sighting(
+                "aa:00:00:00:00:09",
+                Some("10.0.0.68"),
+                t0 + Duration::minutes(2),
+                true,
+            )
+            .await
+            .unwrap();
+        assert!(out.ip_taken && out.device_id.is_none());
+        assert_eq!(db.list_devices().await.unwrap().len(), 2);
+
+        // Its own address, or a free one, still counts.
+        let out = db
+            .apply_sighting(eth, Some("10.0.0.68"), t0 + Duration::minutes(3), true)
+            .await
+            .unwrap();
+        assert!(!out.ip_taken);
+        let out = db
+            .apply_sighting(wifi, Some("10.0.0.70"), t0 + Duration::minutes(4), true)
+            .await
+            .unwrap();
+        assert!(!out.ip_taken && out.ip_changed);
+
+        // Once the dock is offline, its old address is free to move.
+        for i in 1..=2 {
+            db.apply_sweep(&[host(wifi, "10.0.0.70")], t0 + Duration::minutes(4 + i), 2)
+                .await
+                .unwrap();
+        }
+        let out = db
+            .apply_sighting(wifi, Some("10.0.0.68"), t0 + Duration::minutes(8), true)
+            .await
+            .unwrap();
+        assert!(!out.ip_taken && out.ip_changed);
+        assert_eq!(ip_of(wifi).await.as_deref(), Some("10.0.0.68"));
+    }
+
+    #[tokio::test]
     async fn unknown_macs_are_created_only_when_allowed() {
         let db = db().await;
         let now = Utc::now();
@@ -410,7 +474,8 @@ mod sightings {
                 device_id: Some(id),
                 new: false,
                 came_online: true,
-                ip_changed: false
+                ip_changed: false,
+                ip_taken: false,
             }
         );
         let d = db.get_device(id).await.unwrap().unwrap();

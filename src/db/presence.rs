@@ -35,6 +35,12 @@ pub struct SightingOutcome {
     pub came_online: bool,
     /// The device's address changed.
     pub ip_changed: bool,
+    /// The sighting's address belongs to another device that is online, so
+    /// it was ignored: the device kept its address, and an unknown MAC was
+    /// not added. A host with two interfaces on the subnet sends ARP with
+    /// either interface's address from either MAC (ARP flux); the next
+    /// sweep sorts out which is whose.
+    pub ip_taken: bool,
 }
 
 /// What [`see_host!`] did to one host.
@@ -239,8 +245,10 @@ impl Db {
     /// Records a passive sighting of `mac` at `at` (between sweeps): the
     /// device is online, its missed-sweep count is reset and `last_seen` is
     /// updated, the same as if a sweep had found it. `ip`, if known, becomes
-    /// its address. An unknown MAC becomes a new device only if `create` and
-    /// `ip` is given; otherwise it is left for the next sweep.
+    /// its address, unless another online device has it (see
+    /// [`SightingOutcome::ip_taken`]). An unknown MAC becomes a new device only
+    /// if `create` and `ip` is given (and not taken); otherwise it is left
+    /// for the next sweep.
     pub async fn apply_sighting(
         &self,
         mac: &str,
@@ -250,15 +258,30 @@ impl Db {
     ) -> sqlx::Result<SightingOutcome> {
         let change = with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
+            let taken = match ip {
+                Some(ip) => sqlx::query_scalar::<_, i64>(
+                    "SELECT id FROM devices WHERE online AND ip = $1 \
+                     AND id NOT IN (SELECT device_id FROM device_macs WHERE mac = $2) LIMIT 1",
+                )
+                .bind(ip)
+                .bind(mac)
+                .fetch_optional(&mut *tx)
+                .await?
+                .is_some(),
+                None => false,
+            };
+            let ip = ip.filter(|_| !taken);
             let change = see_host!(tx, mac, ip, at, create).await?;
             tx.commit().await?;
-            change
+            (change, taken)
         });
+        let (change, ip_taken) = change;
         Ok(SightingOutcome {
             device_id: change.device_id,
             new: change.new,
             came_online: change.came_online,
             ip_changed: change.ip_changed,
+            ip_taken,
         })
     }
 }
