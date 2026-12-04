@@ -9,8 +9,8 @@ optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
 > name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. It sends
-> new-device and up/down alerts (ntfy, Gotify), reads names and reservations from TP-Link Deco routers, and learns
-> names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
+> new-device, up/down and static IP change alerts (ntfy, Gotify), reads names and reservations from TP-Link Deco
+> routers, and learns names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
 > [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
 ## Screenshots
@@ -441,6 +441,12 @@ after the sweep, and the active probes' type, model and OS minutes later. It goe
 (but not before a minute has passed), or after **Wait for details** in the Alerts dialog
 (`alert_new_device_wait_minutes`, default 5; 0 sends it at once). A device you mark Known or name meanwhile gets no
 alert. Waiting alerts are kept in memory, so restarting lanlord during the wait drops them.
+
+A device marked **Static IP** (by you, or from a router reservation) that changes its main address gets an **IP
+changed** alert, sent to channels that take "Static IP devices changing address". That includes a device whose address
+another device took. Several changes between checks (every 30 seconds) are one alert from the first address to the
+last, and a device that is back where it was gets none. Devices without Static IP change addresses all the time under
+DHCP, so they get no alert; their IP changes are still on the Events page.
 
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>

@@ -18,6 +18,7 @@ pub struct AlertChannelRow {
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
+    pub ip_changes: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -34,6 +35,7 @@ pub struct AlertChannelFields {
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
+    pub ip_changes: bool,
 }
 
 impl From<&AlertChannelRow> for AlertChannelFields {
@@ -48,6 +50,7 @@ impl From<&AlertChannelRow> for AlertChannelFields {
             new_devices: c.new_devices,
             watched_devices: c.watched_devices,
             dhcp_servers: c.dhcp_servers,
+            ip_changes: c.ip_changes,
         }
     }
 }
@@ -70,7 +73,7 @@ macro_rules! select_channels {
     ($rest:literal) => {
         concat!(
             "SELECT id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-             dhcp_servers, created_at, updated_at FROM alert_channels ",
+             dhcp_servers, ip_changes, created_at, updated_at FROM alert_channels ",
             $rest
         )
     };
@@ -100,10 +103,10 @@ impl Db {
         with_pool!(self, p => {
             sqlx::query_as(
                 "INSERT INTO alert_channels (name, kind, enabled, url, topic, token, new_devices, \
-                 watched_devices, created_at, updated_at, dhcp_servers) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10) \
+                 watched_devices, created_at, updated_at, dhcp_servers, ip_changes) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11) \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-                 dhcp_servers, created_at, updated_at",
+                 dhcp_servers, ip_changes, created_at, updated_at",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -115,6 +118,7 @@ impl Db {
             .bind(f.watched_devices)
             .bind(now)
             .bind(f.dhcp_servers)
+            .bind(f.ip_changes)
             .fetch_one(p)
             .await
         })
@@ -130,10 +134,11 @@ impl Db {
         with_pool!(self, p => {
             sqlx::query_as(
                 "UPDATE alert_channels SET name = $1, kind = $2, enabled = $3, url = $4, topic = $5, \
-                 token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11 \
+                 token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11, \
+                 ip_changes = $12 \
                  WHERE id = $10 \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-                 dhcp_servers, created_at, updated_at",
+                 dhcp_servers, ip_changes, created_at, updated_at",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -146,6 +151,7 @@ impl Db {
             .bind(now)
             .bind(id)
             .bind(f.dhcp_servers)
+            .bind(f.ip_changes)
             .fetch_optional(p)
             .await
         })

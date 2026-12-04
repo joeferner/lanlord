@@ -66,6 +66,17 @@ pub struct DeviceEvent {
     pub detail: Option<String>,
 }
 
+/// An `ip_change` event of a device with a static IP.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct StaticIpChange {
+    /// The event's ID.
+    pub id: i64,
+    pub device_id: i64,
+    pub at: DateTime<Utc>,
+    pub ip: String,
+    pub previous_ip: String,
+}
+
 #[derive(sqlx::FromRow)]
 struct EventRow {
     id: i64,
@@ -159,6 +170,26 @@ impl Db {
                 .execute(p)
                 .await?
                 .rows_affected())
+        })
+    }
+
+    /// Address changes of devices that have a static IP now, recorded at or
+    /// after `since`, oldest first.
+    pub async fn static_ip_changes_since(
+        &self,
+        since: DateTime<Utc>,
+    ) -> sqlx::Result<Vec<StaticIpChange>> {
+        with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT e.id, e.device_id, e.at, e.ip, e.previous_ip FROM device_events e \
+                 JOIN devices d ON d.id = e.device_id \
+                 WHERE e.kind = 'ip_change' AND e.at >= $1 AND d.static_ip \
+                 AND e.ip IS NOT NULL AND e.previous_ip IS NOT NULL \
+                 ORDER BY e.at, e.id",
+            )
+            .bind(since)
+            .fetch_all(p)
+            .await
         })
     }
 }

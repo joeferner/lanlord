@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use lanlord::{
-    alerts::{Alerter, DhcpServerAlert, Dispatcher},
+    alerts::{Alerter, DhcpServerAlert, Dispatcher, IpChangeWatch},
     api::AppState,
     auth::Auth,
     db::{AlertChannelFields, Db, DeviceChanges, NewDevice, SeenHost},
@@ -104,6 +104,7 @@ fn ntfy(url: &str) -> AlertChannelFields {
         new_devices: true,
         watched_devices: false,
         dhcp_servers: false,
+        ip_changes: false,
     }
 }
 
@@ -118,6 +119,7 @@ fn gotify(url: &str) -> AlertChannelFields {
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,
+        ip_changes: true,
     }
 }
 
@@ -254,6 +256,61 @@ async fn unknown_dhcp_server_alert() {
         message.contains("Gave 10.0.0.120 to Apple, Inc. device (00:03:93:00:00:01)"),
         "{message}"
     );
+}
+
+#[tokio::test]
+async fn static_ip_change_alert() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    let (nas, phone) = ("00:03:93:00:00:05", "00:03:93:00:00:07");
+    let t0 = Utc::now() - Duration::minutes(5);
+    let out = db
+        .apply_sweep(&[host(nas, "10.0.0.5"), host(phone, "10.0.0.7")], t0, 3)
+        .await
+        .unwrap();
+    let nas_id = out.new_device_ids[0];
+    let dev = db.get_device(nas_id).await.unwrap().unwrap();
+    let mut c = DeviceChanges::from(&dev);
+    c.name = Some("NAS".into());
+    c.name_source = Some("user".into());
+    c.static_ip = true;
+    c.static_ip_source = Some("user".into());
+    db.update_device(nas_id, c).await.unwrap();
+
+    let mut watch = IpChangeWatch::default();
+    d.ip_changes(&mut watch, Utc::now()).await.unwrap();
+
+    // Both move; only the NAS has a static IP.
+    db.apply_sweep(
+        &[host(nas, "10.0.0.6"), host(phone, "10.0.0.8")],
+        t0 + Duration::minutes(1),
+        3,
+    )
+    .await
+    .unwrap();
+    d.ip_changes(&mut watch, Utc::now()).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "only the channel that takes IP changes");
+    assert_eq!(got[0].path, "/gotify/message");
+    assert_eq!(got[0].body["title"], "NAS changed IP: 10.0.0.5 → 10.0.0.6");
+    let message = got[0].body["message"].as_str().unwrap();
+    assert!(message.contains("IP: 10.0.0.6"), "{message}");
+
+    // Sent once.
+    d.ip_changes(&mut watch, Utc::now()).await.unwrap();
+    assert!(server.take().is_empty());
+
+    // Away and back between two checks: nothing to say.
+    for (ip, min) in [("10.0.0.9", 2), ("10.0.0.6", 3)] {
+        db.apply_sweep(&[host(nas, ip)], t0 + Duration::minutes(min), 3)
+            .await
+            .unwrap();
+    }
+    d.ip_changes(&mut watch, Utc::now()).await.unwrap();
+    assert!(server.take().is_empty());
 }
 
 #[tokio::test]

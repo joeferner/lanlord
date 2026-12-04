@@ -38,7 +38,7 @@ pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{Device, DeviceChanges, NewDevice};
 pub use dhcp::DhcpClient;
 pub use dhcp_servers::{DhcpServer, DhcpServerSeen};
-pub use events::{DeviceEvent, EventFilter, EventKind};
+pub use events::{DeviceEvent, EventFilter, EventKind, StaticIpChange};
 pub use evidence::{COUNTED_TABLES, EvidencePruned};
 pub use locations::Location;
 pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
