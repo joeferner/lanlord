@@ -407,6 +407,13 @@ up" alert once the merged device is online. Merging is never automatic and canno
   sweep that fails (no raw-socket rights, no interface) still counts as finished; one that crashes is logged and
   counted as failed, and scanning goes on.
 - `/readyz`: the database answers (readiness).
+- `GET /api/v1/system/checks`: what works on this server and what does not, with what to do about it. Covered:
+  raw-socket permission (`CAP_NET_RAW`), the network interface, the ARP socket (sweeps and passive ARP), the DHCP
+  capture, the mDNS and SSDP listeners, and each active probe. Settings shows the same at the top, and the menu
+  button shows an amber dot when something does not work. At startup lanlord also logs one summary once every part
+  has reported (or after 15 seconds): what works, what is turned off, and a warning for each part that does not
+  work fully. The advice is for containers when lanlord runs in one (Docker, Podman, Kubernetes), and `setcap`
+  otherwise.
 - `/metrics`: Prometheus metrics in OpenMetrics format, such as `lanlord_scans_total`,
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,

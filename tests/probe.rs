@@ -27,6 +27,7 @@ use lanlord::{
     api::AppState,
     auth::Auth,
     db::{Db, OpenPort, ProbeFields, SeenHost, Settings},
+    health::{CheckState, Health},
     live::Live,
     metrics::Metrics,
     oui::Oui,
@@ -519,6 +520,10 @@ async fn rescans_fetch_upnp_descriptions_again() {
 }
 
 async fn app(db: &Db, prober: Prober) -> Router {
+    app_with_health(db, prober, Health::new()).await
+}
+
+async fn app_with_health(db: &Db, prober: Prober, health: Health) -> Router {
     let oui = Arc::new(Oui::bundled());
     web::router(AppState {
         db: db.clone(),
@@ -529,6 +534,7 @@ async fn app(db: &Db, prober: Prober) -> Router {
         auth: Auth::none(),
         alerter: Alerter::without_task(db.clone(), oui, Metrics::new()),
         prober,
+        health,
     })
 }
 
@@ -778,4 +784,62 @@ async fn dns_and_netbios_names_come_last() {
     // And when it goes, the next one takes over.
     db.set_probe_name(id, "snmp", None).await.unwrap();
     assert_eq!(name(db.clone()).await, named("NAS-01", "netbios"));
+}
+
+#[tokio::test]
+async fn system_checks_api() {
+    let db = db().await;
+    let prober = Prober::start_with(
+        db.clone(),
+        vec![
+            FakeProbe::named("dns", None) as Arc<dyn Probe>,
+            FakeProbe::named("snmp", None),
+            Arc::new(Unavailable::off("nmap", "turned off in the configuration")),
+            Arc::new(Unavailable::new("gone", "gone is not installed")),
+        ],
+        Live::new(),
+        Metrics::new(),
+        fast(),
+    );
+    let health = Health::new();
+    health.expect("arp", "ARP sweep and passive ARP");
+    health.expect("dhcp", "DHCP capture");
+    health.ok("arp", "raw socket open on eth0");
+    // A stored probe check is replaced by one worked out from the settings.
+    health.set("probe:dns", CheckState::Failed, Some("stale".to_string()));
+    let mut settings = db.settings().await.unwrap();
+    settings.disabled_probes = vec!["snmp".into()];
+    db.save_settings(&settings).await.unwrap();
+    let app = app_with_health(&db, prober, health).await;
+
+    let (s, body) = call(&app, "GET", "/api/v1/system/checks", None).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let states: Vec<(String, String)> = body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["state"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    let want = [
+        ("arp", "ok"),
+        ("dhcp", "pending"),
+        ("probe:dns", "ok"),
+        ("probe:snmp", "off"),
+        ("probe:nmap", "off"),
+        ("probe:gone", "failed"),
+    ];
+    assert_eq!(
+        states,
+        want.map(|(n, s)| (n.to_string(), s.to_string())),
+        "{body}"
+    );
+    assert_eq!(body[0]["label"], "ARP sweep and passive ARP");
+    assert_eq!(body[2]["label"], "DNS probe");
+    assert_eq!(body[3]["detail"], "turned off in Settings");
+    assert_eq!(body[5]["detail"], "gone is not installed");
 }

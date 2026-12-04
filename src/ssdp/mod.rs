@@ -34,6 +34,7 @@ use tokio::{net::UdpSocket, sync::mpsc};
 use crate::{
     config::ScanConfig,
     db::{Db, UpnpFetch},
+    health::{CheckState, Health},
     live::{Live, Topic},
     metrics::Metrics,
     presence::{Presence, Sighting, Source},
@@ -74,9 +75,10 @@ impl Ssdp {
         live: Live,
         metrics: Metrics,
         presence: Presence,
+        health: Health,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(db, cfg, live, metrics, presence, rx));
+        tokio::spawn(run(db, cfg, live, metrics, presence, health, rx));
         Self { search: Some(tx) }
     }
 
@@ -94,6 +96,7 @@ async fn run(
     live: Live,
     metrics: Metrics,
     presence: Presence,
+    health: Health,
     mut search_rx: mpsc::UnboundedReceiver<()>,
 ) {
     // The interface to listen on; retried until it is there.
@@ -101,7 +104,14 @@ async fn run(
         let cfg = cfg.clone();
         match tokio::task::spawn_blocking(move || Target::resolve(&cfg)).await {
             Ok(Ok(t)) => break t,
-            Ok(Err(err)) => tracing::warn!("SSDP: no interface to listen on yet: {err:#}"),
+            Ok(Err(err)) => {
+                tracing::warn!("SSDP: no interface to listen on yet: {err:#}");
+                health.set(
+                    "ssdp",
+                    CheckState::Pending,
+                    format!("waiting for the network interface: {err:#}"),
+                );
+            }
             Err(err) => tracing::warn!("SSDP: {err}"),
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -124,11 +134,28 @@ async fn run(
                 "SSDP: cannot listen on UDP port {} ({err}); only searches find UPnP devices",
                 message::PORT
             );
+            health.limited(
+                "ssdp",
+                format!(
+                    "cannot listen on UDP port {} ({err}; another UPnP or DLNA server may hold \
+                     it), so only lanlord's own searches find UPnP devices, not their \
+                     announcements",
+                    message::PORT
+                ),
+            );
             None
         }
     };
     if listener.is_some() {
         tracing::info!("SSDP: listening on {} ({iface_ip})", target.interface.name);
+        health.ok(
+            "ssdp",
+            format!(
+                "listening on {}, UDP port {}",
+                target.interface.name,
+                message::PORT
+            ),
+        );
     }
     spawn_search(iface_ip, cidr, ann_tx.clone());
 

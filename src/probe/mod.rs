@@ -48,6 +48,7 @@ use utoipa::ToSchema;
 
 use crate::{
     db::{Db, ProbeFields},
+    health::{Check, CheckState},
     live::{Live, Topic},
     metrics::Metrics,
     scan::resolve::{Holder, MacResolver},
@@ -84,18 +85,22 @@ pub enum Readiness {
     Limited(String),
     /// It never runs; says why, e.g. its program is not installed.
     Unavailable(String),
+    /// It never runs: the configuration turns it off; says how.
+    Off(String),
 }
 
 impl Readiness {
     pub fn usable(&self) -> bool {
-        !matches!(self, Readiness::Unavailable(_))
+        matches!(self, Readiness::Ready | Readiness::Limited(_))
     }
 
     /// What keeps the probe from running fully, if anything.
     pub fn problem(&self) -> Option<&str> {
         match self {
             Readiness::Ready => None,
-            Readiness::Limited(why) | Readiness::Unavailable(why) => Some(why),
+            Readiness::Limited(why) | Readiness::Unavailable(why) | Readiness::Off(why) => {
+                Some(why)
+            }
         }
     }
 }
@@ -104,6 +109,8 @@ impl Readiness {
 pub struct Unavailable {
     name: &'static str,
     why: String,
+    /// The configuration turns it off (rather than something missing).
+    off: bool,
 }
 
 impl Unavailable {
@@ -111,6 +118,15 @@ impl Unavailable {
         Self {
             name,
             why: why.into(),
+            off: false,
+        }
+    }
+
+    /// A probe the configuration turns off; `why` says how.
+    pub fn off(name: &'static str, why: impl Into<String>) -> Self {
+        Self {
+            off: true,
+            ..Self::new(name, why)
         }
     }
 }
@@ -125,7 +141,11 @@ impl Probe for Unavailable {
     }
 
     fn readiness(&self) -> Readiness {
-        Readiness::Unavailable(self.why.clone())
+        if self.off {
+            Readiness::Off(self.why.clone())
+        } else {
+            Readiness::Unavailable(self.why.clone())
+        }
     }
 }
 
@@ -304,6 +324,7 @@ impl Prober {
                 Readiness::Unavailable(why) => {
                     tracing::warn!("{} probe is not available: {why}", probe.name())
                 }
+                Readiness::Off(why) => tracing::info!("{} probe: {why}", probe.name()),
             }
         }
         prober
@@ -343,8 +364,43 @@ impl Prober {
                     readiness: match readiness {
                         Readiness::Ready => ProbeReadiness::Ready,
                         Readiness::Limited(_) => ProbeReadiness::Limited,
-                        Readiness::Unavailable(_) => ProbeReadiness::Unavailable,
+                        Readiness::Unavailable(_) | Readiness::Off(_) => {
+                            ProbeReadiness::Unavailable
+                        }
                     },
+                }
+            })
+            .collect()
+    }
+
+    /// Whether each probe works, for the system checks (`probe:<name>`),
+    /// with these settings. Empty while scanning is disabled.
+    pub fn checks(&self, settings: &crate::db::Settings) -> Vec<Check> {
+        if self.shared.is_none() {
+            return Vec::new();
+        }
+        self.probes
+            .iter()
+            .map(|p| {
+                let (state, detail) = match p.readiness() {
+                    Readiness::Off(why) => (CheckState::Off, Some(why)),
+                    Readiness::Unavailable(why) => (CheckState::Failed, Some(why)),
+                    // Not a problem while it does not run.
+                    r if !settings.probe_enabled(p.name()) => (
+                        CheckState::Off,
+                        Some(match r.problem() {
+                            Some(why) => format!("turned off in Settings. If turned on: {why}"),
+                            None => "turned off in Settings".to_string(),
+                        }),
+                    ),
+                    Readiness::Limited(why) => (CheckState::Limited, Some(why)),
+                    Readiness::Ready => (CheckState::Ok, None),
+                };
+                Check {
+                    name: format!("probe:{}", p.name()),
+                    label: format!("{} probe", probe_label(p.name())),
+                    state,
+                    detail,
                 }
             })
             .collect()
@@ -651,6 +707,16 @@ impl Worker {
             .await?;
         self.live.notify(&[Topic::Devices]);
         Ok(())
+    }
+}
+
+/// How a probe is called in messages: `SNMP`, `nmap`, ...
+fn probe_label(name: &str) -> &str {
+    match name {
+        "dns" => "DNS",
+        "netbios" => "NetBIOS",
+        "snmp" => "SNMP",
+        other => other,
     }
 }
 

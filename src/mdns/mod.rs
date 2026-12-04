@@ -39,6 +39,7 @@ use tokio::{net::UdpSocket, sync::mpsc};
 use crate::{
     config::ScanConfig,
     db::{Db, MdnsServiceSeen},
+    health::{CheckState, Health},
     live::{Live, Topic},
     metrics::Metrics,
     presence::{Presence, Sighting, Source},
@@ -100,9 +101,10 @@ impl Mdns {
         live: Live,
         metrics: Metrics,
         presence: Presence,
+        health: Health,
     ) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
-        tokio::spawn(run(db, cfg, live, metrics, presence, rx));
+        tokio::spawn(run(db, cfg, live, metrics, presence, health, rx));
         Self { query: Some(tx) }
     }
 
@@ -126,13 +128,21 @@ async fn run(
     live: Live,
     metrics: Metrics,
     presence: Presence,
+    health: Health,
     mut query_rx: mpsc::UnboundedReceiver<()>,
 ) {
     let target = loop {
         let cfg = cfg.clone();
         match tokio::task::spawn_blocking(move || Target::resolve(&cfg)).await {
             Ok(Ok(t)) => break t,
-            Ok(Err(err)) => tracing::warn!("mDNS: no interface to listen on yet: {err:#}"),
+            Ok(Err(err)) => {
+                tracing::warn!("mDNS: no interface to listen on yet: {err:#}");
+                health.set(
+                    "mdns",
+                    CheckState::Pending,
+                    format!("waiting for the network interface: {err:#}"),
+                );
+            }
             Err(err) => tracing::warn!("mDNS: {err}"),
         }
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -155,11 +165,27 @@ async fn run(
                 "mDNS: cannot listen on UDP port {} ({err}); only queries find devices",
                 packet::PORT
             );
+            health.limited(
+                "mdns",
+                format!(
+                    "cannot listen on UDP port {} ({err}), so only lanlord's own queries find \
+                     devices, not their announcements",
+                    packet::PORT
+                ),
+            );
             None
         }
     };
     if listener.is_some() {
         tracing::info!("mDNS: listening on {} ({iface_ip})", target.interface.name);
+        health.ok(
+            "mdns",
+            format!(
+                "listening on {}, UDP port {}",
+                target.interface.name,
+                packet::PORT
+            ),
+        );
     }
     let querying = std::sync::Arc::new(tokio::sync::Mutex::new(()));
     spawn_query(&db, &querying, iface_ip, cidr, tx.clone(), metrics.clone());

@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { Bell, BookOpen, KeyRound, LogOut, MapPin, Menu, Settings as SettingsIcon, Tag as TagIcon } from "lucide-react";
-import { useMe, useServerInfo } from "@/api/hooks";
+import { systemProblem, useMe, useServerInfo, useSystemChecks } from "@/api/hooks";
 import { useLiveConnected, useLiveUpdates } from "@/api/live";
 import { AlertsDialog } from "@/components/AlertsDialog";
 import { LocationsDialog } from "@/components/LocationsDialog";
@@ -31,6 +31,7 @@ export function Layout() {
   const { data: me } = useMe();
   useLiveUpdates();
   const live = useLiveConnected();
+  const { data: checks } = useSystemChecks();
   const [showSettings, setShowSettings] = useState(false);
   const [showTokens, setShowTokens] = useState(false);
   const [showAlerts, setShowAlerts] = useState(false);
@@ -63,6 +64,7 @@ export function Layout() {
             admin={me?.role === "admin"}
             version={info?.version ?? null}
             live={live}
+            systemProblem={me?.role === "admin" && systemProblem(checks)}
             open={{ tags: () => setShowTags(true), locations: () => setShowLocations(true), tokens: () => setShowTokens(true), alerts: () => setShowAlerts(true), settings: () => setShowSettings(true) }}
           />
         </div>
@@ -90,6 +92,7 @@ function HeaderMenu({
   admin,
   version,
   live,
+  systemProblem,
   open,
 }: {
   /** Shown when logged in with OIDC; `null` without login. */
@@ -99,6 +102,8 @@ function HeaderMenu({
   admin: boolean;
   version: string | null;
   live: boolean;
+  /** Some part of the server does not work fully: Settings says what. */
+  systemProblem: boolean;
   open: Record<"tags" | "locations" | "tokens" | "alerts" | "settings", () => void>;
 }) {
   // Logging out is a real form POST: the server answers with a redirect to the provider's logout.
@@ -111,7 +116,12 @@ function HeaderMenu({
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label="Menu" />}>
           <Menu />
           {/* Only a problem needs to show without opening the menu. */}
-          {!live && <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500" title={liveText} />}
+          {(!live || systemProblem) && (
+            <span
+              className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-amber-500"
+              title={!live ? liveText : "Something does not work: see Settings"}
+            />
+          )}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-56">
           {name && (
@@ -148,6 +158,9 @@ function HeaderMenu({
               </DropdownMenuItem>
               <DropdownMenuItem onClick={open.settings}>
                 <SettingsIcon /> Settings
+                {systemProblem && (
+                  <span className="ml-auto size-1.5 rounded-full bg-amber-500" title="Something does not work: see Settings" />
+                )}
               </DropdownMenuItem>
             </>
           )}

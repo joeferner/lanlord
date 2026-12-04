@@ -564,6 +564,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * System checks
+         * @description What works on this server and what does not, with what to do about it:
+         *     raw-socket permission, the network interface, the ARP socket, the DHCP
+         *     capture, the mDNS and SSDP listeners and each active probe (with the
+         *     current settings). A part that has not started yet is `pending`.
+         */
+        get: operations["get_checks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tags": {
         parameters: {
             query?: never;
@@ -731,6 +754,27 @@ export interface components {
          * @enum {string}
          */
         ChannelKind: "ntfy" | "gotify";
+        /** @description One part of lanlord and whether it works. */
+        Check: {
+            /**
+             * @description What it found, or what is wrong and what to do about it.
+             * @example listening on eth0
+             */
+            detail?: string | null;
+            /**
+             * @description What it is, for people.
+             * @example DHCP capture
+             */
+            label: string;
+            /**
+             * @description Stable key, e.g. `arp` or `probe:nmap`.
+             * @example dhcp
+             */
+            name: string;
+            state: components["schemas"]["CheckState"];
+        };
+        /** @enum {string} */
+        CheckState: "pending" | "ok" | "limited" | "failed" | "off";
         CreateAlertChannel: {
             dhcp_servers?: boolean;
             enabled?: boolean;
@@ -2819,6 +2863,25 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["Change"];
+                };
+            };
+        };
+    };
+    get_checks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Check"][];
                 };
             };
         };

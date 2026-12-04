@@ -34,6 +34,7 @@ use crate::{
     alerts::Alerter,
     config::ScanConfig,
     db::{Db, SeenHost},
+    health::Health,
     live::{Live, Topic},
     mdns::Mdns,
     metrics::{Metrics, SweepCounts},
@@ -152,9 +153,14 @@ impl Scanner {
         alerter: Alerter,
         prober: Prober,
         presence: Presence,
+        health: Health,
     ) -> Self {
         if !cfg.enabled {
             tracing::info!("network scanning is disabled");
+            health.off(
+                "arp",
+                "scanning is turned off in the configuration (scan.enabled = false)",
+            );
             if router.is_some() {
                 tracing::warn!(
                     "the router is polled along with sweeps, so it is not polled either"
@@ -190,6 +196,7 @@ impl Scanner {
             alerter,
             prober,
             presence,
+            health,
             listener: Mutex::new(None),
             due: scanner.due.clone(),
         };
@@ -276,6 +283,7 @@ struct Ctx {
     alerter: Alerter,
     prober: Prober,
     presence: Presence,
+    health: Health,
     /// The ARP listener, opened by the first sweep and kept open.
     listener: Mutex<Option<Arc<arp::Listener>>>,
     /// By when the next sweep should have finished (see [`Scanner::stalled`]).
@@ -434,7 +442,16 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
         db, cfg, status, ..
     } = ctx;
     let cfg = cfg.clone();
-    let target = tokio::task::spawn_blocking(move || net::Target::resolve(&cfg)).await??;
+    let target = match tokio::task::spawn_blocking(move || net::Target::resolve(&cfg)).await? {
+        Ok(t) => {
+            ctx.health.ok("interface", describe_target(&t));
+            t
+        }
+        Err(err) => {
+            ctx.health.failed("interface", format!("{err:#}"));
+            return Err(err);
+        }
+    };
     {
         let mut s = status.write().unwrap();
         s.interface = Some(target.interface.name.clone());
@@ -574,6 +591,11 @@ async fn apply_router(
     Ok(())
 }
 
+/// The interface, address and subnet, for the system checks.
+pub fn describe_target(t: &net::Target) -> String {
+    format!("{} ({}, subnet {})", t.interface.name, t.ip, t.cidr)
+}
+
 /// The ARP listener on `target`: the open one, or a new one if there is none
 /// yet or the interface, address or subnet changed.
 async fn listener(ctx: &Ctx, target: net::Target) -> anyhow::Result<Arc<arp::Listener>> {
@@ -591,11 +613,27 @@ async fn listener(ctx: &Ctx, target: net::Target) -> anyhow::Result<Arc<arp::Lis
         }
     };
     let on_sighting = ctx.presence.arp_callback();
-    let listener = tokio::task::spawn_blocking(move || {
+    let opened = tokio::task::spawn_blocking(move || {
         drop(old); // stops its thread (blocking, briefly)
         arp::Listener::open(&target, on_sighting)
     })
-    .await??;
+    .await?;
+    let listener = match opened {
+        Ok(l) => {
+            ctx.health.ok(
+                "arp",
+                format!("raw socket open on {}", l.target().interface.name),
+            );
+            l
+        }
+        Err(err) => {
+            ctx.health.failed(
+                "arp",
+                format!("{err:#}, so sweeps fail and devices are not seen between them"),
+            );
+            return Err(err);
+        }
+    };
     tracing::info!(
         "ARP: listening on {} ({})",
         listener.target().interface.name,
