@@ -776,7 +776,8 @@
                 "online",
                 "offline",
                 "ip_change",
-                "merged"
+                "merged",
+                "dhcp_server"
               ]
             }
           },
@@ -1130,6 +1131,30 @@
         }
       }
     },
+    "/api/v1/dhcp/servers": {
+      "get": {
+        "tags": [
+          "dhcp"
+        ],
+        "summary": "DHCP servers seen",
+        "description": "Every DHCP server seen answering clients (or chosen by one), by address,\nwith whether it is trusted. Servers not seen for the history period are\nforgotten.",
+        "operationId": "list_dhcp_servers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DhcpServer"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/events": {
       "get": {
         "tags": [
@@ -1151,7 +1176,8 @@
                 "online",
                 "offline",
                 "ip_change",
-                "merged"
+                "merged",
+                "dhcp_server"
               ]
             }
           },
@@ -1820,6 +1846,7 @@
           "has_token",
           "new_devices",
           "watched_devices",
+          "dhcp_servers",
           "created_at",
           "updated_at"
         ],
@@ -1827,6 +1854,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "dhcp_servers": {
+            "type": "boolean",
+            "description": "Gets alerts about DHCP servers that are not trusted."
           },
           "enabled": {
             "type": "boolean",
@@ -1969,6 +2000,9 @@
           "url"
         ],
         "properties": {
+          "dhcp_servers": {
+            "type": "boolean"
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -2603,6 +2637,68 @@
           }
         }
       },
+      "DhcpServer": {
+        "type": "object",
+        "description": "A DHCP server seen on the network: in its replies, or named by a client\nthat accepted its offer.",
+        "required": [
+          "ip",
+          "clients",
+          "first_seen",
+          "last_seen",
+          "alerted"
+        ],
+        "properties": {
+          "alerted": {
+            "type": "boolean",
+            "description": "An \"unknown DHCP server\" alert was sent for it."
+          },
+          "clients": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Clients it answered or was chosen by, within the history kept."
+          },
+          "device_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The device at its address (or with its MAC), if lanlord knows it."
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "first_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ip": {
+            "type": "string",
+            "example": "192.168.1.1"
+          },
+          "last_seen": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "mac": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its MAC, from a reply it sent; `null` if only clients named it."
+          },
+          "trusted": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why it is trusted: `setting` (listed in `dhcp_trusted_servers`) or\n`gateway` (the default gateway, while that list is empty); `null`:\nnot trusted."
+          }
+        }
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Error body returned by every endpoint.",
@@ -2630,7 +2726,8 @@
           "online",
           "offline",
           "ip_change",
-          "merged"
+          "merged",
+          "dhcp_server"
         ]
       },
       "EventPage": {
@@ -3473,6 +3570,7 @@
           "ssdp_enabled",
           "mdns_enabled",
           "dhcp_enabled",
+          "dhcp_trusted_servers",
           "passive_presence_enabled",
           "disabled_probes"
         ],
@@ -3504,6 +3602,16 @@
           "dhcp_enabled": {
             "type": "boolean",
             "description": "Watch the DHCP messages clients broadcast: host names and operating\nsystems (fingerprints)."
+          },
+          "dhcp_trusted_servers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Addresses of the DHCP servers that belong on the network. Any other\nserver seen answering clients is alerted on, once. Empty: the\ndefault gateway is the one trusted server.",
+            "example": [
+              "192.168.1.1"
+            ]
           },
           "disabled_probes": {
             "type": "array",
@@ -3645,13 +3753,20 @@
           "locations",
           "tags",
           "tokens",
-          "alerts"
+          "alerts",
+          "dhcp_servers"
         ]
       },
       "UpdateAlertChannel": {
         "type": "object",
         "description": "Changes to a channel. Omitted fields are left as they are.",
         "properties": {
+          "dhcp_servers": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "enabled": {
             "type": [
               "boolean",
@@ -3845,6 +3960,19 @@
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "dhcp_trusted_servers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the list of trusted DHCP servers (IPv4 addresses); empty\ntrusts the default gateway.",
+            "example": [
+              "192.168.1.1"
             ]
           },
           "disabled_probes": {
@@ -4047,6 +4175,10 @@
     {
       "name": "devices",
       "description": "Devices seen on the network"
+    },
+    {
+      "name": "dhcp",
+      "description": "DHCP servers seen on the network"
     },
     {
       "name": "events",

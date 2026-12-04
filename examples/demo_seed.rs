@@ -903,6 +903,7 @@ async fn main() -> anyhow::Result<()> {
                 parameter_list: Some(h.parameter_list.to_vec()),
                 fqdn: None,
                 requested_ip: Some(ip(d.ip)),
+                server_id: None,
                 option_codes: [53, 61, 50, 12, 60, 55]
                     .into_iter()
                     .filter(|o| match o {

@@ -77,6 +77,7 @@ async fn scenario() {
         token: Some("token".into()),
         new_devices: false,
         watched_devices: true,
+        dhcp_servers: true,
     })
     .await
     .unwrap();

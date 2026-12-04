@@ -26,6 +26,8 @@ pub enum Topic {
     Tokens,
     /// Alert channels (`/alerts/channels`).
     Alerts,
+    /// DHCP servers seen (`/dhcp/servers`).
+    DhcpServers,
 }
 
 impl Topic {
@@ -38,6 +40,7 @@ impl Topic {
         Topic::Tags,
         Topic::Tokens,
         Topic::Alerts,
+        Topic::DhcpServers,
     ];
 }
 

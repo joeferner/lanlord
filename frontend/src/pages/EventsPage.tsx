@@ -13,6 +13,7 @@ const kindLabels: Record<EventKind, string> = {
   offline: "Offline",
   ip_change: "IP changes",
   merged: "Merges",
+  dhcp_server: "DHCP servers",
 };
 
 export function EventsPage() {

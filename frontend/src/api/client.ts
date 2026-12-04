@@ -8,6 +8,7 @@ export type Device = components["schemas"]["Device"];
 export type UpnpDevice = components["schemas"]["UpnpDevice"];
 export type MdnsService = components["schemas"]["MdnsService"];
 export type DhcpClient = components["schemas"]["DhcpClient"];
+export type DhcpServer = components["schemas"]["DhcpServer"];
 export type DeviceProbes = components["schemas"]["DeviceProbes"];
 export type ProbeResult = components["schemas"]["ProbeResult"];
 export type ProbeInfo = components["schemas"]["ProbeInfo"];

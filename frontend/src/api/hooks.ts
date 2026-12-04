@@ -26,6 +26,7 @@ const keys = {
   me: ["me"] as const,
   tokens: ["tokens"] as const,
   alerts: ["alerts"] as const,
+  dhcpServers: ["dhcp_servers"] as const,
 };
 
 export function useDevices() {
@@ -226,6 +227,15 @@ export function useDeleteApiToken() {
 }
 
 /** Alert channels (admins only). */
+/** DHCP servers seen on the network, with whether each is trusted. */
+export function useDhcpServers(enabled: boolean) {
+  return useQuery({
+    queryKey: keys.dhcpServers,
+    queryFn: () => unwrap(api.GET("/api/v1/dhcp/servers")),
+    enabled,
+  });
+}
+
 export function useAlertChannels(enabled: boolean) {
   return useQuery({
     queryKey: keys.alerts,
@@ -429,6 +439,7 @@ export function useUpdateSettings() {
     onSuccess: (settings) => {
       qc.setQueryData(keys.settings, settings);
       void qc.invalidateQueries({ queryKey: keys.scan }); // next sweep time changes
+      void qc.invalidateQueries({ queryKey: keys.dhcpServers }); // which are trusted
     },
   });
 }

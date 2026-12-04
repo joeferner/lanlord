@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRightLeft, Merge, Sparkles, Wifi, WifiOff, type LucideIcon } from "lucide-react";
+import { ArrowRightLeft, Merge, ShieldAlert, Sparkles, Wifi, WifiOff, type LucideIcon } from "lucide-react";
 import type { DeviceEvent, EventKind } from "@/api/client";
 import { dayLabel, fullDate, timeOfDay } from "@/format";
 import { cn } from "@/lib/utils";
@@ -11,6 +11,7 @@ const look: Record<EventKind, { icon: LucideIcon; className: string }> = {
   offline: { icon: WifiOff, className: "bg-muted text-muted-foreground" },
   ip_change: { icon: ArrowRightLeft, className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
   merged: { icon: Merge, className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
+  dhcp_server: { icon: ShieldAlert, className: "bg-destructive/10 text-destructive" },
 };
 
 function describe(e: DeviceEvent): ReactNode {
@@ -30,6 +31,13 @@ function describe(e: DeviceEvent): ReactNode {
       );
     case "merged":
       return <>took over {e.detail ?? "another device"}</>;
+    case "dhcp_server":
+      return (
+        <>
+          answered DHCP as an unknown server at {ip(e.ip)}
+          {e.detail && <> ({e.detail})</>}
+        </>
+      );
   }
 }
 

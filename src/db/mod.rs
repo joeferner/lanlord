@@ -10,6 +10,7 @@ mod alerts;
 mod api_tokens;
 mod devices;
 mod dhcp;
+mod dhcp_servers;
 mod events;
 mod locations;
 mod mdns;
@@ -35,6 +36,7 @@ pub use alerts::{AlertChannelFields, AlertChannelRow, WatchState};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{Device, DeviceChanges, NewDevice};
 pub use dhcp::DhcpClient;
+pub use dhcp_servers::{DhcpServer, DhcpServerSeen};
 pub use events::{DeviceEvent, EventFilter, EventKind};
 pub use locations::Location;
 pub use mdns::{MdnsDetails, MdnsHost, MdnsService, MdnsServiceSeen};
@@ -200,6 +202,8 @@ impl Db {
                 "DELETE FROM router_clients",
                 "DELETE FROM router_nodes",
                 "DELETE FROM dhcp_clients",
+                "DELETE FROM dhcp_server_clients",
+                "DELETE FROM dhcp_servers",
                 "DELETE FROM tags",
                 "DELETE FROM device_macs",
                 "DELETE FROM device_ips",

@@ -49,6 +49,8 @@ pub struct AlertChannel {
     pub new_devices: bool,
     /// Gets down/up alerts of watched devices.
     pub watched_devices: bool,
+    /// Gets alerts about DHCP servers that are not trusted.
+    pub dhcp_servers: bool,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -70,6 +72,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             has_token: row.token.is_some(),
             new_devices: row.new_devices,
             watched_devices: row.watched_devices,
+            dhcp_servers: row.dhcp_servers,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -96,6 +99,8 @@ pub struct CreateAlertChannel {
     new_devices: bool,
     #[serde(default = "default_true")]
     watched_devices: bool,
+    #[serde(default = "default_true")]
+    dhcp_servers: bool,
 }
 
 fn default_true() -> bool {
@@ -119,6 +124,7 @@ pub struct UpdateAlertChannel {
     enabled: Option<bool>,
     new_devices: Option<bool>,
     watched_devices: Option<bool>,
+    dhcp_servers: Option<bool>,
 }
 
 /// A channel to try before saving it.
@@ -226,6 +232,7 @@ async fn create_channel(
         token: req.token,
         new_devices: req.new_devices,
         watched_devices: req.watched_devices,
+        dhcp_servers: req.dhcp_servers,
     })?;
     let row = db.create_alert_channel(&fields).await?;
     Ok((StatusCode::CREATED, Json(row.try_into()?)))
@@ -277,6 +284,9 @@ async fn update_channel(
     }
     if let Some(v) = req.watched_devices {
         f.watched_devices = v;
+    }
+    if let Some(v) = req.dhcp_servers {
+        f.dhcp_servers = v;
     }
     let f = validate(f)?;
     let row = db
@@ -380,6 +390,7 @@ async fn test_unsaved_channel(
         token,
         new_devices: true,
         watched_devices: true,
+        dhcp_servers: true,
     })?;
     let now = Utc::now();
     let channel = AlertChannelRow {
@@ -392,6 +403,7 @@ async fn test_unsaved_channel(
         token: f.token,
         new_devices: true,
         watched_devices: true,
+        dhcp_servers: true,
         created_at: now,
         updated_at: now,
     };

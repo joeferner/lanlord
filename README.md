@@ -245,7 +245,7 @@ the device type. Turn it off in Settings (`mdns_enabled`).
 ### DHCP fingerprints
 
 Devices broadcast a DHCP request when they join or reconnect. lanlord is not the DHCP server; it only watches these
-requests (a raw socket on the scan interface with a kernel filter for UDP port 67: the same permission as the ARP
+requests (a raw socket on the scan interface with a kernel filter for UDP ports 67 and 68: the same permission as the ARP
 sweep, no privileged port, and no clash with a DHCP server on the same host). Requests carry the device's MAC, so they
 are matched by MAC, and one that arrives before the sweep finds the device is used once it does.
 
@@ -255,6 +255,23 @@ the list of options the client asks for (each DHCP client asks in its own order)
 macOS, iOS, Android, Linux and microcontrollers (lwIP) are recognized; other lists are shown but not guessed. The OS
 appears in the device details and helps guess the device type. Lease renewals go to the router directly and are not
 seen. Turn it off in Settings (`dhcp_enabled`).
+
+#### Unknown DHCP servers
+
+A second DHCP server on the network (a router plugged in by a LAN port, a forgotten Pi-hole, a container that brought
+its own) hands out wrong addresses, gateways or DNS servers. lanlord sees DHCP servers in two ways: in their replies,
+when these are broadcast or sent to a relay agent (the capture also takes UDP port 68), and in a device's request
+accepting an offer, which names the server it chose. Replies sent straight to a device are not seen on a switched
+network, but the device's request is.
+
+Trusted servers are the ones listed in `dhcp_trusted_servers` or, while that list is empty, the default gateway of the
+scan interface. Any other server in the scanned subnet gets one **Unknown DHCP server** alert (to channels that take
+them) and a `dhcp_server` event on its device, if lanlord knows it. If there is no default gateway and nothing is
+listed, servers are only recorded. The Alerts dialog lists every server seen, with its device, how many clients it
+served and whether it is trusted; **Trust** adds it to the list, along with the servers trusted until then (so trusting
+your Pi-hole keeps the gateway trusted; **Untrust** the gateway if its DHCP should be off). Servers in other subnets
+answer through a relay agent and are ignored. Servers not seen for the history period (`retention_days`) are forgotten,
+and alerted on again if they come back. `GET /api/v1/dhcp/servers` lists them.
 
 ### Active probes and Rescan
 

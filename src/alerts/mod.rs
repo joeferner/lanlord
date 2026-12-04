@@ -15,6 +15,9 @@
 //!   (`alert_grace_minutes` on the device, else the `alert_down_grace_minutes`
 //!   setting), counted from when the scanner marked it offline.
 //! - **Up**: a watched device whose down alert was sent is back online.
+//! - **Unknown DHCP server**: a DHCP server that is not trusted answered a
+//!   client, or a client accepted its offer (see [`crate::dhcp`]). Once per
+//!   server.
 //!
 //! Whether a down alert was sent is stored on the device, so a restart
 //! neither repeats it nor loses the up alert. The check runs after every
@@ -70,6 +73,17 @@ pub enum Priority {
 enum Route {
     NewDevices,
     WatchedDevices,
+    DhcpServers,
+}
+
+/// A DHCP server that is not trusted, seen serving a client.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DhcpServerAlert {
+    pub ip: String,
+    pub mac: Option<String>,
+    pub client_mac: String,
+    /// The address it gave the client, if known.
+    pub client_ip: Option<String>,
 }
 
 /// Sends alerts. Used by the background task and, for test messages, by the API.
@@ -128,6 +142,28 @@ impl Dispatcher {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Sends an "unknown DHCP server" alert.
+    pub async fn dhcp_server(&self, a: &DhcpServerAlert) -> anyhow::Result<()> {
+        let server = match self.db.device_for_ip(&a.ip).await? {
+            Some((id, _)) => self.device(id).await?,
+            None => match &a.mac {
+                Some(mac) => match self.db.device_for_mac(mac).await? {
+                    Some(id) => self.device(id).await?,
+                    None => None,
+                },
+                None => None,
+            },
+        };
+        let client = match self.db.device_for_mac(&a.client_mac).await? {
+            Some(id) => self.device(id).await?,
+            None => None,
+        };
+        let msg = dhcp_server_message(a, server.as_ref(), client.as_ref(), |mac| {
+            self.oui.lookup(mac).map(str::to_string)
+        });
+        self.deliver(Route::DhcpServers, &msg).await
     }
 
     /// Sends down alerts whose grace period has passed at `now`, and up
@@ -192,6 +228,7 @@ impl Dispatcher {
                     && match route {
                         Route::NewDevices => c.new_devices,
                         Route::WatchedDevices => c.watched_devices,
+                        Route::DhcpServers => c.dhcp_servers,
                     }
             })
             .collect();
@@ -221,6 +258,7 @@ impl Dispatcher {
 
 enum Command {
     NewDevices(Vec<i64>),
+    DhcpServer(DhcpServerAlert),
     Check,
 }
 
@@ -307,6 +345,11 @@ impl Alerter {
         }
     }
 
+    /// A DHCP server that is not trusted was seen (once per server).
+    pub fn dhcp_server(&self, alert: DhcpServerAlert) {
+        self.command(Command::DhcpServer(alert));
+    }
+
     /// Presence may have changed: check watched devices now.
     pub fn check(&self) {
         self.command(Command::Check);
@@ -338,6 +381,11 @@ async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Comm
                     };
                     let wait = chrono::Duration::minutes(wait.into());
                     pending.add(&ids, Utc::now(), wait);
+                }
+                Some(Command::DhcpServer(a)) => {
+                    if let Err(err) = d.dhcp_server(&a).await {
+                        tracing::warn!("DHCP server alert failed: {err:#}");
+                    }
                 }
                 Some(Command::Check) => {}
             },
@@ -399,6 +447,39 @@ fn details(d: &Device) -> String {
         lines.push(format!("IP: {ip}"));
     }
     lines.join("\n")
+}
+
+fn dhcp_server_message(
+    a: &DhcpServerAlert,
+    server: Option<&Device>,
+    client: Option<&Device>,
+    vendor: impl Fn(&str) -> Option<String>,
+) -> Message {
+    let mut lines = Vec::new();
+    match (server, &a.mac) {
+        (Some(d), _) => lines.push(format!("Server: {} ({})", label(d), a.ip)),
+        (None, Some(mac)) => match vendor(mac) {
+            Some(v) => lines.push(format!("Server: {v} device ({mac}) at {}", a.ip)),
+            None => lines.push(format!("Server: {mac} at {}", a.ip)),
+        },
+        (None, None) => lines.push(format!("Server: {}", a.ip)),
+    }
+    let client_name = client.map(label).unwrap_or_else(|| a.client_mac.clone());
+    match &a.client_ip {
+        Some(ip) => lines.push(format!("Gave {ip} to {client_name}")),
+        None => lines.push(format!("Answered {client_name}")),
+    }
+    lines.push(
+        "A second DHCP server can hand out wrong addresses, gateways or DNS. If it belongs on \
+         the network, add it to the trusted DHCP servers in Settings."
+            .into(),
+    );
+    Message {
+        title: format!("Unknown DHCP server: {}", a.ip),
+        body: lines.join("\n"),
+        priority: Priority::High,
+        tags: vec!["warning"],
+    }
 }
 
 fn new_device_message(d: &Device) -> Message {
