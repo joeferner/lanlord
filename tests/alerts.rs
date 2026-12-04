@@ -614,3 +614,35 @@ async fn a_fresh_database_sends_nothing() {
     assert!(server.take().is_empty());
     assert!(db.list_alert_channels().await.unwrap().is_empty());
 }
+
+/// A name with quotes, markup, a newline or emoji (a device can call itself
+/// anything) arrives in every channel exactly as written.
+#[tokio::test]
+async fn odd_names_arrive_as_written() {
+    const ODD: &str = "Bob's \"TV\" <b>&amp; \\ {}\nline two 📺";
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    let mut g = gotify(&server.url);
+    g.new_devices = true;
+    db.create_alert_channel(&g).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+
+    let out = db
+        .apply_sweep(&[host("aa:00:00:00:00:01", "10.0.0.2")], Utc::now(), 1)
+        .await
+        .unwrap();
+    db.apply_router(
+        &[("aa:00:00:00:00:01".into(), ODD.into())],
+        None,
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 2);
+    for r in got {
+        assert_eq!(r.body["title"], format!("New device: {ODD}"), "{}", r.path);
+    }
+}

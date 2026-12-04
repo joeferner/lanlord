@@ -293,7 +293,7 @@ impl Deco {
         let list = result["client_list"]
             .as_array()
             .ok_or_else(|| anyhow!("the Deco's client list is missing"))?;
-        Ok(list.iter().filter_map(parse_client).collect())
+        Ok(parse_each("client", list, parse_client))
     }
 
     /// The MACs of the online clients, from the traffic statistics. On some
@@ -330,7 +330,7 @@ impl Deco {
         let list = result["device_list"]
             .as_array()
             .ok_or_else(|| anyhow!("the Deco's unit list is missing"))?;
-        Ok(Some(list.iter().filter_map(parse_unit).collect()))
+        Ok(Some(parse_each("unit", list, parse_unit)))
     }
 
     /// Which unit each client is connected to (client MAC -> unit MAC), from
@@ -383,16 +383,12 @@ impl Deco {
         let list = result["reservation_list"]
             .as_array()
             .ok_or_else(|| anyhow!("the Deco's reservation list is missing"))?;
-        Ok(Some(
-            list.iter()
-                .filter_map(|r| {
-                    Some(Reservation {
-                        mac: mac::normalize(r["mac"].as_str()?)?,
-                        ip: r["ip"].as_str().and_then(|s| s.parse().ok()),
-                    })
-                })
-                .collect(),
-        ))
+        Ok(Some(parse_each("reservation", list, |r| {
+            Some(Reservation {
+                mac: mac::normalize(r["mac"].as_str()?)?,
+                ip: r["ip"].as_str().and_then(|s| s.parse().ok()),
+            })
+        })))
     }
 }
 
@@ -511,6 +507,20 @@ fn result(mut value: Value) -> anyhow::Result<Value> {
         .into());
     }
     Ok(value["result"].take())
+}
+
+/// Parses each entry of a list. An entry `parse` rejects (no usable MAC) is
+/// logged and skipped; the others still count.
+fn parse_each<T>(what: &str, list: &[Value], parse: impl Fn(&Value) -> Option<T>) -> Vec<T> {
+    list.iter()
+        .filter_map(|v| {
+            let parsed = parse(v);
+            if parsed.is_none() {
+                tracing::debug!("Deco: skipped a {what} without a usable MAC: {v}");
+            }
+            parsed
+        })
+        .collect()
 }
 
 fn parse_client(v: &Value) -> Option<RouterClient> {
@@ -677,6 +687,22 @@ mod tests {
         .unwrap();
         assert_eq!(c.name, None);
         assert!(parse_client(&json!({"mac": "nope"})).is_none());
+    }
+
+    #[test]
+    fn a_bad_entry_skips_only_itself() {
+        let list = [
+            json!({"mac": "aa:bb:cc:dd:ee:01", "name": STANDARD.encode("Laptop")}),
+            json!({"mac": "nope"}),
+            json!("not even an object"),
+            json!({"mac": 42}),
+            json!({"mac": "aa:bb:cc:dd:ee:02", "ip": "not an ip", "online": "maybe"}),
+        ];
+        let macs: Vec<String> = parse_each("client", &list, parse_client)
+            .into_iter()
+            .map(|c| c.mac)
+            .collect();
+        assert_eq!(macs, ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]);
     }
 
     #[test]

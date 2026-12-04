@@ -49,6 +49,11 @@ Without the variable, `tests/database_password.rs` skips itself; everything else
 New integration tests follow the same pattern: get the database from a `db()` helper like the one at the top of
 [`tests/router.rs`](tests/router.rs), which picks Postgres or in-memory SQLite.
 
+Text that comes from the network (names, banners, descriptions, router fields) goes through `db::text` or
+`db::opt_text` when it is bound. Postgres rejects text containing a NUL character, and the error fails the whole
+transaction, so one device's stray NUL would drop the write for every device in the batch.
+[`tests/odd_text.rs`](tests/odd_text.rs) checks each writer with such text.
+
 Schema changes need a new migration in **both** `migrations/sqlite` and `migrations/postgres`. Never edit a migration
 that has been merged: sqlx checks their checksums at startup.
 
@@ -174,7 +179,9 @@ Add a struct with the channel's settings and implement `send`. Use the `reqwest:
 building one. A `Message` has a `title`, a `body`, a `priority` (`Low`, `Default` or `High`) and `tags` (ntfy emoji
 short codes; other services can ignore them). Map the priority onto the service's own scale, as ntfy (2/3/4) and
 Gotify (2/5/8) do. Finish with the `check` helper, which turns an error status into an error that includes the start of
-the server's answer. That error is shown to the admin when they send a test message.
+the server's answer. That error is shown to the admin when they send a test message. Build the request body with
+`serde_json` (or the service's own encoding), never by pasting the title or body into a string: device names can hold
+quotes, markup and newlines.
 
 ### 2. Add a `ChannelKind` variant
 
