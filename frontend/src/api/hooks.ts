@@ -112,6 +112,13 @@ export function useRescanDevice() {
   });
 }
 
+/** Sends a Wake-on-LAN magic packet for each of a device's MACs. */
+export function useWakeDevice() {
+  return useMutation({
+    mutationFn: (id: number) => unwrap(api.POST("/api/v1/devices/{id}/wake", { params: { path: { id } } })),
+  });
+}
+
 const PAGE_SIZE = 50;
 
 /** The events feed, newest first, a page at a time. */

@@ -23,6 +23,7 @@ use lanlord::{
     router,
     scan::{Discovery, Scanner},
     ssdp::Ssdp,
+    wake::Waker,
     web,
 };
 
@@ -159,6 +160,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         alerter,
         prober,
         health,
+        waker: Waker::new(config.scan.clone()),
     });
 
     let listener = tokio::net::TcpListener::bind(config.listen)

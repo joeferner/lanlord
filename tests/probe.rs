@@ -535,6 +535,7 @@ async fn app_with_health(db: &Db, prober: Prober, health: Health) -> Router {
         alerter: Alerter::without_task(db.clone(), oui, Metrics::new()),
         prober,
         health,
+        waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
     })
 }
 

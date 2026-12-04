@@ -101,6 +101,7 @@ async fn api_get(db: &Db, uri: &str) -> Value {
         alerter: Alerter::without_task(db.clone(), oui, Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
+        waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
     });
     let res = app
         .oneshot(Request::get(uri).body(Body::empty()).unwrap())

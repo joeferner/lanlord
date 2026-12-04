@@ -436,6 +436,7 @@ async fn app(db: Db) -> Router {
         alerter: Alerter::without_task(db, OUI.clone(), Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
+        waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
     })
 }
 

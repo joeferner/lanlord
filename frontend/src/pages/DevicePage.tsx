@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Check, Eye, Merge, Pencil, Pin, RefreshCw, Shuffle } from "lucide-react";
+import { ArrowLeft, Check, Eye, Merge, Pencil, Pin, Power, RefreshCw, Shuffle } from "lucide-react";
 import {
   ApiError,
   type Device,
@@ -24,6 +24,7 @@ import {
   useRescanDevice,
   useScanStatus,
   useSettings,
+  useWakeDevice,
 } from "@/api/hooks";
 import { CopyButton } from "@/components/CopyButton";
 import { DeviceSheet } from "@/components/DeviceSheet";
@@ -106,6 +107,7 @@ function DeviceDetail({ device }: { device: Device }) {
         </div>
         {canEdit && (
           <div className="ml-auto flex gap-2">
+            {!noMac && <WakeButton device={device} />}
             {device.ip && <RescanButton device={device} />}
             <Button variant="outline" onClick={() => setMerging(true)} title="Merge this device into another one">
               <Merge /> Merge into…
@@ -162,6 +164,34 @@ function RescanButton({ device }: { device: Device }) {
     >
       <RefreshCw className={cn(state === "running" && "animate-spin")} />
       {state === "running" ? "Rescanning…" : state === "queued" ? "Queued" : "Rescan"}
+    </Button>
+  );
+}
+
+/** Sends a Wake-on-LAN magic packet; shows "Sent" for a few seconds after. */
+function WakeButton({ device }: { device: Device }) {
+  const wake = useWakeDevice();
+  const [sent, setSent] = useState(false);
+  useEffect(() => {
+    if (!sent) return;
+    const timer = setTimeout(() => setSent(false), 4_000);
+    return () => clearTimeout(timer);
+  }, [sent]);
+  const title = wake.error
+    ? `Wake failed: ${wake.error.message}`
+    : sent && wake.data
+      ? `Magic packet sent to ${wake.data.sent_to}. The device shows as online once the next sweep finds it.`
+      : "Send a Wake-on-LAN magic packet. The device needs Wake-on-LAN turned on and must be on the scanned network.";
+  return (
+    <Button
+      variant="outline"
+      disabled={wake.isPending}
+      title={title}
+      onClick={() => wake.mutate(device.id, { onSuccess: () => setSent(true) })}
+      className={cn(wake.error && "border-destructive text-destructive")}
+    >
+      {sent ? <Check /> : <Power />}
+      {sent ? "Sent" : "Wake"}
     </Button>
   );
 }

@@ -19,4 +19,5 @@ pub mod retention;
 pub mod router;
 pub mod scan;
 pub mod ssdp;
+pub mod wake;
 pub mod web;
