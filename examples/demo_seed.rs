@@ -878,6 +878,7 @@ async fn main() -> anyhow::Result<()> {
                 })
                 .collect(),
         ),
+        online_macs: None,
         problems: Vec::new(),
     };
     db.apply_router(

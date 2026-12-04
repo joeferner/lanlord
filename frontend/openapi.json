@@ -3305,7 +3305,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Clients the router reported online at the last poll; `null` if the\nrouter could not list them.",
+            "description": "Clients the router reported online at the last poll, from its client\nlist or, when that failed, its lighter list of online clients (e.g.\na Deco's traffic statistics); `null` if neither worked.",
             "minimum": 0
           },
           "reservations": {
