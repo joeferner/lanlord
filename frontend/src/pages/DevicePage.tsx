@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { ArrowLeft, Check, Eye, Pencil, Pin, RefreshCw, Shuffle } from "lucide-react";
+import { ArrowLeft, Check, Eye, Merge, Pencil, Pin, RefreshCw, Shuffle } from "lucide-react";
 import {
   ApiError,
   type Device,
@@ -30,6 +30,7 @@ import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { deviceTypes } from "@/deviceTypes";
 import { EventList } from "@/components/EventList";
+import { MergeDialog } from "@/components/MergeDialog";
 import { PresenceBar } from "@/components/PresenceBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -72,6 +73,7 @@ function BackLink() {
 function DeviceDetail({ device }: { device: Device }) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
+  const [merging, setMerging] = useState(false);
   const canEdit = useCanEdit();
   // Added by hand without a MAC (e.g. an unmanaged switch): never seen on the network.
   const noMac = device.macs.length === 0;
@@ -105,6 +107,9 @@ function DeviceDetail({ device }: { device: Device }) {
         {canEdit && (
           <div className="ml-auto flex gap-2">
             {device.ip && <RescanButton device={device} />}
+            <Button variant="outline" onClick={() => setMerging(true)} title="Merge this device into another one">
+              <Merge /> Merge into…
+            </Button>
             <Button variant="outline" onClick={() => setEditing(true)}>
               <Pencil /> Edit
             </Button>
@@ -133,7 +138,8 @@ function DeviceDetail({ device }: { device: Device }) {
         </div>
       )}
 
-      <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} historyLink={false} />
+      <MergeDialog device={device} open={merging} onOpenChange={setMerging} />
+      <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} detailsLink={false} />
     </div>
   );
 }

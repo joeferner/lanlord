@@ -17,6 +17,8 @@ pub enum EventKind {
     Offline,
     /// Its IP address changed from `previous_ip` to `ip`.
     IpChange,
+    /// Another device was merged into this one; `detail` names it.
+    Merged,
 }
 
 impl EventKind {
@@ -26,6 +28,7 @@ impl EventKind {
             Self::Online => "online",
             Self::Offline => "offline",
             Self::IpChange => "ip_change",
+            Self::Merged => "merged",
         }
     }
 
@@ -35,6 +38,7 @@ impl EventKind {
             "online" => Self::Online,
             "offline" => Self::Offline,
             "ip_change" => Self::IpChange,
+            "merged" => Self::Merged,
             _ => return None,
         })
     }
@@ -53,6 +57,8 @@ pub struct DeviceEvent {
     pub ip: Option<String>,
     /// Only for `ip_change`.
     pub previous_ip: Option<String>,
+    /// Only for `merged`: the name and MACs of the device merged into this one.
+    pub detail: Option<String>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -64,6 +70,7 @@ struct EventRow {
     at: DateTime<Utc>,
     ip: Option<String>,
     previous_ip: Option<String>,
+    detail: Option<String>,
 }
 
 /// Which events to list. Results are newest first.
@@ -100,7 +107,7 @@ impl Db {
 
         let rows: Vec<EventRow> = with_pool!(self, p => {
             sqlx::query_as(
-                "SELECT e.id, e.device_id, d.name AS device_name, e.kind, e.at, e.ip, e.previous_ip \
+                "SELECT e.id, e.device_id, d.name AS device_name, e.kind, e.at, e.ip, e.previous_ip, e.detail \
                  FROM device_events e JOIN devices d ON d.id = e.device_id \
                  WHERE ($1 IS NULL OR e.device_id = $1) \
                    AND ($2 IS NULL OR e.kind = $2) \
@@ -133,6 +140,7 @@ impl Db {
                     at: r.at,
                     ip: r.ip,
                     previous_ip: r.previous_ip,
+                    detail: r.detail,
                 })
             })
             .collect())

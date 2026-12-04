@@ -15,7 +15,7 @@ export function presenceSegments(device: Device, events: DeviceEvent[], start: n
   if (firstSeen === null) return [{ state: "unseen", start, end }];
 
   const changes = events
-    .filter((e) => e.kind !== "ip_change")
+    .filter((e) => e.kind === "new" || e.kind === "online" || e.kind === "offline")
     .map((e) => ({ kind: e.kind, at: new Date(e.at).getTime(), id: e.id }))
     .filter((e) => e.at <= end)
     .sort((a, b) => a.at - b.at || a.id - b.id);

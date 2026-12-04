@@ -233,6 +233,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge a device into this one
+         * @description Moves the source device's MACs, history and tags to this device, then
+         *     deletes the source. What is known per MAC (automatic names, router,
+         *     UPnP, mDNS and DHCP details) moves with its MAC, and devices connected
+         *     to the source are connected to this one. Probe results are kept from
+         *     whichever device ran each probe last. This device keeps its own name,
+         *     location, comments, type, known and watched flags, grace period and
+         *     link; the source's are dropped. Presence is combined: online if either
+         *     is, and the IP of the one seen last. A `merged` event records it.
+         *
+         *     Merges are never automatic and cannot be undone: a wrong merge mixes
+         *     two devices' history.
+         */
+        post: operations["merge_device"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}/probes": {
         parameters: {
             query?: never;
@@ -865,6 +895,8 @@ export interface components {
         DeviceEvent: {
             /** Format: date-time */
             at: string;
+            /** @description Only for `merged`: the name and MACs of the device merged into this one. */
+            detail?: string | null;
             /** Format: int64 */
             device_id: number;
             /** @description The device's current name, for display. */
@@ -952,7 +984,7 @@ export interface components {
             message: string;
         };
         /** @enum {string} */
-        EventKind: "new" | "online" | "offline" | "ip_change";
+        EventKind: "new" | "online" | "offline" | "ip_change" | "merged";
         /** @description A page of events, newest first. */
         EventPage: {
             events: components["schemas"]["DeviceEvent"][];
@@ -1030,6 +1062,15 @@ export interface components {
              */
             name?: string | null;
             role: components["schemas"]["Role"];
+        };
+        /** @description Which device to merge. */
+        MergeDevice: {
+            /**
+             * Format: int64
+             * @description The device merged into this one and then deleted, e.g. the same phone
+             *     seen again under a new private MAC.
+             */
+            source_id: number;
         };
         /** @description An open port a probe found. */
         OpenPort: {
@@ -2045,7 +2086,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only events of this kind. */
-                kind?: "new" | "online" | "offline" | "ip_change";
+                kind?: "new" | "online" | "offline" | "ip_change" | "merged";
                 /** @description Only events at or after this time (RFC 3339). */
                 since?: string;
                 /** @description Cursor from `next_before` of the previous page. */
@@ -2106,6 +2147,50 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MdnsDetails"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    merge_device: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID: the device that stays */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeDevice"];
+            };
+        };
+        responses: {
+            /** @description The merged device */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Device"];
+                };
+            };
+            /** @description The source is this device or does not exist */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
             404: {
@@ -2252,7 +2337,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Only events of this kind. */
-                kind?: "new" | "online" | "offline" | "ip_change";
+                kind?: "new" | "online" | "offline" | "ip_change" | "merged";
                 /** @description Only events at or after this time (RFC 3339). */
                 since?: string;
                 /** @description Cursor from `next_before` of the previous page. */

@@ -1,0 +1,135 @@
+import { useState } from "react";
+import { useNavigate } from "react-router";
+import type { Device } from "@/api/client";
+import { useDevices, useMergeDevice } from "@/api/hooks";
+import { Button } from "@/components/ui/button";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Label } from "@/components/ui/label";
+import { displayName, timeAgo } from "@/format";
+
+/** What tells two devices apart in the list: presence and first MAC. */
+function hint(d: Device): string {
+  const seen =
+    d.macs.length === 0 ? "no MAC" : d.online ? "online" : d.last_seen ? `last seen ${timeAgo(d.last_seen)}` : "never seen";
+  return [seen, d.macs[0]].filter(Boolean).join(" · ");
+}
+
+/**
+ * Merges `device` into another device the user picks, e.g. a phone seen again
+ * under a new private MAC into the device set up for it. `device` is deleted;
+ * on success this goes to the device it was merged into.
+ */
+export function MergeDialog({
+  device,
+  open,
+  onOpenChange,
+}: {
+  device: Device;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const navigate = useNavigate();
+  const { data: devices = [] } = useDevices();
+  const merge = useMergeDevice();
+  const [targetId, setTargetId] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+
+  const byId = new Map(devices.filter((d) => d.id !== device.id).map((d) => [String(d.id), d]));
+  const q = query.trim().toLowerCase();
+  const items = [...byId.values()]
+    .filter((d) => !q || [displayName(d), d.ip ?? "", ...d.macs].some((v) => v.toLowerCase().includes(q)))
+    .sort((a, b) => displayName(a).localeCompare(displayName(b), undefined, { numeric: true, sensitivity: "base" }))
+    .map((d) => String(d.id));
+  const target = targetId ? byId.get(targetId) : undefined;
+
+  const close = (next: boolean) => {
+    if (merge.isPending) return;
+    onOpenChange(next);
+    if (!next) {
+      setTargetId(null);
+      setQuery("");
+      merge.reset();
+    }
+  };
+
+  const submit = async () => {
+    if (!target) return;
+    // Awaited rather than an onSuccess callback: the refetch after the merge
+    // finds this device gone and unmounts the dialog before such a callback runs.
+    try {
+      const merged = await merge.mutateAsync({ id: target.id, sourceId: device.id });
+      onOpenChange(false);
+      void navigate(`/devices/${merged.id}`);
+    } catch {
+      // Shown from merge.error.
+    }
+  };
+
+  const name = displayName(device);
+  return (
+    <Dialog open={open} onOpenChange={close}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Merge {name} into another device</DialogTitle>
+          <DialogDescription>
+            For a device that came back under a new MAC address, such as a phone with a private Wi-Fi address.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-2">
+          <Label htmlFor="merge-target">Merge into</Label>
+          <Combobox
+            autoHighlight
+            items={items}
+            filter={null}
+            value={targetId}
+            onValueChange={(v: string | null) => setTargetId(v)}
+            inputValue={query}
+            onInputValueChange={setQuery}
+            itemToStringLabel={(id: string) => {
+              const d = byId.get(id);
+              return d ? displayName(d) : "";
+            }}
+          >
+            <ComboboxInput id="merge-target" className="w-full" placeholder="Search by name, IP or MAC" />
+            <ComboboxContent>
+              <ComboboxEmpty>No matching device</ComboboxEmpty>
+              <ComboboxList>
+                {(id: string) => {
+                  const d = byId.get(id)!;
+                  return (
+                    <ComboboxItem key={id} value={id}>
+                      <span className="min-w-0">
+                        <span className="block truncate">{displayName(d)}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{hint(d)}</span>
+                      </span>
+                    </ComboboxItem>
+                  );
+                }}
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
+        </div>
+
+        {target && (
+          <p className="text-sm text-muted-foreground">
+            {name}&apos;s MAC addresses, history and tags move to <strong className="text-foreground">{displayName(target)}</strong>,
+            then {name} is deleted. {displayName(target)} keeps its own name, location, comments, type and alert settings.{" "}
+            <strong className="text-foreground">This cannot be undone.</strong>
+          </p>
+        )}
+        {merge.error && <p className="text-sm text-destructive">{merge.error.message}</p>}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => close(false)} disabled={merge.isPending}>
+            Cancel
+          </Button>
+          <Button variant="destructive" onClick={() => void submit()} disabled={!target || merge.isPending}>
+            {merge.isPending ? "Merging…" : "Merge"}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}

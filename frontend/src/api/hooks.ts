@@ -303,6 +303,16 @@ export function useUpdateDevice() {
   });
 }
 
+/** Merges `sourceId` into device `id`; resolves to the merged device. */
+export function useMergeDevice() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ id, sourceId }: { id: number; sourceId: number }) =>
+      unwrap(api.POST("/api/v1/devices/{id}/merge", { params: { path: { id } }, body: { source_id: sourceId } })),
+    onSuccess: invalidate,
+  });
+}
+
 export function useDeleteDevice() {
   const invalidate = useInvalidateAll();
   return useMutation({

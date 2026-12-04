@@ -775,7 +775,8 @@
                 "new",
                 "online",
                 "offline",
-                "ip_change"
+                "ip_change",
+                "merged"
               ]
             }
           },
@@ -868,6 +869,69 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MdnsDetails"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/{id}/merge": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Merge a device into this one",
+        "description": "Moves the source device's MACs, history and tags to this device, then\ndeletes the source. What is known per MAC (automatic names, router,\nUPnP, mDNS and DHCP details) moves with its MAC, and devices connected\nto the source are connected to this one. Probe results are kept from\nwhichever device ran each probe last. This device keeps its own name,\nlocation, comments, type, known and watched flags, grace period and\nlink; the source's are dropped. Presence is combined: online if either\nis, and the IP of the one seen last. A `merged` event records it.\n\nMerges are never automatic and cannot be undone: a wrong merge mixes\ntwo devices' history.",
+        "operationId": "merge_device",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID: the device that stays",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeDevice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The merged device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Device"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The source is this device or does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -1086,7 +1150,8 @@
                 "new",
                 "online",
                 "offline",
-                "ip_change"
+                "ip_change",
+                "merged"
               ]
             }
           },
@@ -2340,6 +2405,13 @@
             "type": "string",
             "format": "date-time"
           },
+          "detail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Only for `merged`: the name and MACs of the device merged into this one."
+          },
           "device_id": {
             "type": "integer",
             "format": "int64"
@@ -2549,7 +2621,8 @@
           "new",
           "online",
           "offline",
-          "ip_change"
+          "ip_change",
+          "merged"
         ]
       },
       "EventPage": {
@@ -2755,6 +2828,21 @@
             "$ref": "#/components/schemas/Role"
           }
         }
+      },
+      "MergeDevice": {
+        "type": "object",
+        "description": "Which device to merge.",
+        "required": [
+          "source_id"
+        ],
+        "properties": {
+          "source_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The device merged into this one and then deleted, e.g. the same phone\nseen again under a new private MAC."
+          }
+        },
+        "additionalProperties": false
       },
       "OpenPort": {
         "type": "object",

@@ -329,6 +329,10 @@ devices are marked "Random MAC". Devices whose MACs are all random are forgotten
 offline (`forget_random_mac_days`; 0 keeps them), unless you named them, marked them known or watched, or edited them in
 any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`).
 
+When a device you know comes back under a new MAC, open the new device and choose **Merge into…** to fold it into the
+one you set up. The new device's MACs, history and tags move over and it is deleted; the device you merge into keeps
+its name, location, comments, type and alert settings. Merging is never automatic and cannot be undone.
+
 ### Health and metrics
 
 - `/healthz`: the process is up (liveness).
