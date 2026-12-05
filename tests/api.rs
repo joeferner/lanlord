@@ -422,7 +422,7 @@ async fn settings_api() {
                "dhcp_trusted_servers": [],
                "passive_presence_enabled": true, "router_presence_max_minutes": 60,
                "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
-               "local_domains": []})
+               "local_domains": [], "ignore_list": []})
     );
 
     let (s, settings) = call(
@@ -435,7 +435,8 @@ async fn settings_api() {
                     "alert_new_device_wait_minutes": 0,
                     "dhcp_trusted_servers": ["192.168.1.2", " 192.168.1.1 ", "192.168.1.2"],
                     "disabled_probes": ["snmp", "nmap", "snmp"], "probe_refresh_hours": 0,
-                    "router_presence_max_minutes": 0}),
+                    "router_presence_max_minutes": 0,
+                    "ignore_list": ["172.17.9.9/16", "AA-BB-CC-DD-EE-FF", " 10.0.0.5 ", "aabb.ccdd.eeff"]}),
         ),
     )
     .await;
@@ -449,7 +450,7 @@ async fn settings_api() {
                "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
                "passive_presence_enabled": true, "router_presence_max_minutes": 0,
                "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
-               "local_domains": []})
+               "local_domains": [], "ignore_list": ["10.0.0.5", "172.17.0.0/16", "aa:bb:cc:dd:ee:ff"]})
     );
 
     for body in [
@@ -464,6 +465,9 @@ async fn settings_api() {
         json!({"disabled_probes": "nmap"}),
         json!({"probe_refresh_hours": 8761}),
         json!({"router_presence_max_minutes": 10081}),
+        json!({"ignore_list": ["router"]}),
+        json!({"ignore_list": ["10.0.0.0/33"]}),
+        json!({"ignore_list": "10.0.0.5"}),
         json!({"local_domains": ["has space"]}),
         json!({"local_domains": "lan"}),
     ] {
@@ -1850,4 +1854,57 @@ async fn import_devices_csv() {
     // Not a device file.
     let (s, _) = import(&app, "a,b\n1,2\n", false).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// Devices on the ignore list are hidden from the list (and its CSV), and
+/// shown with `ignored=true`; changing the list applies at once.
+#[tokio::test]
+async fn ignored_devices_are_hidden() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let host = |mac: &str, ip: &str| SeenHost {
+        mac: mac.into(),
+        ip: ip.into(),
+    };
+    db.apply_sweep(
+        &[
+            host("aa:00:00:00:00:01", "192.168.1.10"),
+            host("aa:00:00:00:00:02", "172.17.0.2"),
+        ],
+        chrono::Utc::now(),
+        3,
+    )
+    .await
+    .unwrap();
+    let ips = |list: &Value| -> Vec<String> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["ip"].as_str().unwrap().to_string())
+            .collect()
+    };
+
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"ignore_list": ["172.17.0.0/16"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    assert_eq!(ips(&list), ["192.168.1.10"]);
+    assert_eq!(list[0]["ignored"], false);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?ignored=true", None).await;
+    assert_eq!(ips(&list), ["172.17.0.2"]);
+    assert_eq!(list[0]["ignored"], true);
+
+    call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"ignore_list": []})),
+    )
+    .await;
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    assert_eq!(ips(&list).len(), 2);
 }

@@ -972,3 +972,150 @@ async fn changes_count(db: &Db) -> usize {
     .unwrap()
     .len()
 }
+
+/// The ignore list (lanlord #66): listed hosts are not added, and devices
+/// that match are hidden, never marked offline, and come back when the
+/// entry is removed.
+#[tokio::test]
+async fn ignore_list() {
+    use lanlord::db::EventFilter;
+
+    let db = db().await;
+    let set_ignored = |list: &[&str]| {
+        let db = db.clone();
+        let list: Vec<String> = list.iter().map(|s| s.to_string()).collect();
+        async move {
+            let mut s = db.settings().await.unwrap();
+            s.ignore_list = list;
+            s.validate().unwrap();
+            db.save_settings(&s).await.unwrap();
+            db.apply_ignore_list().await.unwrap()
+        }
+    };
+    let by_mac = |mac: &'static str| {
+        let db = db.clone();
+        async move {
+            db.list_devices()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|d| d.macs.iter().any(|m| m == mac))
+        }
+    };
+    let t0 = Utc::now();
+    let at = |minutes: i64| t0 + Duration::minutes(minutes);
+    let (keep, gone, own) = (
+        "aa:00:00:00:00:01",
+        "aa:00:00:00:00:02",
+        "aa:00:00:00:00:03",
+    );
+
+    // Two devices, and this machine itself.
+    db.apply_sweep(
+        &[
+            host(keep, "10.0.0.5"),
+            host(gone, "10.0.0.6"),
+            host(own, "10.0.0.2"),
+        ],
+        t0,
+        1,
+    )
+    .await
+    .unwrap();
+
+    // Ignoring one device's address and this machine's MAC hides both.
+    assert_eq!(set_ignored(&["10.0.0.6", own]).await, 2);
+    assert!(by_mac(gone).await.unwrap().ignored);
+    assert!(by_mac(own).await.unwrap().ignored);
+    assert!(!by_mac(keep).await.unwrap().ignored);
+    assert_eq!(set_ignored(&["10.0.0.6", own]).await, 0, "nothing new");
+
+    // Hosts on the list: no new devices (an address, a subnet, a MAC), and
+    // ignored devices are not counted, seen or missed.
+    let out = db
+        .apply_sweep(
+            &[
+                host(keep, "10.0.0.5"),
+                host(own, "10.0.0.2"),
+                host("bb:00:00:00:00:01", "172.17.0.3"),
+                host("bb:00:00:00:00:02", "10.0.0.20"),
+            ],
+            at(5),
+            1,
+        )
+        .await
+        .unwrap();
+    set_ignored(&["10.0.0.6", own, "172.17.0.0/16", "bb:00:00:00:00:02"]).await;
+    let out2 = db
+        .apply_sweep(
+            &[
+                host(keep, "10.0.0.5"),
+                host("bb:00:00:00:00:01", "172.17.0.3"),
+                host("bb:00:00:00:00:02", "10.0.0.20"),
+            ],
+            at(10),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!((out2.new_devices, out2.went_offline), (0, 0));
+    assert_eq!(out.went_offline, 0, "ignored devices never go offline");
+    assert!(by_mac(gone).await.unwrap().online);
+    assert!(
+        by_mac(own).await.unwrap().last_seen < Some(at(1)),
+        "not seen since it was ignored"
+    );
+    // bb:..:01 was added at 5 minutes, before its subnet was listed; it is
+    // hidden now. bb:..:02 was added too and is hidden by its MAC.
+    assert!(by_mac("bb:00:00:00:00:01").await.unwrap().ignored);
+    assert!(by_mac("bb:00:00:00:00:02").await.unwrap().ignored);
+
+    // Passive sightings of listed hosts change nothing either.
+    let seen = db
+        .apply_sighting("cc:00:00:00:00:01", Some("172.17.0.9"), at(11), true)
+        .await
+        .unwrap();
+    assert_eq!(seen.device_id, None);
+    assert!(by_mac("cc:00:00:00:00:01").await.is_none());
+    let seen = db
+        .apply_sighting(gone, Some("10.0.0.7"), at(11), true)
+        .await
+        .unwrap();
+    assert_eq!(seen.device_id, None, "an ignored device stays as it was");
+    assert_eq!(by_mac(gone).await.unwrap().ip.as_deref(), Some("10.0.0.6"));
+
+    // A known device seen at a listed address is hidden at once, rather
+    // than going offline.
+    db.apply_sighting(keep, Some("172.17.0.10"), at(12), false)
+        .await
+        .unwrap();
+    assert!(by_mac(keep).await.unwrap().ignored);
+
+    // Events of ignored devices are left out unless one device is asked for.
+    let events = |device_id| {
+        let db = db.clone();
+        async move {
+            db.list_events(&EventFilter {
+                device_id,
+                limit: 100,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+        }
+    };
+    assert!(events(None).await.is_empty(), "every device is ignored now");
+    let gone_id = by_mac(gone).await.unwrap().id;
+    assert!(!events(Some(gone_id)).await.is_empty());
+
+    // Emptying the list brings every device back; the one that was not
+    // swept since goes offline at the next sweep.
+    assert_eq!(set_ignored(&[]).await, 5);
+    let out = db
+        .apply_sweep(&[host(keep, "10.0.0.5")], at(20), 1)
+        .await
+        .unwrap();
+    assert!(out.went_offline >= 1);
+    assert!(!by_mac(gone).await.unwrap().online);
+    assert!(!events(None).await.is_empty());
+}

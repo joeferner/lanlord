@@ -304,6 +304,24 @@ macro_rules! see_host {
     };
 }
 
+/// Marks the device `$mac` belongs to (if any) ignored, inside transaction
+/// `$tx`: a host of it matched the ignore list.
+macro_rules! mark_ignored {
+    ($tx:expr, $mac:expr) => {
+        async {
+            let mac: &str = $mac;
+            sqlx::query(
+                "UPDATE devices SET ignored = TRUE \
+                 WHERE id = (SELECT device_id FROM device_macs WHERE mac = $1)",
+            )
+            .bind(mac)
+            .execute(&mut *$tx)
+            .await
+            .map(|_| ())
+        }
+    };
+}
+
 impl Db {
     /// Records the hosts seen by a sweep at `at`:
     /// - known MACs: device online, `last_seen` updated, missed count reset;
@@ -312,7 +330,10 @@ impl Db {
     /// - unknown MACs: new device
     /// - any other device that had one of the hosts' addresses loses it
     /// - devices that were not seen: missed count +1; offline once it reaches
-    ///   `offline_after` consecutive sweeps.
+    ///   `offline_after` consecutive sweeps
+    /// - hosts on the ignore list, and devices marked ignored, are skipped
+    ///   (a device a host of which matches is marked ignored); ignored
+    ///   devices count no misses.
     ///
     /// Each change is also recorded in `device_events` (new, online, offline,
     /// ip_change).
@@ -338,14 +359,26 @@ impl Db {
         offline_after: u32,
     ) -> sqlx::Result<SweepOutcome> {
         let mut out = SweepOutcome::default();
+        let ignore = self.settings().await?.ignore();
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
 
             // Count a miss for every device the scanner has seen before; the
-            // ones seen now are reset to 0 below.
-            sqlx::query("UPDATE devices SET missed_sweeps = missed_sweeps + 1 WHERE first_seen IS NOT NULL")
-                .execute(&mut *tx)
-                .await?;
+            // ones seen now are reset to 0 below. Ignored devices are never
+            // marked offline.
+            sqlx::query(
+                "UPDATE devices SET missed_sweeps = missed_sweeps + 1 \
+                 WHERE first_seen IS NOT NULL AND NOT ignored",
+            )
+            .execute(&mut *tx)
+            .await?;
+            let ignored_macs: HashSet<String> = sqlx::query_scalar(
+                "SELECT m.mac FROM device_macs m JOIN devices d ON d.id = m.device_id WHERE d.ignored",
+            )
+            .fetch_all(&mut *tx)
+            .await?
+            .into_iter()
+            .collect();
 
             // Each MAC once, with every address it was seen at, in order.
             let mut by_mac: Vec<(&str, Vec<&str>)> = Vec::new();
@@ -361,6 +394,13 @@ impl Db {
                 }
             }
             for (mac, ips) in &by_mac {
+                if ignored_macs.contains(*mac) {
+                    continue;
+                }
+                if ignore.matches(mac, ips.iter().copied()) {
+                    mark_ignored!(tx, *mac).await?;
+                    continue;
+                }
                 let direct = !router_only.contains(*mac);
                 let change = see_host!(tx, *mac, ips.as_slice(), at, true, true, direct).await?;
                 if change.new {
@@ -375,7 +415,8 @@ impl Db {
             // The offline event is stamped with the last sighting, which is
             // when the device actually left (not when we noticed).
             let gone: Vec<(i64, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
-                "UPDATE devices SET online = FALSE, offline_since = $2 WHERE online AND missed_sweeps >= $1 \
+                "UPDATE devices SET online = FALSE, offline_since = $2 \
+                 WHERE online AND NOT ignored AND missed_sweeps >= $1 \
                  RETURNING id, ip, last_seen",
             )
             .bind(i64::from(offline_after))
@@ -453,7 +494,7 @@ impl Db {
         let rows: Vec<(i64, String, String)> = with_pool!(self, p => {
             sqlx::query_as(
                 "SELECT d.id, m.mac, d.ip FROM devices d JOIN device_macs m ON m.device_id = d.id \
-                 WHERE d.online AND d.ip IS NOT NULL \
+                 WHERE d.online AND NOT d.ignored AND d.ip IS NOT NULL \
                  ORDER BY d.last_seen, d.id, m.last_seen IS NULL, m.last_seen DESC, m.mac",
             )
             .fetch_all(p)
@@ -472,7 +513,7 @@ impl Db {
     pub async fn online_device_count_except(&self, mac: &str) -> sqlx::Result<i64> {
         with_pool!(self, p => {
             sqlx::query_scalar(
-                "SELECT COUNT(*) FROM devices d WHERE d.online \
+                "SELECT COUNT(*) FROM devices d WHERE d.online AND NOT d.ignored \
                  AND NOT EXISTS (SELECT 1 FROM device_macs m WHERE m.device_id = d.id AND m.mac = $1)",
             )
             .bind(mac)
@@ -496,8 +537,24 @@ impl Db {
         at: DateTime<Utc>,
         create: bool,
     ) -> sqlx::Result<SightingOutcome> {
+        let ignore = self.settings().await?.ignore();
         let change = with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
+            let device_ignored: bool = sqlx::query_scalar::<_, i64>(
+                "SELECT d.id FROM device_macs m JOIN devices d ON d.id = m.device_id \
+                 WHERE m.mac = $1 AND d.ignored",
+            )
+            .bind(mac)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some();
+            if device_ignored || ignore.matches(mac, ip) {
+                if !device_ignored {
+                    mark_ignored!(tx, mac).await?;
+                }
+                tx.commit().await?;
+                return Ok(SightingOutcome::default());
+            }
             let taken = match ip {
                 Some(ip) => sqlx::query_scalar::<_, i64>(
                     "SELECT d.id FROM device_ips i JOIN devices d ON d.id = i.device_id \

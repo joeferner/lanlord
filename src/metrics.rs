@@ -367,7 +367,8 @@ impl Metrics {
         m.devices.clear();
         // Devices without a MAC (added by hand, e.g. an unmanaged switch) are
         // never online or offline: not counted.
-        for d in devices.iter().filter(|d| !d.macs.is_empty()) {
+        // Ignored devices are hidden.
+        for d in devices.iter().filter(|d| !d.macs.is_empty() && !d.ignored) {
             m.devices
                 .get_or_create(&DeviceLabels {
                     status: if d.online { "online" } else { "offline" },
