@@ -573,7 +573,11 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        /** Update settings */
+        /**
+         * Update settings
+         * @description `scan_interval_secs` cannot be set shorter than a sweep of the subnet
+         *     takes (`estimated_sweep_secs` in `GET /scan`).
+         */
         patch: operations["update_settings"];
         trace?: never;
     };
@@ -1538,6 +1542,13 @@ export interface components {
             cidr?: string | null;
             /** @description `false` if scanning is turned off in the configuration. */
             enabled: boolean;
+            /**
+             * Format: int32
+             * @description About how long a sweep of that subnet takes at most, in seconds. The
+             *     scan interval cannot be set shorter.
+             * @example 9
+             */
+            estimated_sweep_secs?: number | null;
             /**
              * @description Interface used by the last sweep.
              * @example eth0

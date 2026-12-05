@@ -68,6 +68,10 @@ pub struct ScanStatus {
     /// Subnet swept by the last sweep.
     #[schema(example = "192.168.1.0/24")]
     pub cidr: Option<String>,
+    /// About how long a sweep of that subnet takes at most, in seconds. The
+    /// scan interval cannot be set shorter.
+    #[schema(example = 9)]
+    pub estimated_sweep_secs: Option<u32>,
     pub last_scan: Option<ScanSummary>,
     pub next_scan_at: Option<DateTime<Utc>>,
     /// The router integration; `null` if none is configured.
@@ -668,27 +672,33 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
 async fn arp_sweep(ctx: &Ctx) -> anyhow::Result<Swept> {
     let cfg = ctx.cfg.clone();
     let target = match tokio::task::spawn_blocking(move || net::Target::resolve(&cfg)).await? {
-        Ok(t) => {
-            ctx.health.ok("interface", describe_target(&t));
-            t
-        }
+        Ok(t) => t,
         Err(err) => {
             ctx.health.failed("interface", format!("{err:#}"));
             return Err(err);
         }
     };
+    let cidr = target.cidr;
+    let mut opts = arp::SweepOptions::for_subnet(cidr);
+    let estimate = opts.estimate(cidr);
+    let interval = interval(&ctx.db).await;
+    match sweep_too_long(estimate, interval) {
+        None => ctx.health.ok("interface", describe_target(&target)),
+        Some(why) => {
+            tracing::warn!("{why}");
+            ctx.health
+                .limited("interface", format!("{}; {why}", describe_target(&target)));
+        }
+    }
     {
         let mut s = ctx.status.write().unwrap();
         s.interface = Some(target.interface.name.clone());
-        s.cidr = Some(target.cidr.to_string());
+        s.cidr = Some(cidr.to_string());
+        s.estimated_sweep_secs = Some(estimate.as_secs_f64().ceil() as u32);
     }
-    let cidr = target.cidr;
     let own_mac = target.mac.to_string().to_ascii_lowercase();
     let listener = listener(ctx, target).await?;
-    let opts = arp::SweepOptions {
-        expected: expected_hosts(&ctx.db.online_hosts().await?, cidr),
-        ..Default::default()
-    };
+    opts.expected = expected_hosts(&ctx.db.online_hosts().await?, cidr);
     // The router is asked while the ARP sweep runs.
     let (found, snapshot) = tokio::join!(
         tokio::task::spawn_blocking(move || listener.sweep(&opts)),
@@ -713,6 +723,20 @@ async fn arp_sweep(ctx: &Ctx) -> anyhow::Result<Swept> {
         snapshot,
         retried: found.retried,
         recovered: found.recovered,
+    })
+}
+
+/// Why the scan interval is too short for a sweep that takes about
+/// `estimate`, or `None` if it is not: sweeps then run back to back, so the
+/// interval means nothing and the network gets broadcasts nonstop.
+fn sweep_too_long(estimate: Duration, interval: Duration) -> Option<String> {
+    (estimate > interval).then(|| {
+        format!(
+            "a sweep takes about {} s, longer than the scan interval of {} s, so sweeps run back \
+             to back; set a longer interval",
+            estimate.as_secs_f64().ceil(),
+            interval.as_secs()
+        )
     })
 }
 
@@ -877,6 +901,18 @@ mod tests {
             due: Arc::new(Mutex::new(due)),
         };
         (scanner, rx)
+    }
+
+    #[test]
+    fn warns_when_sweeps_cannot_fit_the_interval() {
+        let secs = Duration::from_secs;
+        assert_eq!(sweep_too_long(secs(9), secs(300)), None);
+        assert_eq!(sweep_too_long(secs(300), secs(300)), None);
+        let why = sweep_too_long(Duration::from_millis(152_400), secs(60)).unwrap();
+        assert!(
+            why.contains("about 153 s") && why.contains("of 60 s"),
+            "{why}"
+        );
     }
 
     #[test]

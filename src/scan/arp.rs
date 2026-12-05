@@ -42,6 +42,7 @@ use std::{
 };
 
 use anyhow::{Context, bail};
+use ipnetwork::Ipv4Network;
 use pnet_datalink::{Channel, DataLinkReceiver, DataLinkSender, MacAddr};
 use pnet_packet::{
     MutablePacket, Packet,
@@ -54,7 +55,8 @@ use super::net::{Target, hosts, is_host};
 /// Tuning for one sweep.
 #[derive(Debug, Clone)]
 pub struct SweepOptions {
-    /// Request rounds; a second round catches hosts that dropped the first.
+    /// Broadcast rounds; a second round catches hosts that dropped the
+    /// first. See [`SweepOptions::for_subnet`].
     pub rounds: u32,
     /// Pause between requests, to avoid flooding the LAN and the switch.
     pub packet_interval: Duration,
@@ -84,6 +86,41 @@ impl Default for SweepOptions {
             retry_rounds: 3,
             retry_wait: Duration::from_millis(1500),
         }
+    }
+}
+
+/// Subnets with a prefix shorter than this (more than 1022 hosts) get one
+/// broadcast round: a second would double a sweep that already takes long,
+/// and the hosts it is for are mostly the ones online before the sweep,
+/// which are asked again by unicast anyway.
+pub const TWO_ROUNDS_MIN_PREFIX: u8 = 22;
+
+/// How much longer than asked a pause between requests takes (scheduler
+/// overshoot: about 5% for 2 ms on an idle machine), for estimates.
+const SLEEP_OVERSHOOT: f64 = 1.1;
+
+impl SweepOptions {
+    /// The defaults, with one broadcast round on a large subnet (see
+    /// [`TWO_ROUNDS_MIN_PREFIX`]).
+    pub fn for_subnet(cidr: Ipv4Network) -> Self {
+        let rounds = if cidr.prefix() < TWO_ROUNDS_MIN_PREFIX {
+            1
+        } else {
+            2
+        };
+        Self {
+            rounds,
+            ..Default::default()
+        }
+    }
+
+    /// About how long a sweep of `cidr` takes at most: every request
+    /// round, the wait for replies, and full unicast retries.
+    pub fn estimate(&self, cidr: Ipv4Network) -> Duration {
+        let hosts = hosts(cidr).count().saturating_sub(1) as u32;
+        let retried = hosts.min(MAX_RETRIED as u32);
+        let sending = self.packet_interval * (self.rounds * hosts + self.retry_rounds * retried);
+        sending.mul_f64(SLEEP_OVERSHOOT) + self.reply_wait + self.retry_wait * self.retry_rounds
     }
 }
 
@@ -357,7 +394,7 @@ impl Drop for Listener {
 /// Whether an ARP sender counts as a device: not this machine, and with a
 /// host address in the subnet (not its network or broadcast address, see
 /// [`is_host`]).
-fn counts(own_mac: MacAddr, cidr: ipnetwork::Ipv4Network, mac: MacAddr, ip: Ipv4Addr) -> bool {
+fn counts(own_mac: MacAddr, cidr: Ipv4Network, mac: MacAddr, ip: Ipv4Addr) -> bool {
     mac != own_mac && is_host(cidr, ip)
 }
 
@@ -563,6 +600,28 @@ mod tests {
             .map(|i| (MacAddr::new(2, 1, 0, 0, (i >> 8) as u8, i as u8), ip(5)))
             .collect();
         assert_eq!(retry_targets(&many, &Claims::new(), own).len(), MAX_RETRIED);
+    }
+
+    #[test]
+    fn large_subnets_get_one_broadcast_round() {
+        let net = |s: &str| s.parse::<Ipv4Network>().unwrap();
+        assert_eq!(SweepOptions::for_subnet(net("192.168.1.0/24")).rounds, 2);
+        assert_eq!(SweepOptions::for_subnet(net("10.0.0.0/22")).rounds, 2);
+        assert_eq!(SweepOptions::for_subnet(net("10.0.0.0/21")).rounds, 1);
+        assert_eq!(SweepOptions::for_subnet(net("10.0.0.0/16")).rounds, 1);
+    }
+
+    #[test]
+    fn sweep_estimates() {
+        let est = |s: &str| {
+            let cidr = s.parse::<Ipv4Network>().unwrap();
+            SweepOptions::for_subnet(cidr).estimate(cidr).as_secs()
+        };
+        // 2 × 253 requests, 2 s of waiting, 3 × 253 unicast and 1.5 s.
+        assert_eq!(est("192.168.1.0/24"), 9);
+        // 65,533 requests once, not twice (which took about as long as the
+        // default 5-minute interval), and 3 × 256 unicast.
+        assert_eq!(est("10.0.0.0/16"), 152);
     }
 
     fn mac(last: u8) -> MacAddr {
