@@ -131,7 +131,9 @@ fn tools(role: Role) -> Vec<Value> {
             "name": "list_devices",
             "title": "List devices",
             "description": "Devices seen on the network, with vendor, model, OS, device type, IP, \
-                MACs, location and presence.",
+                MACs, location and presence, ordered by ID. A page at a time: `total` says how many \
+                match, and `next_offset` (null on the last page) continues the list. Narrow large \
+                networks down with the filters.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -143,6 +145,8 @@ fn tools(role: Role) -> Vec<Value> {
                     "has_location": { "type": "boolean", "description": "Only devices with (true) or without (false) a location." },
                     "q": { "type": "string", "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model, location, tags or comments contain this text (ignoring case). Part of a MAC matches in any notation (AA-BB-CC, aabb.cc, aa:bb:cc)." },
                     "unnamed": { "type": "boolean", "description": "true: only devices whose name no person has set (name_source is not \"user\")." },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 200 },
+                    "offset": { "type": "integer", "minimum": 0, "default": 0, "description": "next_offset of the previous page." },
                 },
                 "additionalProperties": false,
             },
@@ -255,18 +259,51 @@ async fn call_tool(api: &Router, who: &Principal, params: &Value) -> Result<Valu
     }))
 }
 
+/// Devices per `list_devices` page unless the model asks for another number:
+/// a whole large network would not fit in its context.
+const DEVICE_PAGE: u64 = 200;
+const MAX_DEVICE_PAGE: u64 = 1000;
+
 async fn list_devices(api: &Router, who: &Principal, mut args: Map<String, Value>) -> ToolResult {
     let unnamed = match args.remove("unnamed") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(b)) => b,
         Some(_) => return Err("unnamed must be true or false".into()),
     };
-    let query = query_string(&args)?;
-    let mut devices = get(api, who, &format!("/api/v1/devices{query}")).await?;
-    if unnamed && let Some(list) = devices.as_array_mut() {
-        list.retain(|d| d["name_source"] != "user");
+    let count = |name: &str, args: &mut Map<String, Value>| match args.remove(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(v) => v
+            .as_u64()
+            .map(Some)
+            .ok_or_else(|| format!("{name} must be a whole number of at least 0")),
+    };
+    let limit = count("limit", &mut args)?.unwrap_or(DEVICE_PAGE);
+    if !(1..=MAX_DEVICE_PAGE).contains(&limit) {
+        return Err(format!("limit must be between 1 and {MAX_DEVICE_PAGE}"));
     }
-    Ok(json!({ "devices": devices }))
+    let offset = count("offset", &mut args)?.unwrap_or(0);
+    let query = query_string(&args)?;
+    let devices = get(api, who, &format!("/api/v1/devices{query}")).await?;
+    let mut devices = match devices {
+        Value::Array(list) => list,
+        other => return Err(format!("unexpected answer: {other}")),
+    };
+    if unnamed {
+        devices.retain(|d| d["name_source"] != "user");
+    }
+    devices.sort_by_key(|d| d["id"].as_i64());
+    let total = devices.len() as u64;
+    let page: Vec<Value> = devices
+        .into_iter()
+        .skip(offset as usize)
+        .take(limit as usize)
+        .collect();
+    let next = offset + page.len() as u64;
+    Ok(json!({
+        "devices": page,
+        "total": total,
+        "next_offset": (next < total).then_some(next),
+    }))
 }
 
 async fn device_evidence(api: &Router, who: &Principal, args: &Map<String, Value>) -> ToolResult {

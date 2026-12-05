@@ -8,6 +8,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Label } from "@/components/ui/label";
 import { displayName, timeAgo } from "@/format";
 
+/** Options listed at most: on a large network, typing narrows the rest down. */
+const MAX_OPTIONS = 50;
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
 /** What tells two devices apart in the list: presence and first MAC. */
 function hint(d: Device): string {
   const seen =
@@ -37,10 +41,14 @@ export function MergeDialog({
 
   const byId = new Map(devices.filter((d) => d.id !== device.id).map((d) => [String(d.id), d]));
   const q = query.trim().toLowerCase();
-  const items = [...byId.values()]
+  const matches = [...byId.values()]
     .filter((d) => !q || [displayName(d), ...d.ips, ...d.macs].some((v) => v.toLowerCase().includes(q)))
-    .sort((a, b) => displayName(a).localeCompare(displayName(b), undefined, { numeric: true, sensitivity: "base" }))
+    .sort((a, b) => collator.compare(displayName(a), displayName(b)))
     .map((d) => String(d.id));
+  const items = matches.slice(0, MAX_OPTIONS);
+  // The picked device stays an option when the list is cut short.
+  if (targetId && !items.includes(targetId) && byId.has(targetId)) items.unshift(targetId);
+  const more = matches.length - MAX_OPTIONS;
   const target = targetId ? byId.get(targetId) : undefined;
 
   const close = (next: boolean) => {
@@ -108,6 +116,11 @@ export function MergeDialog({
                   );
                 }}
               </ComboboxList>
+              {more > 0 && (
+                <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                  {more} more devices: type to narrow down.
+                </p>
+              )}
             </ComboboxContent>
           </Combobox>
         </div>

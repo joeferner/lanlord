@@ -1,4 +1,5 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Activity, ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, flappingHint, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
@@ -88,6 +89,14 @@ function ConnectedTo({ d }: { d: Device }) {
   );
 }
 
+/**
+ * Above this many rows only those near the viewport are rendered: thousands of rows take seconds to render. Below it
+ * every row is, so that find-in-page works on a home network.
+ */
+const VIRTUALIZE_ABOVE = 300;
+/** A row's usual height (two lines of text), until it is measured. */
+const ROW_ESTIMATE = 57;
+
 export function DeviceTable({
   devices,
   selectedId,
@@ -105,6 +114,34 @@ export function DeviceTable({
     const sorted = [...devices].sort((a, b) => sorters[sort.key](a, b) || sorters.ip(a, b));
     return sort.desc ? sorted.reverse() : sorted;
   }, [devices, sort]);
+
+  // The page scrolls, not the table: the virtualizer needs where the rows start on the page.
+  const body = useRef<HTMLTableSectionElement>(null);
+  const [scrollMargin, setScrollMargin] = useState(0);
+  useLayoutEffect(() => {
+    const el = body.current;
+    if (!el) return;
+    const update = () => setScrollMargin(el.getBoundingClientRect().top + window.scrollY);
+    update();
+    // Banners above the table come and go.
+    const observer = new ResizeObserver(update);
+    observer.observe(document.body);
+    return () => observer.disconnect();
+  }, []);
+  const virtual = rows.length > VIRTUALIZE_ABOVE;
+  const virtualizer = useWindowVirtualizer({
+    count: rows.length,
+    estimateSize: () => ROW_ESTIMATE,
+    overscan: 15,
+    scrollMargin,
+    enabled: virtual,
+  });
+  const items = virtual ? virtualizer.getVirtualItems() : null;
+  const first = items?.[0];
+  const last = items?.[items.length - 1];
+  const padTop = first ? first.start - scrollMargin : 0;
+  const padBottom = last ? virtualizer.getTotalSize() - (last.end - scrollMargin) : 0;
+  const shown = items ? items.map((i) => ({ d: rows[i.index], index: i.index })) : rows.map((d, index) => ({ d, index }));
 
   const header = (key: SortKey, label: string, className = "") => (
     <TableHead
@@ -135,13 +172,16 @@ export function DeviceTable({
             {header("last_seen", "Seen", "pr-4")}
           </TableRow>
         </TableHeader>
-        <TableBody>
-          {rows.map((d) => {
+        <TableBody ref={body}>
+          {padTop > 0 && <Spacer height={padTop} />}
+          {shown.map(({ d, index }) => {
             const vendor = d.vendor ?? d.manufacturer;
             const subtitle = [vendor ?? (d.random_mac ? "Random MAC" : null), d.model, d.comments].filter(Boolean).join(" · ");
             return (
               <TableRow
                 key={d.id}
+                data-index={index}
+                ref={virtual ? virtualizer.measureElement : undefined}
                 tabIndex={0}
                 aria-selected={selectedId === d.id}
                 onClick={() => onSelect(d)}
@@ -274,8 +314,18 @@ export function DeviceTable({
               </TableRow>
             );
           })}
+          {padBottom > 0 && <Spacer height={padBottom} />}
         </TableBody>
       </Table>
     </div>
+  );
+}
+
+/** Stands in for the rows above or below the rendered ones. */
+function Spacer({ height }: { height: number }) {
+  return (
+    <tr aria-hidden="true" style={{ height }}>
+      <td colSpan={6} className="p-0" />
+    </tr>
   );
 }
