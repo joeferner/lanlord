@@ -970,6 +970,12 @@ export interface components {
              * @description `null` for devices added by hand that the scanner has not seen yet.
              */
             first_seen?: string | null;
+            /**
+             * @description It went offline often lately (see the `flapping_offline_count`
+             *     setting), like a phone that dozes off: its down alerts wait until it
+             *     stops.
+             */
+            flapping: boolean;
             /** Format: int64 */
             id: number;
             /**
@@ -1628,6 +1634,22 @@ export interface components {
             disabled_probes: string[];
             /**
              * Format: int32
+             * @description A device that went offline at least this many times within
+             *     `flapping_window_hours` is flapping (a phone or tablet that dozes
+             *     off now and then): it is marked so, and its down alerts wait until it
+             *     stops (its offline events age out of the window while it stays
+             *     offline). 0 turns this off.
+             * @example 4
+             */
+            flapping_offline_count: number;
+            /**
+             * Format: int32
+             * @description The window for `flapping_offline_count`, in hours.
+             * @example 6
+             */
+            flapping_window_hours: number;
+            /**
+             * Format: int32
              * @description Forget devices with only random/private MACs after this many days
              *     offline, unless the user named, marked or edited them. Phones and
              *     laptops leave these behind when they change MAC. 0 keeps them.
@@ -1847,6 +1869,10 @@ export interface components {
              *     ]
              */
             disabled_probes?: string[] | null;
+            /** Format: int32 */
+            flapping_offline_count?: number | null;
+            /** Format: int32 */
+            flapping_window_hours?: number | null;
             /** Format: int32 */
             forget_random_mac_days?: number | null;
             /**

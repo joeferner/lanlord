@@ -78,5 +78,8 @@ export function isRandomMac(mac: string): boolean {
   return (digit & 0x2) !== 0;
 }
 
+export const flappingHint =
+  "Flapping: it went offline several times lately, like a phone that dozes off. Down alerts wait until it stops.";
+
 export const randomMacHint =
   "Random/private MAC: phones and laptops change it for privacy, so this device may show up again as a new one.";

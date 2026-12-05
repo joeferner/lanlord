@@ -852,3 +852,51 @@ async fn odd_names_arrive_as_written() {
         assert_eq!(r.body["title"], format!("New device: {ODD}"), "{}", r.path);
     }
 }
+
+/// A watched device that keeps dropping off (a phone that dozes) is
+/// flapping: no down alert while it is, and the alert goes out once its
+/// offline events age out of the window while it stays offline (lanlord
+/// #76).
+#[tokio::test]
+async fn flapping_device_down_alert_waits() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    let phone = db
+        .create_device(NewDevice {
+            name: Some("Phone".into()),
+            name_source: Some("user".into()),
+            macs: vec!["aa:00:00:00:00:01".into()],
+            watched: true,
+            alert_grace_minutes: Some(0),
+            known: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let seen = [host("aa:00:00:00:00:01", "10.0.0.1")];
+
+    // Four times in an hour: seen, then gone at the next sweep (offline
+    // after 1 missed sweep; the event is stamped when it was last seen).
+    let t0 = Utc::now() - Duration::hours(1);
+    for i in 0..4 {
+        let t = t0 + Duration::minutes(15 * i);
+        db.apply_sweep(&seen, t, 1).await.unwrap();
+        db.apply_sweep(&[], t + Duration::minutes(5), 1)
+            .await
+            .unwrap();
+    }
+    assert!(db.get_device(phone.id).await.unwrap().unwrap().flapping);
+    d.check_watched(t0 + Duration::minutes(50)).await.unwrap();
+    assert!(server.take().is_empty(), "flapping: no down alert");
+
+    // Six hours after the first drop it no longer counts as flapping, and
+    // it is still offline.
+    d.check_watched(t0 + Duration::hours(6) + Duration::minutes(1))
+        .await
+        .unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].body["title"], "Phone is down");
+}

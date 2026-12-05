@@ -92,6 +92,10 @@ pub struct Device {
     /// metrics, and never marked offline.
     pub ignored: bool,
     pub online: bool,
+    /// It went offline often lately (see the `flapping_offline_count`
+    /// setting), like a phone that dozes off: its down alerts wait until it
+    /// stops.
+    pub flapping: bool,
     /// `null` for devices added by hand that the scanner has not seen yet.
     pub first_seen: Option<DateTime<Utc>>,
     pub last_seen: Option<DateTime<Utc>>,
@@ -226,6 +230,7 @@ impl DeviceRow {
             known: self.known,
             ignored: self.ignored,
             online: self.online,
+            flapping: false,
             first_seen: self.first_seen,
             last_seen: self.last_seen,
             created_at: self.created_at,
@@ -408,15 +413,19 @@ impl Db {
         let mut mdns = self.mdns_summaries(None).await?;
         let mut dhcp = self.dhcp_summaries(None).await?;
         let mut probes = self.probe_summaries(None).await?;
+        let flapping = self.flapping_devices(Utc::now()).await?;
         Ok(rows
             .into_iter()
             .map(|r| {
+                let is_flapping = flapping.contains(&r.id);
                 let m = macs.remove(&r.id).unwrap_or_default();
                 let t = tags.remove(&r.id).unwrap_or_default();
                 let i = ips.remove(&r.id).unwrap_or_default();
                 let (u, md, dh) = (upnp.remove(&r.id), mdns.remove(&r.id), dhcp.remove(&r.id));
                 let pr = probes.remove(&r.id);
-                r.into_device(m, t, i).with_reported(u, md, dh, pr)
+                let mut d = r.into_device(m, t, i).with_reported(u, md, dh, pr);
+                d.flapping = is_flapping;
+                d
             })
             .collect())
     }
@@ -429,12 +438,36 @@ impl Db {
         let mut mdns = self.mdns_summaries(Some(id)).await?;
         let mut dhcp = self.dhcp_summaries(Some(id)).await?;
         let mut probes = self.probe_summaries(Some(id)).await?;
-        Ok(Some(device.with_reported(
+        let flapping = self.flapping_devices(Utc::now()).await?.contains(&id);
+        Ok(Some(Device { flapping, ..device }.with_reported(
             upnp.remove(&id),
             mdns.remove(&id),
             dhcp.remove(&id),
             probes.remove(&id),
         )))
+    }
+
+    /// The devices that are flapping at `now`: they went offline at least
+    /// `flapping_offline_count` times within `flapping_window_hours`.
+    pub async fn flapping_devices(
+        &self,
+        now: DateTime<Utc>,
+    ) -> sqlx::Result<std::collections::HashSet<i64>> {
+        let settings = self.settings().await?;
+        let Some(since) = settings.flapping_since(now) else {
+            return Ok(Default::default());
+        };
+        let ids: Vec<i64> = with_pool!(self, p => {
+            sqlx::query_scalar(
+                "SELECT device_id FROM device_events WHERE kind = 'offline' AND at >= $1 \
+                 GROUP BY device_id HAVING COUNT(*) >= $2",
+            )
+            .bind(since)
+            .bind(i64::from(settings.flapping_offline_count))
+            .fetch_all(p)
+            .await?
+        });
+        Ok(ids.into_iter().collect())
     }
 
     async fn get_device_row(&self, id: i64) -> sqlx::Result<Option<Device>> {

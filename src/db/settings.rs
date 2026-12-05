@@ -38,6 +38,16 @@ pub struct Settings {
     /// can override it.
     #[schema(example = 10, minimum = 0, maximum = 10080)]
     pub alert_down_grace_minutes: u32,
+    /// A device that went offline at least this many times within
+    /// `flapping_window_hours` is flapping (a phone or tablet that dozes
+    /// off now and then): it is marked so, and its down alerts wait until it
+    /// stops (its offline events age out of the window while it stays
+    /// offline). 0 turns this off.
+    #[schema(example = 4, minimum = 0, maximum = 100)]
+    pub flapping_offline_count: u32,
+    /// The window for `flapping_offline_count`, in hours.
+    #[schema(example = 6, minimum = 1, maximum = 168)]
+    pub flapping_window_hours: u32,
     /// Listen for UPnP devices (SSDP) and read their descriptions: names,
     /// manufacturers and models.
     pub ssdp_enabled: bool,
@@ -108,6 +118,8 @@ impl Default for Settings {
             alert_ignore_random_mac: false,
             alert_new_device_wait_minutes: 5,
             alert_down_grace_minutes: 10,
+            flapping_offline_count: 4,
+            flapping_window_hours: 6,
             ssdp_enabled: true,
             mdns_enabled: true,
             dhcp_enabled: true,
@@ -139,6 +151,17 @@ impl Settings {
                 .any(|s| s.parse() == Ok(ip))
                 .then_some("setting")
         }
+    }
+
+    /// Devices are flapping if they went offline at least
+    /// `flapping_offline_count` times after this time; `None` if flapping
+    /// is not tracked.
+    pub fn flapping_since(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        (self.flapping_offline_count > 0)
+            .then(|| now - chrono::Duration::hours(i64::from(self.flapping_window_hours)))
     }
 
     /// The router's online flag counts only for devices heard directly, or
@@ -173,6 +196,9 @@ impl Settings {
     pub const NEW_DEVICE_WAIT_RANGE: std::ops::RangeInclusive<u32> = 0..=60;
     /// Up to a year.
     pub const PROBE_REFRESH_RANGE: std::ops::RangeInclusive<u32> = 0..=8760;
+    pub const FLAPPING_COUNT_RANGE: std::ops::RangeInclusive<u32> = 0..=100;
+    /// Up to a week.
+    pub const FLAPPING_WINDOW_RANGE: std::ops::RangeInclusive<u32> = 1..=168;
     /// Up to a week.
     pub const ROUTER_PRESENCE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
     /// Up to a week; also the range of the per-device override.
@@ -220,6 +246,16 @@ impl Settings {
             "alert_down_grace_minutes",
             self.alert_down_grace_minutes,
             &Self::GRACE_RANGE,
+        )?;
+        check(
+            "flapping_offline_count",
+            self.flapping_offline_count,
+            &Self::FLAPPING_COUNT_RANGE,
+        )?;
+        check(
+            "flapping_window_hours",
+            self.flapping_window_hours,
+            &Self::FLAPPING_WINDOW_RANGE,
         )?;
         check(
             "router_presence_max_minutes",

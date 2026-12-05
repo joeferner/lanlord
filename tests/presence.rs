@@ -1119,3 +1119,70 @@ async fn ignore_list() {
     assert!(!by_mac(gone).await.unwrap().online);
     assert!(!events(None).await.is_empty());
 }
+
+/// Flapping: at least `flapping_offline_count` offline events within
+/// `flapping_window_hours` (lanlord #76).
+#[tokio::test]
+async fn flapping_devices() {
+    let db = db().await;
+    let now = Utc::now();
+    let (flappy, steady) = ("aa:00:00:00:00:01", "aa:00:00:00:00:02");
+    // Flappy drops off 4 times in the last 4 hours, steady once.
+    for i in 0..4 {
+        let t = now - Duration::hours(4) + Duration::hours(i);
+        let both = [host(flappy, "10.0.0.1"), host(steady, "10.0.0.2")];
+        let hosts: &[SeenHost] = if i == 0 { &both } else { &both[..1] };
+        db.apply_sweep(hosts, t, 1).await.unwrap();
+        db.apply_sweep(&[], t + Duration::minutes(5), 1)
+            .await
+            .unwrap();
+    }
+    let id = |mac: &'static str| {
+        let db = db.clone();
+        async move {
+            db.list_devices()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|d| d.macs.iter().any(|m| m == mac))
+                .unwrap()
+                .id
+        }
+    };
+    let (flappy, steady) = (id(flappy).await, id(steady).await);
+    let flapping = db.flapping_devices(now).await.unwrap();
+    assert!(flapping.contains(&flappy));
+    assert!(!flapping.contains(&steady));
+    assert!(
+        db.list_devices()
+            .await
+            .unwrap()
+            .iter()
+            .any(|d| d.id == flappy && d.flapping)
+    );
+
+    // Older drops do not count: 3 hours later the first one is out of the
+    // 6-hour window.
+    assert!(
+        db.flapping_devices(now + Duration::hours(3))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // A wider window, or a lower count, catches more; 0 turns it off.
+    let mut s = db.settings().await.unwrap();
+    s.flapping_window_hours = 12;
+    db.save_settings(&s).await.unwrap();
+    assert!(
+        db.flapping_devices(now + Duration::hours(3))
+            .await
+            .unwrap()
+            .contains(&flappy)
+    );
+    s.flapping_offline_count = 1;
+    db.save_settings(&s).await.unwrap();
+    assert_eq!(db.flapping_devices(now).await.unwrap().len(), 2);
+    s.flapping_offline_count = 0;
+    db.save_settings(&s).await.unwrap();
+    assert!(db.flapping_devices(now).await.unwrap().is_empty());
+}
