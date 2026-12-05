@@ -65,6 +65,10 @@ pub struct UpdateSettings {
     alert_new_device_wait_minutes: Option<u32>,
     #[schema(minimum = 0, maximum = 10080)]
     alert_down_grace_minutes: Option<u32>,
+    #[schema(minimum = 0, maximum = 100)]
+    flapping_offline_count: Option<u32>,
+    #[schema(minimum = 1, maximum = 168)]
+    flapping_window_hours: Option<u32>,
     ssdp_enabled: Option<bool>,
     mdns_enabled: Option<bool>,
     dhcp_enabled: Option<bool>,
@@ -159,6 +163,12 @@ async fn update_settings(
         v.sort();
         v.dedup();
         settings.disabled_probes = v;
+    }
+    if let Some(v) = req.flapping_offline_count {
+        settings.flapping_offline_count = v;
+    }
+    if let Some(v) = req.flapping_window_hours {
+        settings.flapping_window_hours = v;
     }
     if let Some(v) = req.router_presence_max_minutes {
         settings.router_presence_max_minutes = v;

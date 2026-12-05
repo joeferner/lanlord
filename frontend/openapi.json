@@ -2424,6 +2424,7 @@
           "known",
           "ignored",
           "online",
+          "flapping",
           "created_at",
           "updated_at"
         ],
@@ -2516,6 +2517,10 @@
             ],
             "format": "date-time",
             "description": "`null` for devices added by hand that the scanner has not seen yet."
+          },
+          "flapping": {
+            "type": "boolean",
+            "description": "It went offline often lately (see the `flapping_offline_count`\nsetting), like a phone that dozes off: its down alerts wait until it\nstops."
           },
           "id": {
             "type": "integer",
@@ -3944,6 +3949,8 @@
           "alert_ignore_random_mac",
           "alert_new_device_wait_minutes",
           "alert_down_grace_minutes",
+          "flapping_offline_count",
+          "flapping_window_hours",
           "ssdp_enabled",
           "mdns_enabled",
           "dhcp_enabled",
@@ -4003,6 +4010,22 @@
             "example": [
               "nmap"
             ]
+          },
+          "flapping_offline_count": {
+            "type": "integer",
+            "format": "int32",
+            "description": "A device that went offline at least this many times within\n`flapping_window_hours` is flapping (a phone or tablet that dozes\noff now and then): it is marked so, and its down alerts wait until it\nstops (its offline events age out of the window while it stays\noffline). 0 turns this off.",
+            "example": 4,
+            "maximum": 100,
+            "minimum": 0
+          },
+          "flapping_window_hours": {
+            "type": "integer",
+            "format": "int32",
+            "description": "The window for `flapping_offline_count`, in hours.",
+            "example": 6,
+            "maximum": 168,
+            "minimum": 1
           },
           "forget_random_mac_days": {
             "type": "integer",
@@ -4417,6 +4440,24 @@
             "example": [
               "nmap"
             ]
+          },
+          "flapping_offline_count": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 100,
+            "minimum": 0
+          },
+          "flapping_window_hours": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 168,
+            "minimum": 1
           },
           "forget_random_mac_days": {
             "type": [

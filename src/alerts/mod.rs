@@ -13,7 +13,11 @@
 //!   single summary.
 //! - **Down**: a watched device has been offline for its grace period
 //!   (`alert_grace_minutes` on the device, else the `alert_down_grace_minutes`
-//!   setting), counted from when the scanner marked it offline.
+//!   setting), counted from when the scanner marked it offline. A device
+//!   that is flapping (it went offline `flapping_offline_count` times within
+//!   `flapping_window_hours`, like a phone that dozes off) gets none until
+//!   it stops: if it stays offline, its offline events age out of the window
+//!   and the alert goes out then.
 //! - **Up**: a watched device whose down alert was sent is back online.
 //! - **Unknown DHCP server**: a DHCP server that is not trusted answered a
 //!   client, or a client accepted its offer (see [`crate::dhcp`]). Once per
@@ -188,6 +192,7 @@ impl Dispatcher {
     /// alerts for devices that came back.
     pub async fn check_watched(&self, now: DateTime<Utc>) -> anyhow::Result<()> {
         let settings = self.db.settings().await?;
+        let flapping = self.db.flapping_devices(now).await?;
         for s in self.db.watch_states().await? {
             if s.down_alerted {
                 // Back online (or unwatched, which ends alerting quietly).
@@ -207,7 +212,7 @@ impl Dispatcher {
             let Some(since) = s.offline_since.or(s.last_seen) else {
                 continue;
             };
-            if now < since + chrono::Duration::minutes(grace.into()) {
+            if now < since + chrono::Duration::minutes(grace.into()) || flapping.contains(&s.id) {
                 continue;
             }
             if self.db.claim_down_alert(s.id).await?

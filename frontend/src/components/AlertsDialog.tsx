@@ -58,13 +58,17 @@ function RulesForm({ settings }: { settings: Settings }) {
   const [ignoreRandom, setIgnoreRandom] = useState(settings.alert_ignore_random_mac);
   const [wait, setWait] = useState(String(settings.alert_new_device_wait_minutes));
   const [grace, setGrace] = useState(String(settings.alert_down_grace_minutes));
+  const [flapCount, setFlapCount] = useState(String(settings.flapping_offline_count));
+  const [flapHours, setFlapHours] = useState(String(settings.flapping_window_hours));
   const [saved, setSaved] = useState(false);
 
   const dirty =
     newDevices !== settings.alert_new_devices ||
     ignoreRandom !== settings.alert_ignore_random_mac ||
     Number(wait) !== settings.alert_new_device_wait_minutes ||
-    Number(grace) !== settings.alert_down_grace_minutes;
+    Number(grace) !== settings.alert_down_grace_minutes ||
+    Number(flapCount) !== settings.flapping_offline_count ||
+    Number(flapHours) !== settings.flapping_window_hours;
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -73,6 +77,8 @@ function RulesForm({ settings }: { settings: Settings }) {
       alert_ignore_random_mac: ignoreRandom,
       alert_new_device_wait_minutes: Number(wait),
       alert_down_grace_minutes: Number(grace),
+      flapping_offline_count: Number(flapCount),
+      flapping_window_hours: Number(flapHours),
     });
     setSaved(true);
   });
@@ -147,6 +153,46 @@ function RulesForm({ settings }: { settings: Settings }) {
           So that reboots and updates don't alert. It starts when the device is marked offline (about {detectMinutes}{" "}
           minutes after it was last seen). Mark devices as Watched in their edit panel; each can have its own grace
           period.
+        </p>
+      </div>
+      <div className="space-y-1.5">
+        <span className="text-sm font-medium">Flapping devices: hold down alerts after going offline</span>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <Input
+            id="flap-count"
+            aria-label="Times offline"
+            type="number"
+            min={0}
+            max={100}
+            step={1}
+            required
+            className="w-20"
+            value={flapCount}
+            onChange={(e) => {
+              setFlapCount(e.target.value);
+              setSaved(false);
+            }}
+          />
+          <label htmlFor="flap-hours">times within (hours)</label>
+          <Input
+            id="flap-hours"
+            type="number"
+            min={1}
+            max={168}
+            step={1}
+            required
+            className="w-20"
+            value={flapHours}
+            onChange={(e) => {
+              setFlapHours(e.target.value);
+              setSaved(false);
+            }}
+          />
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Phones and tablets that doze off drop off the network now and then. A device that went offline this often is
+          marked flapping, and its down alerts wait until it stops: if it stays offline, the alert goes out once the
+          drops are older than the window. 0 turns this off.
         </p>
       </div>
       {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}

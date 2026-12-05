@@ -232,6 +232,11 @@ device that has not been seen yet is not asked this way: it shows up once it ans
 (see below). `lanlord_scan_unicast_retries_total` counts the devices asked again and
 `lanlord_scan_unicast_recovered_total` those that answered.
 
+Some still drop off now and then. A device that went offline 4 times within 6 hours is marked **flapping** (an amber
+pulse next to its status), and a watched one gets no down alert while it is: if it stays offline, the alert goes out
+once those drops are older than the window. Set the count and window under Alerts (`flapping_offline_count`,
+`flapping_window_hours`); a count of 0 turns this off.
+
 ### Between sweeps (passive presence)
 
 Sweeps run every few minutes, and a phone that sleeps through one counts as missing it. Between sweeps lanlord keeps

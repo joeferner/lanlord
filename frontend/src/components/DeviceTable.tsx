@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
-import { displayName, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
+import { displayName, flappingHint, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
 import { CopyButton } from "@/components/CopyButton";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
@@ -163,7 +163,7 @@ export function DeviceTable({
                       —
                     </span>
                   ) : (
-                    <>
+                    <span className="flex items-center gap-1.5">
                       <span
                         title={d.online ? "Online" : "Offline"}
                         className={cn(
@@ -172,7 +172,12 @@ export function DeviceTable({
                         )}
                       />
                       <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
-                    </>
+                      {d.flapping && (
+                        <Activity className="size-3 text-amber-600 dark:text-amber-400" aria-label="Flapping">
+                          <title>{flappingHint}</title>
+                        </Activity>
+                      )}
+                    </span>
                   )}
                 </TableCell>
 
