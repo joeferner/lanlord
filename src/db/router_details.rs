@@ -83,12 +83,16 @@ impl Db {
             if let Some(clients) = &snap.clients {
                 for c in clients {
                     sqlx::query(
-                        "INSERT INTO router_clients (mac, name, ip, online, connection, client_type, \
-                         access_point, raw, seen_at, updated_at) \
-                         SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $9 \
+                        "INSERT INTO router_clients (mac, name, ip, online, online_since, connection, \
+                         client_type, access_point, raw, seen_at, updated_at) \
+                         SELECT $1, $2, $3, $4, CASE WHEN $4 THEN $9 END, $5, $6, $7, $8, $9, $9 \
                          WHERE EXISTS (SELECT 1 FROM device_macs WHERE mac = $1) \
                          ON CONFLICT (mac) DO UPDATE SET name = excluded.name, ip = excluded.ip, \
-                         online = excluded.online, connection = excluded.connection, \
+                         online = excluded.online, \
+                         online_since = CASE WHEN NOT excluded.online THEN NULL \
+                         WHEN router_clients.online THEN COALESCE(router_clients.online_since, excluded.seen_at) \
+                         ELSE excluded.seen_at END, \
+                         connection = excluded.connection, \
                          client_type = excluded.client_type, access_point = excluded.access_point, \
                          raw = excluded.raw, seen_at = excluded.seen_at, updated_at = excluded.updated_at",
                     )
@@ -106,7 +110,7 @@ impl Db {
                 }
                 // Not listed: no longer connected.
                 sqlx::query(
-                    "UPDATE router_clients SET online = FALSE, updated_at = $1 \
+                    "UPDATE router_clients SET online = FALSE, online_since = NULL, updated_at = $1 \
                      WHERE online AND (seen_at IS NULL OR seen_at < $1)",
                 )
                 .bind(at)

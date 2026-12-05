@@ -1,5 +1,7 @@
 //! Applying scan results and passive sightings to device presence.
 
+use std::collections::HashSet;
+
 use chrono::{DateTime, Utc};
 
 use super::{BeginWrite, Db, with_pool};
@@ -138,6 +140,8 @@ macro_rules! take_ip {
 /// `online` and `ip_change` events. `$ips` (a `&[&str]`) are the addresses it
 /// was seen at; without any, its stored addresses are kept. Unknown MACs
 /// become new devices only if `$create` (and there is an address).
+/// `$direct`: the device itself was heard (an ARP answer or a passive
+/// sighting), not only reported online by the router; sets `direct_seen`.
 /// Evaluates to `sqlx::Result<HostChange>`.
 ///
 /// In a `$sweep`, the device's addresses become those it was seen at in the
@@ -152,10 +156,10 @@ macro_rules! take_ip {
 /// A macro, not a function, because the transaction type differs per backend
 /// (see [`with_pool!`]).
 macro_rules! see_host {
-    ($tx:expr, $mac:expr, $ips:expr, $at:expr, $create:expr, $sweep:expr) => {
+    ($tx:expr, $mac:expr, $ips:expr, $at:expr, $create:expr, $sweep:expr, $direct:expr) => {
         async {
-            let (mac, ips, at, create, sweep): (&str, &[&str], DateTime<Utc>, bool, bool) =
-                ($mac, $ips, $at, $create, $sweep);
+            let (mac, ips, at, create, sweep, direct): (&str, &[&str], DateTime<Utc>, bool, bool, bool) =
+                ($mac, $ips, $at, $create, $sweep, $direct);
             debug_assert!(crate::mac::is_normalized(mac), "MAC not normalized: {mac}");
             let mut change = HostChange::default();
             // A MAC that is not known yet matches nothing.
@@ -251,21 +255,24 @@ macro_rules! see_host {
                     }
                     sqlx::query(
                         "UPDATE devices SET ip = $1, online = TRUE, missed_sweeps = 0, \
-                         first_seen = COALESCE(first_seen, $2), last_seen = $2 WHERE id = $3",
+                         first_seen = COALESCE(first_seen, $2), last_seen = $2, \
+                         direct_seen = CASE WHEN $4 THEN $2 ELSE direct_seen END WHERE id = $3",
                     )
                     .bind(&main_ip)
                     .bind(at)
                     .bind(id)
+                    .bind(direct)
                     .execute(&mut *$tx)
                     .await?;
                 }
                 (None, Some(ip)) if create => {
                     let id: i64 = sqlx::query_scalar(
                         "INSERT INTO devices (ip, online, missed_sweeps, first_seen, last_seen, \
-                         created_at, updated_at) VALUES ($1, TRUE, 0, $2, $2, $2, $2) RETURNING id",
+                         direct_seen, created_at, updated_at) VALUES ($1, TRUE, 0, $2, $2, $3, $2, $2) RETURNING id",
                     )
                     .bind(*ip)
                     .bind(at)
+                    .bind(direct.then_some(at))
                     .fetch_one(&mut *$tx)
                     .await?;
                     for ip in ips {
@@ -315,6 +322,21 @@ impl Db {
         at: DateTime<Utc>,
         offline_after: u32,
     ) -> sqlx::Result<SweepOutcome> {
+        self.apply_sweep_with_router(hosts, &HashSet::new(), at, offline_after)
+            .await
+    }
+
+    /// [`Self::apply_sweep`], where the hosts with a MAC in `router_only`
+    /// did not answer the sweep: the router reported them online. They count
+    /// as seen but leave `direct_seen` alone (see
+    /// [`Self::stale_router_macs`]).
+    pub async fn apply_sweep_with_router(
+        &self,
+        hosts: &[SeenHost],
+        router_only: &HashSet<String>,
+        at: DateTime<Utc>,
+        offline_after: u32,
+    ) -> sqlx::Result<SweepOutcome> {
         let mut out = SweepOutcome::default();
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
@@ -339,7 +361,8 @@ impl Db {
                 }
             }
             for (mac, ips) in &by_mac {
-                let change = see_host!(tx, *mac, ips.as_slice(), at, true, true).await?;
+                let direct = !router_only.contains(*mac);
+                let change = see_host!(tx, *mac, ips.as_slice(), at, true, true, direct).await?;
                 if change.new {
                     out.new_devices += 1;
                     out.new_device_ids.extend(change.device_id);
@@ -392,6 +415,34 @@ impl Db {
         Ok(rows
             .into_iter()
             .filter(|(mac, _)| wanted.contains(mac.as_str()))
+            .collect())
+    }
+
+    /// Which of `macs` the router has reported online since before `cutoff`
+    /// while their device was not heard directly (an ARP answer or a passive
+    /// sighting, see `direct_seen`) since then either: the router's flag may
+    /// be stale. A MAC the router has not reported online before (no stored
+    /// flag, or it was off) is not stale: turning on is news.
+    pub async fn stale_router_macs(
+        &self,
+        macs: &[String],
+        cutoff: DateTime<Utc>,
+    ) -> sqlx::Result<HashSet<String>> {
+        let rows: Vec<String> = with_pool!(self, p => {
+            sqlx::query_scalar(
+                "SELECT r.mac FROM router_clients r JOIN device_macs m ON m.mac = r.mac \
+                 JOIN devices d ON d.id = m.device_id \
+                 WHERE r.online AND r.online_since < $1 \
+                 AND (d.direct_seen IS NULL OR d.direct_seen < $1)",
+            )
+            .bind(cutoff)
+            .fetch_all(p)
+            .await?
+        });
+        let wanted: HashSet<&str> = macs.iter().map(String::as_str).collect();
+        Ok(rows
+            .into_iter()
+            .filter(|mac| wanted.contains(mac.as_str()))
             .collect())
     }
 
@@ -461,7 +512,7 @@ impl Db {
                 None => false,
             };
             let ips: Vec<&str> = ip.filter(|_| !taken).into_iter().collect();
-            let change = see_host!(tx, mac, &ips, at, create, false).await?;
+            let change = see_host!(tx, mac, &ips, at, create, false, true).await?;
             tx.commit().await?;
             (change, taken)
         });

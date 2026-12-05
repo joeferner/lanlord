@@ -186,7 +186,10 @@ source's full name.
 
 lanlord can read your router's client list and DHCP reservations on every sweep (read-only). It then:
 
-- counts clients the router reports online as seen, so devices that ignore ARP requests (sleeping phones) stay online,
+- counts clients the router reports online as seen, so devices that ignore ARP requests (sleeping phones) stay online.
+  A router can keep a client "online" long after it left, so its word alone counts for an hour
+  (`router_presence_max_minutes`; Settings: "Trust the router's "online" alone for"): after that, a device must also
+  answer a sweep or be noticed passively, or drop off the router's list and come back. 0 always trusts the router,
 - names devices after the router's client names, and the Deco units themselves `Deco <unit name>` (e.g. `Deco
   Basement`), unless you named the device yourself (clearing your name brings the router's back). The Deco gives
   some clients that send no host name another client's name; a router name that another device sends as its own host

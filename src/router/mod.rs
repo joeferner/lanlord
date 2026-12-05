@@ -4,7 +4,8 @@
 //! online state and the address reservations. lanlord polls it on every
 //! sweep (see `scan`) and uses that to
 //! - count online clients as seen (an extra presence signal, e.g. for phones
-//!   that sleep through ARP requests),
+//!   that sleep through ARP requests), for a while only: a router's online
+//!   flag can stay on after a client left (see `router_presence_max_minutes`),
 //! - fill in device names (never over a name the user set),
 //! - set the Static IP flag from DHCP reservations (never over the user's choice).
 //!

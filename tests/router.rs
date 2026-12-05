@@ -980,3 +980,136 @@ async fn router_names_of_other_devices_are_not_used() {
     assert_eq!(unreliable.renamed, 0);
     assert_eq!(name_of(dock).await.0.as_deref(), Some("fernejo-laptop"));
 }
+
+/// A client list in which `online` MACs are connected and `offline` ones
+/// are listed but not.
+fn clients(online: &[&str], offline: &[&str]) -> router::RouterSnapshot {
+    let client = |mac: &&str, online: bool| router::RouterClient {
+        mac: mac.to_string(),
+        online,
+        ..Default::default()
+    };
+    router::RouterSnapshot {
+        clients: Some(
+            online
+                .iter()
+                .map(|m| client(m, true))
+                .chain(offline.iter().map(|m| client(m, false)))
+                .collect(),
+        ),
+        ..Default::default()
+    }
+}
+
+/// The router's "online" flag can stay on after a client left (lanlord
+/// #75): it is stale once neither the device was heard directly nor the
+/// flag turned on since the cutoff.
+#[tokio::test]
+async fn router_online_flag_goes_stale() {
+    use std::collections::HashSet;
+
+    use chrono::Duration;
+
+    let db = db().await;
+    let (a, b, c) = (
+        "aa:bb:cc:00:00:01",
+        "aa:bb:cc:00:00:02",
+        "aa:bb:cc:00:00:03",
+    );
+    let macs = [a, b, c, "aa:bb:cc:00:00:99"].map(String::from);
+    let set = |m: &[&str]| m.iter().map(|m| m.to_string()).collect::<HashSet<_>>();
+    let t0 = Utc::now() - Duration::hours(10);
+    let at = |minutes: i64| t0 + Duration::minutes(minutes);
+
+    // A and B answer a sweep; the router lists both online.
+    db.apply_sweep(&[host(a, "192.168.68.10"), host(b, "192.168.68.11")], t0, 3)
+        .await
+        .unwrap();
+    db.record_router_details(&clients(&[a, b], &[]), t0)
+        .await
+        .unwrap();
+    assert!(db.stale_router_macs(&macs, t0).await.unwrap().is_empty());
+    assert_eq!(
+        db.stale_router_macs(&macs, at(60)).await.unwrap(),
+        set(&[a, b])
+    );
+
+    // The router keeps saying so, and its word alone does not refresh them.
+    db.apply_sweep_with_router(
+        &[host(a, "192.168.68.10"), host(b, "192.168.68.11")],
+        &set(&[a, b]),
+        at(30),
+        3,
+    )
+    .await
+    .unwrap();
+    db.record_router_details(&clients(&[a, b], &[]), at(30))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.stale_router_macs(&macs, at(60)).await.unwrap(),
+        set(&[a, b])
+    );
+
+    // A is heard directly (a passive sighting).
+    db.apply_sighting(a, Some("192.168.68.10"), at(70), false)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.stale_router_macs(&macs, at(60)).await.unwrap(),
+        set(&[b])
+    );
+
+    // B drops off the router's list and comes back: turning on is news.
+    db.record_router_details(&clients(&[a], &[b]), at(80))
+        .await
+        .unwrap();
+    db.record_router_details(&clients(&[a, b], &[]), at(90))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.stale_router_macs(&macs, at(85)).await.unwrap(),
+        set(&[a]),
+        "B's flag turned on at 90"
+    );
+    assert_eq!(
+        db.stale_router_macs(&macs, at(95)).await.unwrap(),
+        set(&[a, b])
+    );
+
+    // C is known only from the router: fresh while its flag is new.
+    db.apply_sweep_with_router(&[host(c, "192.168.68.12")], &set(&[c]), at(100), 3)
+        .await
+        .unwrap();
+    assert!(
+        db.stale_router_macs(&[c.to_string()], at(200))
+            .await
+            .unwrap()
+            .is_empty(),
+        "never stored as online: nothing to be stale"
+    );
+    db.record_router_details(&clients(&[a, b, c], &[]), at(100))
+        .await
+        .unwrap();
+    assert!(
+        db.stale_router_macs(&[c.to_string()], at(100))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        db.stale_router_macs(&[c.to_string()], at(101))
+            .await
+            .unwrap(),
+        set(&[c])
+    );
+
+    // A router that lists no clients at all changes nothing.
+    db.record_router_details(&Default::default(), at(110))
+        .await
+        .unwrap();
+    assert_eq!(
+        db.stale_router_macs(&macs, at(200)).await.unwrap(),
+        set(&[a, b, c])
+    );
+}

@@ -1674,6 +1674,17 @@ export interface components {
             retention_days: number;
             /**
              * Format: int32
+             * @description How long the router's word alone keeps a device online, in minutes.
+             *     A router's "online" flag can stay on long after a client left, so a
+             *     client it reports online counts as seen only if, within this time,
+             *     the device itself was heard (it answered a sweep, or was seen
+             *     passively) or the router's flag turned on. 0: the router's flag
+             *     always counts.
+             * @example 60
+             */
+            router_presence_max_minutes: number;
+            /**
+             * Format: int32
              * @description Seconds between ARP sweeps.
              * @example 300
              */
@@ -1835,6 +1846,8 @@ export interface components {
             probe_refresh_hours?: number | null;
             /** Format: int32 */
             retention_days?: number | null;
+            /** Format: int32 */
+            router_presence_max_minutes?: number | null;
             /** Format: int32 */
             scan_interval_secs?: number | null;
             ssdp_enabled?: boolean | null;
