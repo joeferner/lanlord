@@ -5,18 +5,18 @@
 //! is open. Each sender with a host address in the subnet (see
 //! [`super::net::is_host`]) (a device asking for the gateway, an
 //! answer to this machine's request, a gratuitous announcement) is passed to
-//! its callback as a passive sighting.
+//! its callback as a passive sighting. A sweep sends a who-has request to
+//! every address in the subnet through the listener and collects the senders
+//! the listener sees while it runs, so replies and other ARP traffic during
+//! the sweep both count. While a sweep runs, senders go to the sweep only: its
+//! results are written moments later anyway.
 //!
 //! The socket does not put the interface in promiscuous mode: requests and
 //! announcements are broadcast and the answers this machine waits for are
 //! sent to it, so all of them arrive anyway. Promiscuous mode would only add
 //! answers between other hosts that a switch happens to flood, and turning it
 //! on and off logs "entered/left promiscuous mode" in the kernel log every
-//! time a socket opens or closes ([`probe`] opens one per call). A sweep sends a who-has request to every
-//! address in the subnet through the listener and collects the senders the
-//! listener sees while it runs, so replies and other ARP traffic during the
-//! sweep both count. While a sweep runs, senders go to the sweep only: its
-//! results are written moments later anyway.
+//! time a socket opens or closes ([`probe`] opens one per call).
 //!
 //! A host with two interfaces on the subnet may answer for each of its
 //! addresses from both MACs ("ARP flux", Linux's default `arp_ignore = 0`).
