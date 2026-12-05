@@ -9,7 +9,7 @@ use axum::{
     routing::get,
 };
 use rust_embed::RustEmbed;
-use tower_http::trace::TraceLayer;
+use tower_http::{compression::CompressionLayer, trace::TraceLayer};
 use utoipa_scalar::{Scalar, Servable};
 
 use crate::{
@@ -62,6 +62,10 @@ pub fn router_with_base(state: AppState, base: &BasePath) -> Router {
         .fallback(static_file)
         // Every route sees the caller; the API and the UI decide what it may do.
         .layer(middleware::from_fn_with_state(auth, auth::authenticate))
+        // The device list of a large network is megabytes of JSON. The
+        // default predicate leaves the live-update stream (SSE) and tiny
+        // responses alone.
+        .layer(CompressionLayer::new())
         .layer(TraceLayer::new_for_http())
 }
 

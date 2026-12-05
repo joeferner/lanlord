@@ -141,6 +141,35 @@ async fn call(app: &Router, method: &str, uri: &str, body: Option<Value>) -> (St
 }
 
 #[tokio::test]
+async fn large_responses_are_compressed() {
+    let app = app().await;
+    for i in 0..50 {
+        call(
+            &app,
+            "POST",
+            "/api/v1/devices",
+            Some(json!({"macs": [format!("aa:bb:cc:dd:ee:{i:02x}")]})),
+        )
+        .await;
+    }
+    let get = |uri: &'static str| {
+        let app = app.clone();
+        async move {
+            let req = Request::get(uri)
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap();
+            app.oneshot(req).await.unwrap()
+        }
+    };
+    let res = get("/api/v1/devices").await;
+    assert_eq!(res.headers()[header::CONTENT_ENCODING], "gzip");
+    // Live updates must not be buffered by a compressor.
+    let res = get("/api/v1/stream").await;
+    assert!(res.headers().get(header::CONTENT_ENCODING).is_none());
+}
+
+#[tokio::test]
 async fn device_lifecycle() {
     let app = app().await;
 
@@ -1227,6 +1256,26 @@ async fn mcp_tools() {
     assert_eq!(ids, [id]);
     let (err, msg) = mcp_tool(&app, "list_devices", json!({"status": "sideways"})).await;
     assert!(err, "the API's validation applies: {msg}");
+
+    // A page at a time.
+    let (_, page) = mcp_tool(&app, "list_devices", json!({"limit": 1})).await;
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["devices"][0]["id"], named["id"]);
+    assert_eq!(page["next_offset"], 1);
+    let (_, page) = mcp_tool(&app, "list_devices", json!({"limit": 1, "offset": 1})).await;
+    assert_eq!(page["devices"][0]["id"], id);
+    assert_eq!(page["next_offset"], Value::Null);
+    let (_, page) = mcp_tool(&app, "list_devices", json!({"offset": 5})).await;
+    assert_eq!(page["devices"], json!([]));
+    assert_eq!(page["total"], 2);
+    for bad in [
+        json!({"limit": 0}),
+        json!({"limit": 1001}),
+        json!({"offset": -1}),
+    ] {
+        let (err, msg) = mcp_tool(&app, "list_devices", bad.clone()).await;
+        assert!(err, "{bad}: {msg}");
+    }
 
     let (err, ev) = mcp_tool(&app, "get_device_evidence", json!({"id": id})).await;
     assert!(!err, "{ev}");
