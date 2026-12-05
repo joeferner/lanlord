@@ -3977,7 +3977,8 @@
           "disabled_probes",
           "probe_refresh_hours",
           "local_domains",
-          "ignore_list"
+          "ignore_list",
+          "vendor_overrides"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -4124,6 +4125,13 @@
           "ssdp_enabled": {
             "type": "boolean",
             "description": "Listen for UPnP devices (SSDP) and read their descriptions: names,\nmanufacturers and models."
+          },
+          "vendor_overrides": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VendorOverride"
+            },
+            "description": "Vendor names for MAC prefixes, ahead of the IEEE registry: virtual\nmachines, containers, home-made boards. The longest matching prefix\nwins; they also name locally administered MACs (QEMU `52:54:00`,\nDocker `02:42`). Sorted by prefix."
           }
         }
       },
@@ -4574,6 +4582,16 @@
               "boolean",
               "null"
             ]
+          },
+          "vendor_overrides": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/VendorOverride"
+            },
+            "description": "Replaces the vendor overrides. Prefixes in any notation (`bc2411`,\n`BC-24-11`)."
           }
         },
         "additionalProperties": false
@@ -4674,6 +4692,25 @@
           "uuid": {
             "type": "string",
             "description": "Root device UUID."
+          }
+        }
+      },
+      "VendorOverride": {
+        "type": "object",
+        "description": "The user's vendor name for MACs starting with a prefix.",
+        "required": [
+          "prefix",
+          "vendor"
+        ],
+        "properties": {
+          "prefix": {
+            "type": "string",
+            "description": "2 to 12 hex digits, stored uppercase in colon-separated pairs:\n`BC:24:11`, `70:B3:D5:F`.",
+            "example": "BC:24:11"
+          },
+          "vendor": {
+            "type": "string",
+            "example": "Proxmox VM"
           }
         }
       },

@@ -105,6 +105,11 @@ pub struct Settings {
     /// colon-separated, subnets written with their network address.
     #[schema(example = json!(["aa:bb:cc:dd:ee:ff", "172.17.0.0/16"]))]
     pub ignore_list: Vec<String>,
+    /// Vendor names for MAC prefixes, ahead of the IEEE registry: virtual
+    /// machines, containers, home-made boards. The longest matching prefix
+    /// wins; they also name locally administered MACs (QEMU `52:54:00`,
+    /// Docker `02:42`). Sorted by prefix.
+    pub vendor_overrides: Vec<crate::oui::VendorOverride>,
 }
 
 impl Default for Settings {
@@ -130,6 +135,7 @@ impl Default for Settings {
             probe_refresh_hours: 24,
             local_domains: Vec::new(),
             ignore_list: Vec::new(),
+            vendor_overrides: Vec::new(),
         }
     }
 }
@@ -304,6 +310,36 @@ impl Settings {
                 "ignore_list must be up to {} MACs, IPv4 addresses or subnets such as 172.17.0.0/16",
                 crate::ignore::MAX_ENTRIES
             ));
+        }
+        self.validate_vendor_overrides()?;
+        Ok(())
+    }
+
+    fn validate_vendor_overrides(&self) -> Result<(), String> {
+        use crate::oui::{MAX_OVERRIDES, MAX_VENDOR_LEN, normalize_prefix};
+        let list = &self.vendor_overrides;
+        if list.len() > MAX_OVERRIDES {
+            return Err(format!(
+                "vendor_overrides may hold up to {MAX_OVERRIDES} prefixes"
+            ));
+        }
+        for o in list {
+            if normalize_prefix(&o.prefix).as_ref() != Some(&o.prefix) {
+                return Err(format!(
+                    "vendor_overrides: {:?} is not a MAC prefix of 2 to 12 hex digits, such as BC:24:11",
+                    o.prefix
+                ));
+            }
+            let len = o.vendor.chars().count();
+            if o.vendor.trim() != o.vendor || !(1..=MAX_VENDOR_LEN).contains(&len) {
+                return Err(format!(
+                    "vendor_overrides: the vendor for {} must be 1 to {MAX_VENDOR_LEN} characters",
+                    o.prefix
+                ));
+            }
+        }
+        if let Some(w) = list.windows(2).find(|w| w[0].prefix == w[1].prefix) {
+            return Err(format!("vendor_overrides: {} is listed twice", w[0].prefix));
         }
         Ok(())
     }

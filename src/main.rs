@@ -88,6 +88,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
 
     let password = Some(config.database_password.expose()).filter(|p| !p.is_empty());
     let db = Db::connect(&config.database_url, password).await?;
+    oui.set_overrides(&db.settings().await?.vendor_overrides);
     let live = Live::new();
     let metrics = Metrics::new();
     let health = start_checks(&config).await;

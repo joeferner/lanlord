@@ -8,24 +8,84 @@
 //! IEEE assigns blocks of three sizes: MA-L (24-bit prefix), MA-M (28-bit) and
 //! MA-S (36-bit). Small blocks are carved out of large ones, so the longest
 //! matching prefix wins.
+//!
+//! Users can name the vendor of prefixes themselves (the `vendor_overrides`
+//! setting): virtual machines (Proxmox `BC:24:11`, QEMU `52:54:00`), Docker
+//! (`02:42`), home-made boards. Overrides come first, again longest prefix
+//! first, and also apply to locally administered addresses, which many
+//! hypervisors use.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     io::Read,
     path::Path,
-    sync::Arc,
+    sync::{Arc, RwLock},
 };
 
 use anyhow::Context;
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 
 const BUNDLED: &str = include_str!("../data/oui.tsv");
 
 #[derive(Default)]
 pub struct Oui {
+    /// Shared by [`Oui::without_overrides`] copies.
+    registry: Arc<Registry>,
+    /// The user's overrides, longest prefix first.
+    overrides: RwLock<Vec<Override>>,
+}
+
+#[derive(Default, Clone)]
+struct Registry {
     /// Keyed by prefix bit length (24, 28, 36), then the prefix value.
     blocks: [HashMap<u64, Arc<str>>; 3],
     /// One allocation per vendor name, which repeats across many prefixes.
     names: HashSet<Arc<str>>,
+}
+
+/// A parsed [`VendorOverride`].
+struct Override {
+    /// Prefix length in hex digits.
+    digits: u32,
+    value: u64,
+    vendor: Arc<str>,
+}
+
+/// The user's vendor name for MACs starting with a prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct VendorOverride {
+    /// 2 to 12 hex digits, stored uppercase in colon-separated pairs:
+    /// `BC:24:11`, `70:B3:D5:F`.
+    #[schema(example = "BC:24:11")]
+    pub prefix: String,
+    #[schema(example = "Proxmox VM")]
+    pub vendor: String,
+}
+
+/// The most overrides the setting may hold.
+pub const MAX_OVERRIDES: usize = 256;
+/// The longest vendor name of an override.
+pub const MAX_VENDOR_LEN: usize = 100;
+
+/// A prefix as stored (see [`VendorOverride::prefix`]), from any notation
+/// (`bc2411`, `BC-24-11`, `bc:24:11`); `None` if it is not 2 to 12 hex
+/// digits.
+pub fn normalize_prefix(raw: &str) -> Option<String> {
+    let hex: String = raw
+        .chars()
+        .filter(|c| !matches!(c, ':' | '-' | '.') && !c.is_whitespace())
+        .collect();
+    if !(2..=12).contains(&hex.len()) || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let hex = hex.to_ascii_uppercase();
+    let pairs: Vec<&str> = hex
+        .as_bytes()
+        .chunks(2)
+        .map(|c| std::str::from_utf8(c).expect("ASCII"))
+        .collect();
+    Some(pairs.join(":"))
 }
 
 const BITS: [u32; 3] = [36, 28, 24];
@@ -74,30 +134,79 @@ impl Oui {
 
     /// Number of prefixes.
     pub fn len(&self) -> usize {
-        self.blocks.iter().map(HashMap::len).sum()
+        self.registry.blocks.iter().map(HashMap::len).sum()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
 
-    /// The vendor of a MAC address (any common notation). `None` if unknown,
-    /// and for locally administered addresses (random/private MACs, virtual
-    /// interfaces), which belong to no vendor.
+    /// The same registry without overrides; cheap, the registry is shared
+    /// (for tests that each want their own overrides).
+    pub fn without_overrides(&self) -> Self {
+        Self {
+            registry: self.registry.clone(),
+            overrides: RwLock::default(),
+        }
+    }
+
+    /// Replaces the user's overrides (stored ones, already validated;
+    /// entries that do not parse are skipped).
+    pub fn set_overrides(&self, list: &[VendorOverride]) {
+        let mut parsed: Vec<Override> = list
+            .iter()
+            .filter_map(|o| {
+                let hex: String = o.prefix.chars().filter(char::is_ascii_hexdigit).collect();
+                let vendor = o.vendor.trim();
+                (!vendor.is_empty() && (2..=12).contains(&hex.len())).then_some(())?;
+                Some(Override {
+                    digits: hex.len() as u32,
+                    value: u64::from_str_radix(&hex, 16).ok()?,
+                    vendor: vendor.into(),
+                })
+            })
+            .collect();
+        parsed.sort_by_key(|o| std::cmp::Reverse(o.digits));
+        *self.overrides.write().expect("not poisoned") = parsed;
+    }
+
+    /// The vendor of a MAC address (any common notation): the user's
+    /// override, else the registry's ([`Oui::lookup`]).
+    pub fn vendor(&self, mac: &str) -> Option<Arc<str>> {
+        let hex: String = mac.chars().filter(char::is_ascii_hexdigit).collect();
+        if hex.len() != 12 {
+            return None;
+        }
+        let value = u64::from_str_radix(&hex, 16).ok()?;
+        let overridden = self
+            .overrides
+            .read()
+            .expect("not poisoned")
+            .iter()
+            .find(|o| value >> (4 * (12 - o.digits)) == o.value)
+            .map(|o| o.vendor.clone());
+        overridden.or_else(|| self.registry(&hex, value).cloned())
+    }
+
+    /// The registry's vendor of a MAC address (any common notation). `None`
+    /// if unknown, and for locally administered addresses (random/private
+    /// MACs, virtual interfaces), which belong to no vendor.
     pub fn lookup(&self, mac: &str) -> Option<&str> {
         let hex: String = mac.chars().filter(char::is_ascii_hexdigit).collect();
         if hex.len() != 12 {
             return None;
         }
-        if crate::mac::is_locally_administered(&hex) {
+        let value = u64::from_str_radix(&hex, 16).ok()?;
+        self.registry(&hex, value).map(|n| &**n)
+    }
+
+    /// [`Oui::lookup`] of a MAC given as 12 hex digits and their value.
+    fn registry(&self, hex: &str, value: u64) -> Option<&Arc<str>> {
+        if crate::mac::is_locally_administered(hex) {
             return None;
         }
-        let value = u64::from_str_radix(&hex, 16).ok()?;
-        BITS.iter().find_map(|&bits| {
-            self.blocks[slot(bits)]
-                .get(&(value >> (48 - bits)))
-                .map(|n| &**n)
-        })
+        BITS.iter()
+            .find_map(|&bits| self.registry.blocks[slot(bits)].get(&(value >> (48 - bits))))
     }
 
     /// Adds one prefix given as 6, 7 or 9 hex digits. Returns `false` if it is
@@ -117,15 +226,16 @@ impl Oui {
         if name.is_empty() {
             return false;
         }
-        let name: Arc<str> = match self.names.get(name.as_str()) {
+        let registry = Arc::make_mut(&mut self.registry);
+        let name: Arc<str> = match registry.names.get(name.as_str()) {
             Some(n) => n.clone(),
             None => {
                 let n: Arc<str> = name.into();
-                self.names.insert(n.clone());
+                registry.names.insert(n.clone());
                 n
             }
         };
-        self.blocks[slot(bits)].insert(value, name);
+        registry.blocks[slot(bits)].insert(value, name);
         true
     }
 
@@ -169,7 +279,7 @@ impl Oui {
         let mut sorted = BTreeMap::new();
         for (i, &bits) in BITS.iter().enumerate() {
             let digits = (bits / 4) as usize;
-            for (value, name) in &self.blocks[i] {
+            for (value, name) in &self.registry.blocks[i] {
                 sorted.insert(format!("{value:0digits$X}"), name);
             }
         }
@@ -251,6 +361,57 @@ mod tests {
         }
         assert!(Oui::load(Some(&dir.join("missing.csv"))).is_err());
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn overrides_come_first() {
+        let mut oui = Oui::default();
+        oui.add_ieee_csv(SAMPLE.as_bytes()).unwrap();
+        let o = |prefix: &str, vendor: &str| VendorOverride {
+            prefix: prefix.into(),
+            vendor: vendor.into(),
+        };
+        oui.set_overrides(&[
+            o("00:A0", "Short"),
+            o("00:A0:DE:1", "Longer"),
+            o("52:54:00", "QEMU VM"),
+            o("02:42", "Docker"),
+            o("70:B3:D5:F1:20:00", " One box "),
+        ]);
+        let v = |mac: &str| oui.vendor(mac).map(|v| v.to_string());
+        assert_eq!(v("00:a0:de:12:34:56").as_deref(), Some("Longer"));
+        assert_eq!(v("00:a0:de:22:34:56").as_deref(), Some("Short"));
+        // Locally administered: no registry vendor, but the user's.
+        assert_eq!(v("52:54:00:ab:cd:ef").as_deref(), Some("QEMU VM"));
+        assert_eq!(v("02:42:ac:11:00:02").as_deref(), Some("Docker"));
+        assert_eq!(v("70:b3:d5:f1:20:00").as_deref(), Some("One box"));
+        assert_eq!(v("70:b3:d5:f1:20:01").as_deref(), Some("Tiny Inc"));
+        assert_eq!(v("02:a0:de:00:00:01"), None);
+        assert_eq!(v("garbage"), None);
+        // The registry lookup is unchanged.
+        assert_eq!(oui.lookup("00:a0:de:12:34:56"), Some("YAMAHA CORPORATION"));
+
+        oui.set_overrides(&[]);
+        assert_eq!(
+            v("00:a0:de:12:34:56").as_deref(),
+            Some("YAMAHA CORPORATION")
+        );
+    }
+
+    #[test]
+    fn normalizes_prefixes() {
+        assert_eq!(normalize_prefix("bc2411").as_deref(), Some("BC:24:11"));
+        assert_eq!(normalize_prefix(" BC-24-11 ").as_deref(), Some("BC:24:11"));
+        assert_eq!(normalize_prefix("70b3.d5f").as_deref(), Some("70:B3:D5:F"));
+        assert_eq!(normalize_prefix("02:42").as_deref(), Some("02:42"));
+        assert_eq!(
+            normalize_prefix("aa:bb:cc:dd:ee:ff").as_deref(),
+            Some("AA:BB:CC:DD:EE:FF")
+        );
+        assert_eq!(normalize_prefix("a"), None);
+        assert_eq!(normalize_prefix("aa:bb:cc:dd:ee:ff:00"), None);
+        assert_eq!(normalize_prefix("zz:24:11"), None);
+        assert_eq!(normalize_prefix(""), None);
     }
 
     #[test]

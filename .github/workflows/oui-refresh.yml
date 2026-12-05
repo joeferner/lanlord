@@ -1,0 +1,63 @@
+# Refreshes data/oui.tsv (the built-in MAC vendor list) from the IEEE
+# registry once a month and opens a pull request when vendors changed.
+#
+# Needs "Allow GitHub Actions to create and approve pull requests" in the
+# repository's Actions settings. Pull requests opened with GITHUB_TOKEN do not
+# start CI on their own: close and reopen the pull request (or push to it) to
+# run the checks.
+name: Refresh OUI list
+
+on:
+  schedule:
+    - cron: "17 6 1 * *" # 06:17 UTC on the 1st of every month
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: oui-refresh
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  BRANCH: oui-refresh-auto
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/update-oui.sh
+      - name: Check for changed vendors
+        id: diff
+        # The header has the date, so it always changes: compare the entries.
+        run: |
+          if diff -q <(git show HEAD:data/oui.tsv | grep -v '^#') <(grep -v '^#' data/oui.tsv) >/dev/null; then
+            echo "No vendor changes."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            added=$(diff <(git show HEAD:data/oui.tsv | grep -v '^#') <(grep -v '^#' data/oui.tsv) | grep -c '^>' || true)
+            removed=$(diff <(git show HEAD:data/oui.tsv | grep -v '^#') <(grep -v '^#' data/oui.tsv) | grep -c '^<' || true)
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "summary=$added lines added, $removed removed" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Open or update the pull request
+        if: steps.diff.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUMMARY: ${{ steps.diff.outputs.summary }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -C "$BRANCH"
+          git commit -am "Refresh the OUI list" -m "$SUMMARY, from the IEEE Registration Authority."
+          git push --force origin "$BRANCH"
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$BRANCH" --base "${{ github.event.repository.default_branch }}" \
+              --title "Refresh the OUI list" \
+              --body "Monthly refresh of \`data/oui.tsv\` by \`scripts/update-oui.sh\` ($SUMMARY). Close and reopen this pull request to run CI."
+          fi

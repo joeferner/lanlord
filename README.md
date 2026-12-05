@@ -567,6 +567,23 @@ With the [router integration](#router-integration-tp-link-deco), Wi-Fi clients a
 on, and follow it as they roam. Wired clients are left to you: the Deco names its own unit even when a switch sits in
 between. A link you choose is never changed by the router; choosing "Not set" hands Wi-Fi back to it.
 
+### Vendor names
+
+The vendor column comes from the IEEE MAC registry (a snapshot built into lanlord, refreshed every month). For MACs it
+does not know, or names it gets wrong, add your own under **Settings → Vendor names**, one per line: a prefix of 2 to
+12 hex digits in any notation, then the name.
+
+```text
+BC:24:11 Proxmox VM
+52:54:00 QEMU VM
+02:42 Docker
+08:00:27 VirtualBox VM
+```
+
+They apply at once, also to devices already found, and to exports and the API. The longest matching prefix wins, and
+they come before the registry. Unlike the registry, they also name locally administered MACs, which QEMU and Docker
+use; such devices still count as having a random MAC. Through the API they are the `vendor_overrides` setting.
+
 ### Random (private) MACs
 
 Phones, tablets and laptops use a private MAC per network. It usually stays the same, but changes when the network is
@@ -823,7 +840,10 @@ one file or a directory of them (e.g. a mounted ConfigMap). They are added on to
 ### Updating the vendor list
 
 `scripts/update-oui.sh` downloads the IEEE registry and rewrites `data/oui.tsv`, which is compiled into the binary.
-Run it before a release and commit the result.
+The **Refresh OUI list** workflow (`.github/workflows/oui-refresh.yml`) runs it on the 1st of every month, or by hand,
+and opens a pull request when vendors changed. It needs "Allow GitHub Actions to create and approve pull requests" in
+the repository's Actions settings, and since pull requests opened by the workflow do not start CI, close and reopen it
+to run the checks.
 
 ### Screenshots
 

@@ -57,14 +57,16 @@ async fn app_with_waker(live: Live, waker: Waker) -> (Router, Db) {
         // One connection: every connection to `sqlite::memory:` is a separate database.
         None => Db::connect_with("sqlite::memory:", 1).await.unwrap(),
     };
+    // Each app its own vendor overrides (the settings of its database).
+    let oui = Arc::new(OUI.without_overrides());
     let app = web::router(AppState {
         db: db.clone(),
         scanner: Scanner::disabled(),
-        oui: OUI.clone(),
+        oui: oui.clone(),
         live,
         metrics: Metrics::new(),
         auth: Auth::none(),
-        alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+        alerter: Alerter::without_task(db.clone(), oui, Metrics::new()),
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
         waker,
@@ -423,7 +425,7 @@ async fn settings_api() {
                "dhcp_trusted_servers": [],
                "passive_presence_enabled": true, "router_presence_max_minutes": 60,
                "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
-               "local_domains": [], "ignore_list": []})
+               "local_domains": [], "ignore_list": [], "vendor_overrides": []})
     );
 
     let (s, settings) = call(
@@ -453,7 +455,8 @@ async fn settings_api() {
                "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
                "passive_presence_enabled": true, "router_presence_max_minutes": 0,
                "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
-               "local_domains": [], "ignore_list": ["10.0.0.5", "172.17.0.0/16", "aa:bb:cc:dd:ee:ff"]})
+               "local_domains": [], "ignore_list": ["10.0.0.5", "172.17.0.0/16", "aa:bb:cc:dd:ee:ff"],
+               "vendor_overrides": []})
     );
 
     for body in [
@@ -757,6 +760,87 @@ async fn vendor_from_oui() {
     assert_eq!(list[0]["id"], factory["id"]);
     let (_, list) = call(&app, "GET", "/api/v1/devices?random_mac=true", None).await;
     assert_eq!(list.as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn vendor_overrides() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let (_, vm) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["bc:24:11:aa:bb:cc"]})),
+    )
+    .await;
+    let (_, qemu) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["52:54:00:12:34:56"]})),
+    )
+    .await;
+    assert_eq!(qemu["vendor"], Value::Null);
+
+    let (s, settings) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"vendor_overrides": [
+            {"prefix": "525400", "vendor": "QEMU  VM"},
+            {"prefix": "bc-24-11", "vendor": " Proxmox VM "},
+        ]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{settings}");
+    assert_eq!(
+        settings["vendor_overrides"],
+        json!([{"prefix": "52:54:00", "vendor": "QEMU VM"}, {"prefix": "BC:24:11", "vendor": "Proxmox VM"}])
+    );
+    let id = vm["id"].as_i64().unwrap();
+    let (_, vm) = call(&app, "GET", &format!("/api/v1/devices/{id}"), None).await;
+    assert_eq!(vm["vendor"], "Proxmox VM");
+    let (_, list) = call(&app, "GET", "/api/v1/devices?q=qemu", None).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["vendor"], "QEMU VM");
+    // Still a locally administered MAC.
+    assert_eq!(list[0]["random_mac"], true);
+    assert_eq!(db.settings().await.unwrap().vendor_overrides.len(), 2);
+
+    for bad in [
+        json!([{"prefix": "zz", "vendor": "x"}]),
+        json!([{"prefix": "a", "vendor": "x"}]),
+        json!([{"prefix": "BC:24:11", "vendor": "  "}]),
+        json!([{"prefix": "BC:24:11", "vendor": "x".repeat(101)}]),
+        json!([{"prefix": "BC:24:11", "vendor": "a"}, {"prefix": "bc2411", "vendor": "b"}]),
+    ] {
+        let (s, err) = call(
+            &app,
+            "PATCH",
+            "/api/v1/settings",
+            Some(json!({ "vendor_overrides": bad })),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+        assert!(
+            err["message"]
+                .as_str()
+                .unwrap()
+                .contains("vendor_overrides"),
+            "{err}"
+        );
+    }
+
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"vendor_overrides": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, vm) = call(&app, "GET", &format!("/api/v1/devices/{id}"), None).await;
+    // The registry's name again.
+    assert_eq!(vm["vendor"], "Proxmox Server Solutions GmbH");
 }
 
 #[tokio::test]

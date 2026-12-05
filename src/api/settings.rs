@@ -92,6 +92,9 @@ pub struct UpdateSettings {
     /// subnets (`172.17.0.0/16`).
     #[schema(example = json!(["aa:bb:cc:dd:ee:ff", "172.17.0.0/16"]))]
     ignore_list: Option<Vec<String>>,
+    /// Replaces the vendor overrides. Prefixes in any notation (`bc2411`,
+    /// `BC-24-11`).
+    vendor_overrides: Option<Vec<crate::oui::VendorOverride>>,
 }
 
 /// Refuses a scan interval shorter than a sweep of the subnet takes:
@@ -123,6 +126,7 @@ async fn update_settings(
     State(db): State<Db>,
     State(scanner): State<Scanner>,
     State(live): State<Live>,
+    State(oui): State<std::sync::Arc<crate::oui::Oui>>,
     Json(req): Json<UpdateSettings>,
 ) -> ApiResult<Json<Settings>> {
     let mut settings = db.settings().await?;
@@ -214,6 +218,20 @@ async fn update_settings(
         v.dedup();
         settings.ignore_list = v;
     }
+    let old_overrides = settings.vendor_overrides.clone();
+    if let Some(v) = req.vendor_overrides {
+        // Unreadable prefixes are kept as typed, so validation names them.
+        let mut v: Vec<_> = v
+            .into_iter()
+            .map(|o| crate::oui::VendorOverride {
+                prefix: crate::oui::normalize_prefix(&o.prefix).unwrap_or(o.prefix),
+                vendor: o.vendor.split_whitespace().collect::<Vec<_>>().join(" "),
+            })
+            .collect();
+        v.sort_by(|a, b| a.prefix.cmp(&b.prefix));
+        v.dedup();
+        settings.vendor_overrides = v;
+    }
     settings.validate().map_err(ApiError::BadRequest)?;
     if interval_changed {
         check_interval(settings.scan_interval_secs, &scanner.status())
@@ -225,6 +243,10 @@ async fn update_settings(
     }
     if interval_changed {
         scanner.reschedule();
+    }
+    if settings.vendor_overrides != old_overrides {
+        oui.set_overrides(&settings.vendor_overrides);
+        live.notify(&[Topic::Devices]);
     }
     if settings.local_domains != old_domains && db.refresh_auto_names(None).await? > 0 {
         live.notify(&[Topic::Devices]);
