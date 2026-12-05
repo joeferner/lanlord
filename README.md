@@ -222,8 +222,8 @@ To add another router, see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-router-int
 
 ### Devices that sleep through sweeps
 
-A sweep asks every address in the subnet who has it, in two rounds of broadcast ARP requests. A Wi-Fi device in power
-save often misses both: the access point sends broadcasts only at set times, and phones sleep through them. So the
+A sweep asks every address in the subnet who has it, in two rounds of broadcast ARP requests (one on a subnet larger
+than /22, see below). A Wi-Fi device in power save often misses both: the access point sends broadcasts only at set times, and phones sleep through them. So the
 devices that were online and did not answer are asked again, up to three times about 1.5 seconds apart, with a request
 sent to their own MAC at the address they had. The access point keeps a frame for one device until it wakes, so it
 still answers that one, and the sweep does not count it as missed. This adds a second or two to a sweep when anyone
@@ -511,7 +511,12 @@ work on the API or UI. To turn scanning off instead, set `LANLORD_SCAN__ENABLED=
 By default lanlord sweeps the subnet of the interface with the default route (lowest metric) once at startup and then
 every 5 minutes. Each sweep records history events (new device, online, offline, IP change), shown on the **Events**
 page and on each device's page. The interval, the number of missed sweeps before a device counts as offline
-(default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI. Traffic
+(default 3) and how many days of history to keep (default 90) are edited under **Settings** in the UI.
+
+Requests go out 2 ms apart, so a sweep of a /24 takes a few seconds but one of a /16 takes minutes. On a subnet larger
+than /22 a sweep sends one round of broadcasts, not two: about two and a half minutes for a /16. The interval cannot be
+set shorter than a sweep takes (`estimated_sweep_secs` in `GET /api/v1/scan`). If it already is, for example after
+`scan.cidr` changed, sweeps run back to back and the interface check in **Settings** and the log say so. Traffic
 between sweeps (ARP, DHCP, mDNS, SSDP) also counts as seeing a device; see
 [Between sweeps](#between-sweeps-passive-presence).
 

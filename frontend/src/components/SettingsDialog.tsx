@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import type { Check, Settings } from "@/api/client";
-import { useProbes, useSettings, useSystemChecks, useUpdateSettings, handled } from "@/api/hooks";
+import { useProbes, useScanStatus, useSettings, useSystemChecks, useUpdateSettings, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -31,6 +31,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
 function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => void }) {
   const update = useUpdateSettings();
+  const { data: scan } = useScanStatus();
   const [minutes, setMinutes] = useState(String(settings.scan_interval_secs / 60));
   const [offlineAfter, setOfflineAfter] = useState(String(settings.offline_after_sweeps));
   const [retention, setRetention] = useState(String(settings.retention_days));
@@ -66,13 +67,21 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   });
 
   const offlineMinutes = Number(minutes) * Number(offlineAfter);
+  // The server refuses an interval shorter than a sweep; round up to the input's half-minute steps.
+  const sweepSecs = scan?.estimated_sweep_secs ?? 0;
+  const minMinutes = Math.max(0.5, Math.ceil(sweepSecs / 30) / 2);
 
   return (
     <form onSubmit={submit} className="space-y-4">
       <SystemStatus />
       <div className="space-y-1.5">
         <Label htmlFor="interval">Scan every (minutes)</Label>
-        <Input id="interval" type="number" min={0.5} max={1440} step={0.5} required value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+        <Input id="interval" type="number" min={minMinutes} max={1440} step={0.5} required value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+        {minMinutes > 0.5 && (
+          <p className="text-xs text-muted-foreground">
+            A scan of {scan?.cidr} takes up to about {minMinutes} minutes, so it cannot run more often than that.
+          </p>
+        )}
       </div>
       <div className="space-y-1.5">
         <Label htmlFor="offline">Mark offline after missed scans</Label>

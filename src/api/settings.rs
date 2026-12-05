@@ -11,7 +11,7 @@ use crate::{
     db::{Db, Settings},
     live::{Live, Topic},
     probe::{ProbeInfo, Prober},
-    scan::Scanner,
+    scan::{ScanStatus, Scanner},
 };
 
 pub fn router() -> OpenApiRouter<AppState> {
@@ -94,7 +94,21 @@ pub struct UpdateSettings {
     ignore_list: Option<Vec<String>>,
 }
 
+/// Refuses a scan interval shorter than a sweep of the subnet takes:
+/// sweeps would run back to back.
+fn check_interval(secs: u32, status: &ScanStatus) -> Result<(), String> {
+    match (status.estimated_sweep_secs, &status.cidr) {
+        (Some(estimate), Some(cidr)) if secs < estimate => Err(format!(
+            "scan_interval_secs must be at least {estimate}: a sweep of {cidr} takes about that long"
+        )),
+        _ => Ok(()),
+    }
+}
+
 /// Update settings
+///
+/// `scan_interval_secs` cannot be set shorter than a sweep of the subnet
+/// takes (`estimated_sweep_secs` in `GET /scan`).
 #[utoipa::path(
     patch,
     path = "/settings",
@@ -201,6 +215,10 @@ async fn update_settings(
         settings.ignore_list = v;
     }
     settings.validate().map_err(ApiError::BadRequest)?;
+    if interval_changed {
+        check_interval(settings.scan_interval_secs, &scanner.status())
+            .map_err(ApiError::BadRequest)?;
+    }
     db.save_settings(&settings).await?;
     if settings.ignore_list != old_ignore && db.apply_ignore_list().await? > 0 {
         live.notify(&[Topic::Devices, Topic::Events]);
@@ -212,4 +230,23 @@ async fn update_settings(
         live.notify(&[Topic::Devices]);
     }
     Ok(Json(settings))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interval_must_fit_a_sweep() {
+        let status = |estimate: Option<u32>| ScanStatus {
+            cidr: Some("10.0.0.0/16".into()),
+            estimated_sweep_secs: estimate,
+            ..Default::default()
+        };
+        assert!(check_interval(30, &status(None)).is_ok(), "not swept yet");
+        assert!(check_interval(30, &status(Some(9))).is_ok());
+        assert!(check_interval(152, &status(Some(152))).is_ok());
+        let err = check_interval(120, &status(Some(152))).unwrap_err();
+        assert!(err.contains("at least 152"), "{err}");
+    }
 }
