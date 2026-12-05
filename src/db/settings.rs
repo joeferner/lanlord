@@ -87,6 +87,14 @@ pub struct Settings {
     /// dots.
     #[schema(example = json!(["ferner.home"]))]
     pub local_domains: Vec<String>,
+    /// MACs, IPv4 addresses and subnets (`172.17.0.0/16`) not to track:
+    /// sweeps and passive sightings skip them, so no device is added. A
+    /// device that already exists and matches is hidden (from the device
+    /// list, events and metrics, and never marked offline) with its history
+    /// kept; removing the entry brings it back. MACs are lowercase and
+    /// colon-separated, subnets written with their network address.
+    #[schema(example = json!(["aa:bb:cc:dd:ee:ff", "172.17.0.0/16"]))]
+    pub ignore_list: Vec<String>,
 }
 
 impl Default for Settings {
@@ -109,6 +117,7 @@ impl Default for Settings {
             disabled_probes: vec!["nmap".into()],
             probe_refresh_hours: 24,
             local_domains: Vec::new(),
+            ignore_list: Vec::new(),
         }
     }
 }
@@ -249,7 +258,23 @@ impl Settings {
                 crate::names::MAX_LOCAL_DOMAINS
             ));
         }
+        if self.ignore_list.len() > crate::ignore::MAX_ENTRIES
+            || self
+                .ignore_list
+                .iter()
+                .any(|e| crate::ignore::normalize_entry(e).as_ref() != Some(e))
+        {
+            return Err(format!(
+                "ignore_list must be up to {} MACs, IPv4 addresses or subnets such as 172.17.0.0/16",
+                crate::ignore::MAX_ENTRIES
+            ));
+        }
         Ok(())
+    }
+
+    /// The ignore list, parsed.
+    pub fn ignore(&self) -> crate::ignore::IgnoreList {
+        crate::ignore::IgnoreList::new(&self.ignore_list)
     }
 }
 

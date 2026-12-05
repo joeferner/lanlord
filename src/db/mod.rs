@@ -13,6 +13,7 @@ mod dhcp;
 mod dhcp_servers;
 mod events;
 mod evidence;
+mod ignore;
 mod locations;
 mod mdns;
 mod presence;

@@ -439,6 +439,15 @@ one you set up. The new device's MACs, history and tags move over and it is dele
 its name, location, comments, type and alert settings. A down alert sent for either device is followed by a "back
 up" alert once the merged device is online. Merging is never automatic and cannot be undone.
 
+### Ignoring devices
+
+List MACs (any notation), IPv4 addresses and subnets (`172.17.0.0/16`) that lanlord should not track under **Ignore**
+in Settings (`ignore_list`): Docker bridge addresses, a neighbor's access point, a test range, or lanlord's own host
+when its MAC is not a real one. Sweeps, the router and passive sightings then add nothing for them. A device that
+already exists and matches (by any of its MACs or addresses) is hidden: left out of the device list, CSV export,
+events and metrics, never marked offline and never alerted on. Its history is kept, and removing the entry brings it
+back. `GET /api/v1/devices?ignored=true` lists the hidden devices.
+
 ### Health and metrics
 
 - `/healthz`: the process is up and, with scanning on, sweeps still finish (liveness). It fails if no sweep has

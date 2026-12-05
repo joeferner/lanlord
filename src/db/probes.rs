@@ -363,7 +363,7 @@ impl Db {
         }
         let (online, done): (Vec<i64>, Vec<(i64, String)>) = with_pool!(self, p => {
             let online = sqlx::query_scalar(
-                "SELECT id FROM devices WHERE online AND ip IS NOT NULL ORDER BY id",
+                "SELECT id FROM devices WHERE online AND NOT ignored AND ip IS NOT NULL ORDER BY id",
             )
             .fetch_all(p)
             .await?;

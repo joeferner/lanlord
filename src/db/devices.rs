@@ -87,6 +87,10 @@ pub struct Device {
     pub alert_grace_minutes: Option<u32>,
     /// The user recognizes this device. Devices found by the scanner start unknown.
     pub known: bool,
+    /// One of its MACs or addresses is on the ignore list (the
+    /// `ignore_list` setting): hidden from the device list, events and
+    /// metrics, and never marked offline.
+    pub ignored: bool,
     pub online: bool,
     /// `null` for devices added by hand that the scanner has not seen yet.
     pub first_seen: Option<DateTime<Utc>>,
@@ -176,6 +180,7 @@ struct DeviceRow {
     watched: bool,
     alert_grace_minutes: Option<i32>,
     known: bool,
+    ignored: bool,
     device_type: Option<String>,
     online: bool,
     first_seen: Option<DateTime<Utc>>,
@@ -219,6 +224,7 @@ impl DeviceRow {
             watched: self.watched,
             alert_grace_minutes: self.alert_grace_minutes.and_then(|m| u32::try_from(m).ok()),
             known: self.known,
+            ignored: self.ignored,
             online: self.online,
             first_seen: self.first_seen,
             last_seen: self.last_seen,
@@ -364,7 +370,7 @@ macro_rules! select_devices {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
      d.connected_to_id, c.name AS connected_to_name, d.connected_port, d.connected_source, \
-     d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.alert_grace_minutes, d.known, d.device_type, d.online, d.first_seen, d.last_seen, \
+     d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id \
      LEFT JOIN devices c ON c.id = d.connected_to_id ",

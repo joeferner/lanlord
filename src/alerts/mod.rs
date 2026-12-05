@@ -286,8 +286,15 @@ impl Dispatcher {
         self.send(channel, &msg).await
     }
 
+    /// The device to alert about; `None` if it is gone or ignored (see
+    /// `ignore_list`).
     async fn device(&self, id: i64) -> sqlx::Result<Option<Device>> {
-        Ok(self.db.get_device(id).await?.map(|d| d.enrich(&self.oui)))
+        Ok(self
+            .db
+            .get_device(id)
+            .await?
+            .filter(|d| !d.ignored)
+            .map(|d| d.enrich(&self.oui)))
     }
 
     /// Sends to every enabled channel on this route. A channel that fails is

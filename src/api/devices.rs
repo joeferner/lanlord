@@ -81,6 +81,9 @@ pub struct DeviceQuery {
     /// location, tags or comments contain this text (ignoring case). Part of
     /// a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
     q: Option<String>,
+    /// `true`: only the devices hidden by the ignore list. They are left
+    /// out otherwise.
+    ignored: Option<bool>,
 }
 
 impl DeviceQuery {
@@ -91,8 +94,10 @@ impl DeviceQuery {
             .as_deref()
             .map(|q| q.trim().to_lowercase())
             .filter(|q| !q.is_empty());
-        self.status
-            .is_none_or(|s| !d.macs.is_empty() && d.online == (s == PresenceFilter::Online))
+        d.ignored == self.ignored.unwrap_or(false)
+            && self
+                .status
+                .is_none_or(|s| !d.macs.is_empty() && d.online == (s == PresenceFilter::Online))
             && self.location_id.is_none_or(|l| d.location_id == Some(l))
             && self
                 .has_location
@@ -956,7 +961,7 @@ async fn get_connected_devices(
         .list_devices()
         .await?
         .into_iter()
-        .filter(|d| d.connected_to_id == Some(id))
+        .filter(|d| d.connected_to_id == Some(id) && !d.ignored)
         .map(|d| enrich(&oui, d))
         .collect();
     devices.sort_by_cached_key(|d| {

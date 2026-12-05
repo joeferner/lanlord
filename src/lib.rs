@@ -8,6 +8,7 @@ pub mod dhcp;
 #[cfg(feature = "fake-network")]
 pub mod fake;
 pub mod health;
+pub mod ignore;
 pub mod live;
 pub mod mac;
 pub mod mcp;

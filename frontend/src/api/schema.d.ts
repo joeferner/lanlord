@@ -972,6 +972,12 @@ export interface components {
             first_seen?: string | null;
             /** Format: int64 */
             id: number;
+            /**
+             * @description One of its MACs or addresses is on the ignore list (the
+             *     `ignore_list` setting): hidden from the device list, events and
+             *     metrics, and never marked offline.
+             */
+            ignored: boolean;
             /** @description Last known IPv4 address: the main one, if it holds several. */
             ip?: string | null;
             /**
@@ -1629,6 +1635,19 @@ export interface components {
              */
             forget_random_mac_days: number;
             /**
+             * @description MACs, IPv4 addresses and subnets (`172.17.0.0/16`) not to track:
+             *     sweeps and passive sightings skip them, so no device is added. A
+             *     device that already exists and matches is hidden (from the device
+             *     list, events and metrics, and never marked offline) with its history
+             *     kept; removing the entry brings it back. MACs are lowercase and
+             *     colon-separated, subnets written with their network address.
+             * @example [
+             *       "aa:bb:cc:dd:ee:ff",
+             *       "172.17.0.0/16"
+             *     ]
+             */
+            ignore_list: string[];
+            /**
              * @description Domains removed from the end of automatic device names
              *     (`pi.ferner.home` names the device `pi`), besides the built-in ones
              *     (`lan`, `local`, `home.arpa`, `fritz.box`, ...) and the search domains
@@ -1830,6 +1849,15 @@ export interface components {
             disabled_probes?: string[] | null;
             /** Format: int32 */
             forget_random_mac_days?: number | null;
+            /**
+             * @description Replaces the ignore list: MACs (any notation), IPv4 addresses and
+             *     subnets (`172.17.0.0/16`).
+             * @example [
+             *       "aa:bb:cc:dd:ee:ff",
+             *       "172.17.0.0/16"
+             *     ]
+             */
+            ignore_list?: string[] | null;
             /**
              * @description Replaces the list of domains removed from automatic device names.
              *     Written as `ferner.home`, `.ferner.home` or `*.ferner.home`; any case.
@@ -2133,6 +2161,11 @@ export interface operations {
                  *     a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
                  */
                 q?: string;
+                /**
+                 * @description `true`: only the devices hidden by the ignore list. They are left
+                 *     out otherwise.
+                 */
+                ignored?: boolean;
             };
             header?: never;
             path?: never;
@@ -2223,6 +2256,11 @@ export interface operations {
                  *     a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
                  */
                 q?: string;
+                /**
+                 * @description `true`: only the devices hidden by the ignore list. They are left
+                 *     out otherwise.
+                 */
+                ignored?: boolean;
             };
             header?: never;
             path?: never;

@@ -338,6 +338,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "ignored",
+            "in": "query",
+            "description": "`true`: only the devices hidden by the ignore list. They are left\nout otherwise.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -487,6 +496,15 @@
             "required": false,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "ignored",
+            "in": "query",
+            "description": "`true`: only the devices hidden by the ignore list. They are left\nout otherwise.",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -2404,6 +2422,7 @@
           "static_ip",
           "watched",
           "known",
+          "ignored",
           "online",
           "created_at",
           "updated_at"
@@ -2501,6 +2520,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "ignored": {
+            "type": "boolean",
+            "description": "One of its MACs or addresses is on the ignore list (the\n`ignore_list` setting): hidden from the device list, events and\nmetrics, and never marked offline."
           },
           "ip": {
             "type": [
@@ -3929,7 +3952,8 @@
           "router_presence_max_minutes",
           "disabled_probes",
           "probe_refresh_hours",
-          "local_domains"
+          "local_domains",
+          "ignore_list"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -3987,6 +4011,17 @@
             "example": 30,
             "maximum": 3650,
             "minimum": 0
+          },
+          "ignore_list": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "MACs, IPv4 addresses and subnets (`172.17.0.0/16`) not to track:\nsweeps and passive sightings skip them, so no device is added. A\ndevice that already exists and matches is hidden (from the device\nlist, events and metrics, and never marked offline) with its history\nkept; removing the entry brings it back. MACs are lowercase and\ncolon-separated, subnets written with their network address.",
+            "example": [
+              "aa:bb:cc:dd:ee:ff",
+              "172.17.0.0/16"
+            ]
           },
           "local_domains": {
             "type": "array",
@@ -4391,6 +4426,20 @@
             "format": "int32",
             "maximum": 3650,
             "minimum": 0
+          },
+          "ignore_list": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the ignore list: MACs (any notation), IPv4 addresses and\nsubnets (`172.17.0.0/16`).",
+            "example": [
+              "aa:bb:cc:dd:ee:ff",
+              "172.17.0.0/16"
+            ]
           },
           "local_domains": {
             "type": [

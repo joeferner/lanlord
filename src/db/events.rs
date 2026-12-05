@@ -149,7 +149,7 @@ impl Db {
             sqlx::query_as(
                 "SELECT e.id, e.device_id, d.name AS device_name, e.kind, e.at, e.ip, e.previous_ip, e.detail \
                  FROM device_events e JOIN devices d ON d.id = e.device_id \
-                 WHERE ($1 IS NULL OR e.device_id = $1) \
+                 WHERE (e.device_id = $1 OR ($1 IS NULL AND NOT d.ignored)) \
                    AND ($2 IS NULL OR e.kind = $2) \
                    AND ($3 IS NULL OR e.at >= $3) \
                    AND ($4 IS NULL OR e.at < $4 OR (e.at = $4 AND e.id < $5)) \

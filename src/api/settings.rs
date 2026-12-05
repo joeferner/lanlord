@@ -84,6 +84,10 @@ pub struct UpdateSettings {
     /// Written as `ferner.home`, `.ferner.home` or `*.ferner.home`; any case.
     #[schema(example = json!(["ferner.home"]))]
     local_domains: Option<Vec<String>>,
+    /// Replaces the ignore list: MACs (any notation), IPv4 addresses and
+    /// subnets (`172.17.0.0/16`).
+    #[schema(example = json!(["aa:bb:cc:dd:ee:ff", "172.17.0.0/16"]))]
+    ignore_list: Option<Vec<String>>,
 }
 
 /// Update settings
@@ -174,8 +178,23 @@ async fn update_settings(
         v.dedup();
         settings.local_domains = v;
     }
+    let old_ignore = settings.ignore_list.clone();
+    if let Some(v) = req.ignore_list {
+        // Unreadable entries are kept as typed, so validation names them.
+        let mut v: Vec<String> = v
+            .iter()
+            .filter(|e| !e.trim().is_empty())
+            .map(|e| crate::ignore::normalize_entry(e).unwrap_or_else(|| e.clone()))
+            .collect();
+        v.sort();
+        v.dedup();
+        settings.ignore_list = v;
+    }
     settings.validate().map_err(ApiError::BadRequest)?;
     db.save_settings(&settings).await?;
+    if settings.ignore_list != old_ignore && db.apply_ignore_list().await? > 0 {
+        live.notify(&[Topic::Devices, Topic::Events]);
+    }
     if interval_changed {
         scanner.reschedule();
     }
