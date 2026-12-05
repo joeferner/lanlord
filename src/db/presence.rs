@@ -395,6 +395,27 @@ impl Db {
             .collect())
     }
 
+    /// Each online device with an address: the MAC it was seen with last
+    /// and its main address, the devices seen longest ago first (the ones
+    /// closest to going offline).
+    pub async fn online_hosts(&self) -> sqlx::Result<Vec<(String, String)>> {
+        let rows: Vec<(i64, String, String)> = with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT d.id, m.mac, d.ip FROM devices d JOIN device_macs m ON m.device_id = d.id \
+                 WHERE d.online AND d.ip IS NOT NULL \
+                 ORDER BY d.last_seen, d.id, m.last_seen IS NULL, m.last_seen DESC, m.mac",
+            )
+            .fetch_all(p)
+            .await?
+        });
+        let mut seen = std::collections::HashSet::new();
+        Ok(rows
+            .into_iter()
+            .filter(|(id, _, _)| seen.insert(*id))
+            .map(|(_, mac, ip)| (mac, ip))
+            .collect())
+    }
+
     /// How many devices are online, not counting the one with `mac` (this
     /// machine).
     pub async fn online_device_count_except(&self, mac: &str) -> sqlx::Result<i64> {

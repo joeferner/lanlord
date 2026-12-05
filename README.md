@@ -217,6 +217,18 @@ reservations in its local API still provides names and presence. The scan bar sh
 
 To add another router, see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-router-integration).
 
+### Devices that sleep through sweeps
+
+A sweep asks every address in the subnet who has it, in two rounds of broadcast ARP requests. A Wi-Fi device in power
+save often misses both: the access point sends broadcasts only at set times, and phones sleep through them. So the
+devices that were online and did not answer are asked again, up to three times about 1.5 seconds apart, with a request
+sent to their own MAC at the address they had. The access point keeps a frame for one device until it wakes, so it
+still answers that one, and the sweep does not count it as missed. This adds a second or two to a sweep when anyone
+is missing, and asks at most 256 devices. A device that moved to another address is found there by the broadcasts. A
+device that has not been seen yet is not asked this way: it shows up once it answers a broadcast or sends ARP itself
+(see below). `lanlord_scan_unicast_retries_total` counts the devices asked again and
+`lanlord_scan_unicast_recovered_total` those that answered.
+
 ### Between sweeps (passive presence)
 
 Sweeps run every few minutes, and a phone that sleeps through one counts as missing it. Between sweeps lanlord keeps
@@ -442,7 +454,8 @@ up" alert once the merged device is online. Merging is never automatic and canno
   `lanlord_scan_duration_seconds`, `lanlord_scan_last_success_timestamp_seconds`, `lanlord_new_devices_total`,
   `lanlord_presence_changes_total`, `lanlord_devices{status,known,watched}`, `lanlord_router_polls_total`,
   `lanlord_ssdp_announcements_total`, `lanlord_upnp_fetches_total`, `lanlord_mdns_responses_total`, `lanlord_dhcp_messages_total`,
-  `lanlord_sightings_total{source}`, `lanlord_probe_queue_depth`, `lanlord_probe_runs_total{probe,result}` and
+  `lanlord_sightings_total{source}`, `lanlord_scan_unicast_retries_total`, `lanlord_scan_unicast_recovered_total`,
+  `lanlord_probe_queue_depth`, `lanlord_probe_runs_total{probe,result}` and
   `lanlord_db_table_rows{table}` (rows in each database table, to watch the database's size). The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
