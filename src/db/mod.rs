@@ -16,6 +16,7 @@ mod evidence;
 mod ignore;
 mod locations;
 mod mdns;
+mod merge_suggest;
 mod presence;
 mod probes;
 mod router;
@@ -195,6 +196,7 @@ impl Db {
     pub async fn reset_for_tests(&self) -> sqlx::Result<()> {
         with_pool!(self, p => {
             for sql in [
+                "DELETE FROM merge_dismissals",
                 "DELETE FROM device_events",
                 "DELETE FROM probe_results",
                 "DELETE FROM device_tags",

@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Activity, ArrowLeft, Check, Eye, Merge, Pencil, Pin, Power, RefreshCw, Shuffle } from "lucide-react";
+import { Activity, ArrowLeft, Check, Eye, Merge, Pencil, Pin, Power, RefreshCw, Shuffle, X } from "lucide-react";
 import {
   ApiError,
   type Device,
   type DeviceEvent,
   type DhcpClient,
+  type MergeMatch,
   type MdnsService,
   type ProbeResult,
   type UpnpDevice,
@@ -21,6 +22,8 @@ import {
   useDeviceProbes,
   useDeviceRouter,
   useDeviceUpnp,
+  useDismissMergeSuggestion,
+  useMergeSuggestions,
   useRescanDevice,
   useScanStatus,
   useSettings,
@@ -75,6 +78,8 @@ function DeviceDetail({ device }: { device: Device }) {
   const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [merging, setMerging] = useState(false);
+  // The device a merge suggestion proposes; the merge dialog opens with it picked.
+  const [mergeTarget, setMergeTarget] = useState<number | undefined>(undefined);
   const canEdit = useCanEdit();
   // Added by hand without a MAC (e.g. an unmanaged switch): never seen on the network.
   const noMac = device.macs.length === 0;
@@ -117,7 +122,14 @@ function DeviceDetail({ device }: { device: Device }) {
           <div className="ml-auto flex gap-2">
             {!noMac && <WakeButton device={device} />}
             {device.ip && <RescanButton device={device} />}
-            <Button variant="outline" onClick={() => setMerging(true)} title="Merge this device into another one">
+            <Button
+              variant="outline"
+              onClick={() => {
+                setMergeTarget(undefined);
+                setMerging(true);
+              }}
+              title="Merge this device into another one"
+            >
               <Merge /> Merge into…
             </Button>
             <Button variant="outline" onClick={() => setEditing(true)}>
@@ -126,6 +138,14 @@ function DeviceDetail({ device }: { device: Device }) {
           </div>
         )}
       </div>
+
+      <MergeSuggestions
+        device={device}
+        onMerge={(targetId) => {
+          setMergeTarget(targetId);
+          setMerging(true);
+        }}
+      />
 
       {noMac ? (
         // Nothing was ever seen of it: only what the user set, and what is connected to it.
@@ -148,8 +168,92 @@ function DeviceDetail({ device }: { device: Device }) {
         </div>
       )}
 
-      <MergeDialog device={device} open={merging} onOpenChange={setMerging} />
+      {/* Remounted per target, so the dialog starts with it picked. */}
+      <MergeDialog
+        key={mergeTarget ?? "none"}
+        device={device}
+        open={merging}
+        onOpenChange={setMerging}
+        initialTargetId={mergeTarget}
+      />
       <DeviceSheet open={editing} onOpenChange={setEditing} device={device} onDeleted={() => void navigate("/")} detailsLink={false} />
+    </div>
+  );
+}
+
+const signalText: Record<MergeMatch["signal"], string> = {
+  dhcp: "DHCP host name",
+  mdns: "mDNS host name",
+  router: "router name",
+};
+
+/** "Same name as X, which is offline": devices this one (all random MACs) may be under a new MAC. */
+function MergeSuggestions({ device, onMerge }: { device: Device; onMerge: (targetId: number) => void }) {
+  const { data = [] } = useMergeSuggestions();
+  const mine = data.filter((s) => s.device_id === device.id);
+  if (mine.length === 0) return null;
+  return (
+    <div className="space-y-2">
+      {mine.map((s) => (
+        <MergeSuggestionBanner key={s.target_id} device={device} targetId={s.target_id} matches={s.matches} onMerge={onMerge} />
+      ))}
+    </div>
+  );
+}
+
+function MergeSuggestionBanner({
+  device,
+  targetId,
+  matches,
+  onMerge,
+}: {
+  device: Device;
+  targetId: number;
+  matches: MergeMatch[];
+  onMerge: (targetId: number) => void;
+}) {
+  const { data: target } = useDevice(targetId);
+  const dismiss = useDismissMergeSuggestion();
+  const canEdit = useCanEdit();
+  if (!target) return null;
+  const name = target.name ?? "an unnamed device";
+  const what = matches.map((m, i) => (
+    <span key={i}>
+      {i > 0 && (i === matches.length - 1 ? " and " : ", ")}
+      the {signalText[m.signal]} <strong className="font-medium whitespace-nowrap text-foreground">{m.name}</strong>
+    </span>
+  ));
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center gap-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm dark:border-sky-900 dark:bg-sky-950/40"
+    >
+      <Merge className="size-4 shrink-0 text-sky-600 dark:text-sky-400" />
+      <p className="min-w-0 flex-1 text-muted-foreground">
+        Maybe the same device as{" "}
+        <Link to={`/devices/${target.id}`} className="font-medium text-foreground underline underline-offset-2">
+          {name}
+        </Link>{" "}
+        ({target.last_seen ? `offline, last seen ${timeAgo(target.last_seen)}` : "never seen"}) under a new private MAC: both
+        go by {what}.
+      </p>
+      {canEdit && (
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => onMerge(target.id)}>
+            <Merge /> Merge into {target.name ?? "it"}…
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={dismiss.isPending}
+            onClick={() => dismiss.mutate({ device_id: device.id, target_id: target.id })}
+            title="Do not suggest this again"
+          >
+            <X /> Not the same
+          </Button>
+        </div>
+      )}
+      {dismiss.error && <p className="w-full text-destructive">{dismiss.error.message}</p>}
     </div>
   );
 }

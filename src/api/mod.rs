@@ -11,6 +11,7 @@ mod import;
 mod info;
 mod locations;
 mod me;
+mod merge_suggestions;
 mod scan;
 mod settings;
 mod stream;
@@ -173,6 +174,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             .merge(dhcp::router())
             .merge(events::router())
             .merge(locations::router())
+            .merge(merge_suggestions::router())
             .merge(scan::router())
             .merge(settings::router())
             .merge(stream::router())
@@ -217,6 +219,7 @@ fn topics_for_path(path: &str) -> &'static [Topic] {
     match resource {
         // Device edits change tag and location counts; deletes remove history.
         "devices" => &[Devices, Locations, Tags, Events],
+        "merge-suggestions" => &[Devices],
         "locations" => &[Locations, Devices],
         "tags" => &[Tags, Devices],
         // The scan interval moves the next sweep.

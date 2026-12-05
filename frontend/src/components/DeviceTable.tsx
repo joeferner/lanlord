@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
-import { Activity, ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Pin, Shuffle, Wifi } from "lucide-react";
+import { Activity, ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Merge, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
 import { displayName, flappingHint, fullDate, ipSortKey, randomMacHint, timeAgo } from "@/format";
 import { cn } from "@/lib/utils";
@@ -101,8 +101,11 @@ export function DeviceTable({
   devices,
   selectedId,
   onSelect,
+  suggested,
 }: {
   devices: Device[];
+  /** Devices with a merge suggestion: maybe another device under a new MAC. */
+  suggested?: ReadonlySet<number>;
   selectedId: number | null;
   onSelect: (d: Device) => void;
 }) {
@@ -230,6 +233,11 @@ export function DeviceTable({
                           <span className={d.name ? "truncate font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
                           {d.watched && <Eye className="size-3.5 shrink-0 text-primary" aria-label="Watched" />}
                           <UnknownMarker d={d} now={now} />
+                          {suggested?.has(d.id) && (
+                            <Merge className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="Maybe another device">
+                              <title>Maybe another device under a new private MAC: see its page</title>
+                            </Merge>
+                          )}
                         </>
                       }
                       bottom={
