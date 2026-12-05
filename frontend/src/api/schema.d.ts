@@ -1751,6 +1751,13 @@ export interface components {
              *     manufacturers and models.
              */
             ssdp_enabled: boolean;
+            /**
+             * @description Vendor names for MAC prefixes, ahead of the IEEE registry: virtual
+             *     machines, containers, home-made boards. The longest matching prefix
+             *     wins; they also name locally administered MACs (QEMU `52:54:00`,
+             *     Docker `02:42`). Sorted by prefix.
+             */
+            vendor_overrides: components["schemas"]["VendorOverride"][];
         };
         /**
          * @description A free-form label for devices (e.g. "IoT", "family", "work").
@@ -1921,6 +1928,11 @@ export interface components {
             /** Format: int32 */
             scan_interval_secs?: number | null;
             ssdp_enabled?: boolean | null;
+            /**
+             * @description Replaces the vendor overrides. Prefixes in any notation (`bc2411`,
+             *     `BC-24-11`).
+             */
+            vendor_overrides?: components["schemas"]["VendorOverride"][] | null;
         };
         /** @description A UPnP root device a device announced over SSDP. */
         UpnpDevice: {
@@ -1952,6 +1964,17 @@ export interface components {
             server?: string | null;
             /** @description Root device UUID. */
             uuid: string;
+        };
+        /** @description The user's vendor name for MACs starting with a prefix. */
+        VendorOverride: {
+            /**
+             * @description 2 to 12 hex digits, stored uppercase in colon-separated pairs:
+             *     `BC:24:11`, `70:B3:D5:F`.
+             * @example BC:24:11
+             */
+            prefix: string;
+            /** @example Proxmox VM */
+            vendor: string;
         };
         /** @description Where a Wake-on-LAN packet went. */
         WakeSent: {

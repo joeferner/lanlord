@@ -6,6 +6,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { probeInfo, probeLabel } from "@/lib/probes";
 import { cn } from "@/lib/utils";
 
@@ -45,6 +46,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [refreshHours, setRefreshHours] = useState(String(settings.probe_refresh_hours));
   const [localDomains, setLocalDomains] = useState(settings.local_domains.join(" "));
   const [ignoreList, setIgnoreList] = useState(settings.ignore_list.join(" "));
+  const [vendorOverrides, setVendorOverrides] = useState(settings.vendor_overrides.map((o) => `${o.prefix} ${o.vendor}`).join("\n"));
 
   const submit = handled(async (e: FormEvent) => {
     e.preventDefault();
@@ -62,6 +64,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       probe_refresh_hours: Number(refreshHours),
       local_domains: localDomains.split(/[\s,]+/).filter(Boolean),
       ignore_list: ignoreList.split(/[\s,]+/).filter(Boolean),
+      vendor_overrides: parseVendorOverrides(vendorOverrides),
     });
     onDone();
   });
@@ -189,6 +192,21 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           Nothing new is added for them. Devices that match are hidden, with their history kept, until you remove the entry.
         </p>
       </div>
+      <div className="space-y-1.5">
+        <Label htmlFor="vendor-overrides">Vendor names</Label>
+        <Textarea
+          id="vendor-overrides"
+          rows={3}
+          placeholder={"BC:24:11 Proxmox VM\n52:54:00 QEMU VM"}
+          className="font-mono text-xs"
+          value={vendorOverrides}
+          onChange={(e) => setVendorOverrides(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          One per line: a MAC prefix (2 to 12 hex digits), then the vendor to show for MACs that start with it. Ahead of the
+          built-in list; also names private MACs such as Docker's 02:42.
+        </p>
+      </div>
       <ProbeSettings
         disabled={disabledProbes}
         onChange={setDisabledProbes}
@@ -314,4 +332,16 @@ function ProbeSettings({
       </div>
     </fieldset>
   );
+}
+
+/** `PREFIX Vendor name` lines; the server checks them and says which one is wrong. */
+function parseVendorOverrides(text: string): Settings["vendor_overrides"] {
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => {
+      const [prefix, ...vendor] = line.split(/\s+/);
+      return { prefix, vendor: vendor.join(" ") };
+    });
 }

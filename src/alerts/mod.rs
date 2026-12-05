@@ -183,7 +183,7 @@ impl Dispatcher {
             None => None,
         };
         let msg = dhcp_server_message(a, server.as_ref(), client.as_ref(), |mac| {
-            self.oui.lookup(mac).map(str::to_string)
+            self.oui.vendor(mac).map(|v| v.to_string())
         });
         self.deliver(Route::DhcpServers, &msg).await
     }

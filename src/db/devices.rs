@@ -247,8 +247,8 @@ impl Device {
         self.vendor = self
             .macs
             .iter()
-            .find_map(|m| oui.lookup(m))
-            .map(str::to_string);
+            .find_map(|m| oui.vendor(m))
+            .map(|v| v.to_string());
         self.random_mac = self
             .macs
             .iter()
