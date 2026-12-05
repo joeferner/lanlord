@@ -4,6 +4,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { components } from "./schema";
+import { withBase } from "@/lib/base";
 
 type Change = components["schemas"]["Change"];
 type Topic = components["schemas"]["Topic"];
@@ -39,7 +40,7 @@ export function usePollInterval(disconnectedMs: number): number {
 export function useLiveUpdates() {
   const qc = useQueryClient();
   useEffect(() => {
-    const source = new EventSource("/api/v1/stream");
+    const source = new EventSource(withBase("/api/v1/stream"));
     source.onopen = () => {
       setConnected(true);
       // Changes announced before the stream was open are not replayed: ones

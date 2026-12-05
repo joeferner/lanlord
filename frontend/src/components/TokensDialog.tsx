@@ -13,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { fullDate, timeAgo } from "@/format";
 import { useNow } from "@/hooks/useNow";
 import { copyText } from "@/lib/clipboard";
+import { withBase } from "@/lib/base";
 
 const roleItems: Record<Role, string> = { viewer: "Read-only", admin: "Admin" };
 const expiryItems: Record<string, string> = { never: "Never expires", "30": "30 days", "90": "90 days", "365": "1 year" };
@@ -37,7 +38,7 @@ export function TokensDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <DialogTitle>API tokens</DialogTitle>
           <DialogDescription>
             For scripts and integrations such as Home Assistant: send <code>Authorization: Bearer &lt;token&gt;</code>{" "}
-            to the <a href="/api/docs" className="underline">REST API</a>.
+            to the <a href={withBase("/api/docs")} className="underline">REST API</a>.
           </DialogDescription>
         </DialogHeader>
         {me?.auth_mode === "none" && (

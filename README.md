@@ -84,6 +84,74 @@ database:
     name: pg-lanlord # key defaults to `password`
 ```
 
+### Behind a reverse proxy
+
+At its own host name (`https://lanlord.example.com/`) lanlord needs nothing special. To serve it under a path
+(`https://home.example.com/lanlord/`), set `base_path`:
+
+```sh
+LANLORD_BASE_PATH=/lanlord
+```
+
+lanlord then serves everything under `/lanlord/` (the web UI, `/lanlord/api/...`, `/lanlord/auth/...`,
+`/lanlord/mcp`) and sends the browser there. It also still answers without the prefix, so a proxy may strip it or pass
+it on, and health probes and Prometheus can keep using `/healthz`, `/readyz` and `/metrics` on the pod or container.
+Opened directly rather than through the proxy, the UI is at `http://<host>:8686/lanlord/`. Login cookies are limited
+to the prefix, so other apps on the same host do not get them.
+
+With a prefix, the OIDC redirect URI includes it (`https://home.example.com/lanlord/auth/callback`), and so does the
+MCP endpoint (`https://home.example.com/lanlord/mcp`). With Helm, set `config.basePath` and the ingress path:
+
+```yaml
+config:
+  basePath: /lanlord
+ingress:
+  enabled: true
+  hosts:
+    - host: home.example.com
+      paths:
+        - path: /lanlord
+          pathType: Prefix
+```
+
+The live updates are a long-lived Server-Sent Events response (`/api/v1/stream`); the proxy must not buffer it (lanlord
+sends `X-Accel-Buffering: no`, which nginx honors) and must not time it out quickly. Examples with lanlord at
+`192.168.1.5:8686`:
+
+**nginx**
+
+```nginx
+location /lanlord/ {
+    proxy_pass http://192.168.1.5:8686;  # no path: the prefix is passed on
+    proxy_read_timeout 1h;               # live updates
+}
+```
+
+**Traefik** (file provider)
+
+```yaml
+http:
+  routers:
+    lanlord:
+      rule: Host(`home.example.com`) && PathPrefix(`/lanlord`)
+      service: lanlord
+  services:
+    lanlord:
+      loadBalancer:
+        servers:
+          - url: http://192.168.1.5:8686
+```
+
+**Caddy**
+
+```caddyfile
+home.example.com {
+    handle /lanlord* {
+        reverse_proxy 192.168.1.5:8686
+    }
+}
+```
+
 ### Login (OIDC)
 
 By default (`auth.mode = none`) there is no login and anyone who can reach lanlord can change everything; lanlord logs
@@ -100,7 +168,8 @@ there, from the userinfo endpoint):
 - Anyone else is refused.
 
 At the provider, create an OAuth2/OpenID client (confidential with a secret, or public) and register the redirect URI
-`https://<lanlord host>/auth/callback`. If the provider offers RP-initiated logout, logging out of lanlord also ends the
+`https://<lanlord host>/auth/callback` (with the prefix in front of `/auth` when lanlord is served
+[under a path](#behind-a-reverse-proxy)). If the provider offers RP-initiated logout, logging out of lanlord also ends the
 provider session; register `auth.oidc.post_logout_redirect_url` there if you set it. Make sure the groups claim is in
 the ID token or userinfo: Authentik includes `groups` with the default `profile` scope, while Keycloak needs a group
 mapper (or set `groups_claim = "realm_access.roles"` to use realm roles).
@@ -114,7 +183,7 @@ LANLORD_AUTH__OIDC__REDIRECT_URL=https://lanlord.example.com/auth/callback
 ```
 
 With Helm, set `config.auth.mode=oidc` and the `config.auth.oidc.*` values (the client secret preferably through
-`config.auth.oidc.existingSecret`); the redirect URL defaults to the first ingress host.
+`config.auth.oidc.existingSecret`); the redirect URL defaults to the first ingress host (and `config.basePath`).
 
 Logins are sessions stored in the database (the cookie holds a random token, the database only its hash), so they
 survive restarts. A session lasts `session_days` (default 7) after the last visit. `/healthz`, `/readyz`, `/metrics`
@@ -623,6 +692,7 @@ environment variables. Nested keys use `__` in variable names.
 | Setting             | Environment variable        | Default                                                      |
 | ------------------- | --------------------------- | ------------------------------------------------------------ |
 | `listen`            | `LANLORD_LISTEN`            | `0.0.0.0:8686`                                               |
+| `base_path`         | `LANLORD_BASE_PATH`         | empty; e.g. `/lanlord` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) |
 | `database_url`      | `LANLORD_DATABASE_URL`      | `sqlite://lanlord.db?mode=rwc`                               |
 | `database_password` | `LANLORD_DATABASE_PASSWORD` | empty; Postgres password apart from the URL, overrides it    |
 | `auth.mode`         | `LANLORD_AUTH__MODE`        | `none` (no login); `oidc`                                    |

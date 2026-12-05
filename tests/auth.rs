@@ -25,6 +25,7 @@ use lanlord::{
     alerts::Alerter,
     api::AppState,
     auth::Auth,
+    base_path::BasePath,
     config::{AuthConfig, AuthMode, OidcConfig},
     db::Db,
     live::Live,
@@ -151,9 +152,16 @@ struct TestApp {
     app: Router,
     provider: Provider,
     db: Db,
+    /// The `base_path` it is served under; empty at the root.
+    prefix: String,
 }
 
 async fn app(viewer_group: &str) -> TestApp {
+    app_under(viewer_group, "").await
+}
+
+/// The app served under `prefix` (see `lanlord::base_path`).
+async fn app_under(viewer_group: &str, prefix: &str) -> TestApp {
     let provider = start_provider().await;
     let db = match std::env::var("LANLORD_TEST_DATABASE_URL").ok() {
         Some(url) => {
@@ -176,19 +184,29 @@ async fn app(viewer_group: &str) -> TestApp {
         },
     };
     let auth = Auth::new(&config, db.clone()).unwrap();
-    let app = web::router(AppState {
-        db: db.clone(),
-        scanner: Scanner::disabled(),
-        oui: OUI.clone(),
-        live: Live::new(),
-        metrics: Metrics::new(),
-        auth,
-        alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
-        prober: lanlord::probe::Prober::disabled(),
-        health: lanlord::health::Health::new(),
-        waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
-    });
-    TestApp { app, provider, db }
+    let base = BasePath::parse(prefix).unwrap();
+    let app = web::router_with_base(
+        AppState {
+            db: db.clone(),
+            scanner: Scanner::disabled(),
+            oui: OUI.clone(),
+            live: Live::new(),
+            metrics: Metrics::new(),
+            auth,
+            alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+            prober: lanlord::probe::Prober::disabled(),
+            health: lanlord::health::Health::new(),
+            waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+        },
+        &base,
+    );
+    let app = lanlord::base_path::serve_under(base, app);
+    TestApp {
+        app,
+        provider,
+        db,
+        prefix: prefix.into(),
+    }
 }
 
 struct Res {
@@ -273,7 +291,7 @@ async fn login(
     let res = call(
         &t.app,
         "GET",
-        &format!("/auth/login?return_to={return_to}"),
+        &format!("{}/auth/login?return_to={return_to}", t.prefix),
         None,
         None,
     )
@@ -306,7 +324,10 @@ async fn login(
     call(
         &t.app,
         "GET",
-        &format!("/auth/callback?code={code}&state={}", q["state"]),
+        &format!(
+            "{}/auth/callback?code={code}&state={}",
+            t.prefix, q["state"]
+        ),
         Some(&login_cookie),
         None,
     )
@@ -413,6 +434,104 @@ async fn admin_logs_in_and_out() {
     // Logging out again (no session) lands on lanlord's own page.
     let res = call(&t.app, "POST", "/auth/logout", Some(&session), None).await;
     assert_eq!(res.location(), "/auth/logged-out");
+}
+
+#[tokio::test]
+async fn serves_under_a_path_prefix() {
+    let t = app_under("lanlord-viewers", "/lanlord").await;
+
+    let res = call(&t.app, "GET", "/lanlord/devices/3", None, None).await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        res.location(),
+        "/lanlord/auth/login?return_to=%2Flanlord%2Fdevices%2F3"
+    );
+    let res = call(&t.app, "GET", "/lanlord/auth/login", None, None).await;
+    let login_cookie = res
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|c| c.starts_with("lanlord_login="))
+        .unwrap();
+    assert!(
+        login_cookie.contains("Path=/lanlord/auth"),
+        "{login_cookie}"
+    );
+
+    let res = login(
+        &t,
+        "/lanlord/devices/3",
+        json!({"name": "Ada", "groups": ["lanlord-admins"]}),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::SEE_OTHER, "{}", res.body);
+    assert_eq!(res.location(), "/lanlord/devices/3");
+    let set_cookie = res
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|c| c.starts_with("lanlord_session="))
+        .unwrap();
+    assert!(set_cookie.contains("Path=/lanlord;"), "{set_cookie}");
+    let session = res.cookie("lanlord_session").unwrap();
+
+    // With the prefix (a proxy that passes it on) and without (one that
+    // strips it, or a probe that reaches the pod directly).
+    for path in ["/lanlord/api/v1/me", "/api/v1/me"] {
+        let res = call(&t.app, "GET", path, Some(&session), None).await;
+        assert_eq!(res.status, StatusCode::OK, "{path}");
+    }
+    for path in ["/lanlord/healthz", "/healthz"] {
+        let res = call(&t.app, "GET", path, None, None).await;
+        assert_eq!(res.status, StatusCode::OK, "{path}");
+    }
+    // Only whole path segments are the prefix.
+    let res = call(&t.app, "GET", "/lanlords/api/v1/me", Some(&session), None).await;
+    assert!(
+        !res.body.contains("auth_mode"),
+        "the API answered: {}",
+        res.body
+    );
+
+    // The API docs send their requests under the prefix.
+    let res = call(&t.app, "GET", "/lanlord/api/openapi.json", None, None).await;
+    assert_eq!(res.json()["servers"], json!([{"url": "/lanlord"}]));
+
+    // The web UI page (or the hint shown without a frontend build) points
+    // under the prefix too.
+    let res = call(&t.app, "GET", "/lanlord/devices/3", Some(&session), None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert!(
+        res.body.contains("<base href=\"/lanlord/\"") || res.body.contains("\"/lanlord/api/docs\""),
+        "{}",
+        res.body
+    );
+
+    let res = call(&t.app, "POST", "/lanlord/auth/logout", Some(&session), None).await;
+    let removal = res
+        .headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .find(|c| c.starts_with("lanlord_session="))
+        .unwrap();
+    assert!(removal.contains("Path=/lanlord;"), "{removal}");
+    let res = call(&t.app, "POST", "/lanlord/auth/logout", None, None).await;
+    assert_eq!(res.location(), "/lanlord/auth/logged-out");
+    let res = call(&t.app, "GET", "/lanlord/auth/logged-out", None, None).await;
+    assert!(
+        res.body.contains("href=\"/lanlord/auth/login\""),
+        "{}",
+        res.body
+    );
+    assert!(
+        res.body.contains("href=\"/lanlord/favicon.svg\""),
+        "{}",
+        res.body
+    );
 }
 
 #[tokio::test]

@@ -7,7 +7,10 @@ import tailwindcss from "@tailwindcss/vite";
 // API to it. Override the target with LANLORD_BACKEND=http://host:port.
 const backend = process.env.LANLORD_BACKEND ?? "http://localhost:8686";
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  // Built with relative URLs: the server adds a <base href> to index.html for
+  // its base_path (serving under a path prefix), and they resolve against it.
+  base: command === "build" ? "./" : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: { "@": path.resolve(import.meta.dirname, "src") },
@@ -23,4 +26,4 @@ export default defineConfig({
       "/readyz": backend,
     },
   },
-});
+}));

@@ -22,6 +22,9 @@ port: 8686
 # lanlord settings, passed as LANLORD_* environment variables. Anything not
 # listed here can be set with extraEnv (see the README for all settings).
 config:
+  # Path prefix when lanlord is served under a path, starting with a slash,
+  # e.g. /lanlord (also set the ingress path to it). Empty: served at the root.
+  basePath: ""
   scan:
     enabled: true
     # Interface to sweep, e.g. eth0. Empty: the interface of the default route.

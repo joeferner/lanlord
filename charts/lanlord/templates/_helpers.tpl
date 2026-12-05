@@ -37,7 +37,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{/*
 OIDC redirect URL: config.auth.oidc.redirectUrl, or built from the first
-ingress host.
+ingress host and config.basePath.
 */}}
 {{- define "lanlord.oidcRedirectUrl" -}}
 {{- $oidc := .Values.config.auth.oidc -}}
@@ -45,7 +45,8 @@ ingress host.
 {{- $oidc.redirectUrl -}}
 {{- else if and .Values.ingress.enabled .Values.ingress.hosts -}}
 {{- $host := (first .Values.ingress.hosts).host -}}
-{{- printf "%s://%s/auth/callback" (ternary "https" "http" (gt (len .Values.ingress.tls) 0)) $host -}}
+{{- $base := trimSuffix "/" (.Values.config.basePath | default "") -}}
+{{- printf "%s://%s%s/auth/callback" (ternary "https" "http" (gt (len .Values.ingress.tls) 0)) $host $base -}}
 {{- else -}}
 {{- fail "config.auth.oidc.redirectUrl is required with auth mode oidc (or enable the ingress)" -}}
 {{- end -}}

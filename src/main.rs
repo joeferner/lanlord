@@ -169,18 +169,22 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     lanlord::retention::start(db.clone(), live.clone());
     let auth = Auth::new(&config.auth, db.clone())?;
     auth.start_pruning();
-    let app = web::router(AppState {
-        db,
-        scanner: scanner.clone(),
-        oui,
-        live: live.clone(),
-        metrics,
-        auth,
-        alerter,
-        prober,
-        health,
-        waker: Waker::new(config.scan.clone()),
-    });
+    let base = config.base_path()?;
+    let app = web::router_with_base(
+        AppState {
+            db,
+            scanner: scanner.clone(),
+            oui,
+            live: live.clone(),
+            metrics,
+            auth,
+            alerter,
+            prober,
+            health,
+            waker: Waker::new(config.scan.clone()),
+        },
+        &base,
+    );
 
     #[cfg(feature = "fake-network")]
     let app = match &source {
@@ -189,6 +193,10 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     };
     #[cfg(not(feature = "fake-network"))]
     let _ = scanner;
+    if !base.as_str().is_empty() {
+        tracing::info!("serving under {}/ as well as at the root", base.as_str());
+    }
+    let app = lanlord::base_path::serve_under(base, app);
 
     let listener = tokio::net::TcpListener::bind(config.listen)
         .await
