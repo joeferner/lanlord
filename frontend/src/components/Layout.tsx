@@ -20,6 +20,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { withBase } from "@/lib/base";
 
 const navLink = cn(
   buttonVariants({ variant: "ghost" }),
@@ -46,7 +47,7 @@ export function Layout() {
       <header className="border-b bg-card">
         <div className="mx-auto flex max-w-7xl items-center gap-3 px-4 py-3">
           <Link to="/" className="flex items-center gap-3 rounded-md">
-            <img src="/favicon.svg" alt="" className="size-7" />
+            <img src={withBase("/favicon.svg")} alt="" className="size-7" />
             <span className="text-lg font-semibold tracking-tight">lanlord</span>
           </Link>
           <nav className="ml-4 flex items-center gap-1" aria-label="Main">
@@ -138,7 +139,7 @@ function HeaderMenu({
               <DropdownMenuSeparator />
             </>
           )}
-          <DropdownMenuItem render={<a href="/api/docs" />}>
+          <DropdownMenuItem render={<a href={withBase("/api/docs")} />}>
             <BookOpen /> API docs
           </DropdownMenuItem>
           {admin && (
@@ -182,7 +183,7 @@ function HeaderMenu({
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {name && <form ref={logout} method="post" action="/auth/logout" hidden />}
+      {name && <form ref={logout} method="post" action={withBase("/auth/logout")} hidden />}
     </div>
   );
 }

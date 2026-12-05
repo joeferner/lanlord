@@ -40,6 +40,7 @@ use serde_json::Value;
 use url::Url;
 
 use super::{Auth, Role};
+use crate::base_path::BasePath;
 use crate::{
     config::{AuthMode, OidcConfig},
     db::Session,
@@ -242,8 +243,12 @@ struct LoginParams {
     return_to: Option<String>,
 }
 
-async fn login(State(auth): State<Auth>, Query(params): Query<LoginParams>) -> Response {
-    let return_to = safe_return_to(params.return_to.as_deref());
+async fn login(
+    State(auth): State<Auth>,
+    base: BasePath,
+    Query(params): Query<LoginParams>,
+) -> Response {
+    let return_to = safe_return_to(params.return_to.as_deref(), &base);
     let Some(oidc) = auth.oidc() else {
         return Redirect::to(&return_to).into_response();
     };
@@ -252,10 +257,11 @@ async fn login(State(auth): State<Auth>, Query(params): Query<LoginParams>) -> R
         Err(err) => {
             tracing::warn!("{err:#}");
             return page(
+                &base,
                 StatusCode::BAD_GATEWAY,
                 "Login unavailable",
                 "The login provider cannot be reached. Try again in a moment.",
-                Some(("Try again", "/auth/login")),
+                Some(("Try again", &base.url("/auth/login"))),
             );
         }
     };
@@ -285,7 +291,7 @@ async fn login(State(auth): State<Auth>, Query(params): Query<LoginParams>) -> R
     );
     // Binds the login to this browser: the callback must come with the cookie.
     let cookie = Cookie::build((LOGIN_COOKIE, state.secret().clone()))
-        .path("/auth")
+        .path(base.url("/auth"))
         .http_only(true)
         .secure(auth.secure_cookies())
         .same_site(SameSite::Lax)
@@ -306,28 +312,31 @@ struct CallbackParams {
 
 async fn callback(
     State(auth): State<Auth>,
+    base: BasePath,
     headers: HeaderMap,
     Query(params): Query<CallbackParams>,
 ) -> Response {
     let Some(oidc) = auth.oidc() else {
-        return Redirect::to("/").into_response();
+        return Redirect::to(&base.url("/")).into_response();
     };
     let clear_login = Cookie::build((LOGIN_COOKIE, ""))
-        .path("/auth")
+        .path(base.url("/auth"))
         .max_age(cookie::time::Duration::ZERO)
         .build();
-    let retry = Some(("Try again", "/auth/login"));
+    let login = base.url("/auth/login");
+    let retry = Some(("Try again", login.as_str()));
     if let Some(error) = params.error {
         let detail = params.error_description.unwrap_or(error);
         tracing::warn!("login refused by the provider: {detail}");
         let msg = format!("The login provider refused the login: {detail}");
         return with_cookies(
-            page(StatusCode::FORBIDDEN, "Login failed", &msg, retry),
+            page(&base, StatusCode::FORBIDDEN, "Login failed", &msg, retry),
             [clear_login],
         );
     }
     let (Some(code), Some(state)) = (params.code, params.state) else {
         return page(
+            &base,
             StatusCode::BAD_REQUEST,
             "Login failed",
             "The login response is incomplete.",
@@ -341,6 +350,7 @@ async fn callback(
     let Some(pending) = pending else {
         return with_cookies(
             page(
+                &base,
                 StatusCode::BAD_REQUEST,
                 "Login expired",
                 "This login was started in another browser or took too long.",
@@ -350,7 +360,7 @@ async fn callback(
         );
     };
 
-    match complete_login(&auth, oidc, code, pending).await {
+    match complete_login(&auth, oidc, code, pending, &base).await {
         Ok(LoginOutcome::Session(cookie, return_to)) => {
             with_cookies(Redirect::to(&return_to), [cookie, clear_login])
         }
@@ -368,7 +378,7 @@ async fn callback(
                 .as_ref()
                 .map(|u| ("Sign in as someone else", u.as_str()));
             with_cookies(
-                page(StatusCode::FORBIDDEN, "Access denied", &msg, link),
+                page(&base, StatusCode::FORBIDDEN, "Access denied", &msg, link),
                 [clear_login],
             )
         }
@@ -376,6 +386,7 @@ async fn callback(
             tracing::warn!("login failed: {err:#}");
             with_cookies(
                 page(
+                    &base,
                     StatusCode::BAD_GATEWAY,
                     "Login failed",
                     "The login could not be completed. See the server log for details.",
@@ -400,6 +411,7 @@ async fn complete_login(
     oidc: &Oidc,
     code: String,
     pending: PendingLogin,
+    base: &BasePath,
 ) -> anyhow::Result<LoginOutcome> {
     let mut provider = oidc.provider(false).await?;
     let tokens = provider
@@ -467,29 +479,32 @@ async fn complete_login(
 
     let now = Utc::now();
     let cookie = auth
-        .create_session(Session {
-            subject,
-            name,
-            email,
-            role: role.as_str().into(),
-            id_token: Some(id_token_str),
-            created_at: now,
-            expires_at: now + oidc.session_ttl(),
-        })
+        .create_session(
+            Session {
+                subject,
+                name,
+                email,
+                role: role.as_str().into(),
+                id_token: Some(id_token_str),
+                created_at: now,
+                expires_at: now + oidc.session_ttl(),
+            },
+            base,
+        )
         .await?;
     tracing::info!(user = %who, role = role.as_str(), "logged in");
     Ok(LoginOutcome::Session(cookie, pending.return_to))
 }
 
-async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
+async fn logout(State(auth): State<Auth>, base: BasePath, headers: HeaderMap) -> Response {
     let Some(oidc) = auth.oidc() else {
-        return Redirect::to("/").into_response();
+        return Redirect::to(&base.url("/")).into_response();
     };
     let session = match auth.end_session(&headers).await {
         Ok(s) => s,
         Err(err) => return crate::api::ApiError::Internal(err.into()).into_response(),
     };
-    let removal = auth.removal_cookie();
+    let removal = auth.removal_cookie(&base);
     // Without a session there is nothing to end at the provider.
     let provider_logout = match &session {
         Some(s) => match oidc.provider(false).await {
@@ -501,35 +516,37 @@ async fn logout(State(auth): State<Auth>, headers: HeaderMap) -> Response {
         },
         None => None,
     };
-    let target = provider_logout.map_or_else(|| "/auth/logged-out".to_string(), String::from);
+    let target = provider_logout.map_or_else(|| base.url("/auth/logged-out"), String::from);
     with_cookies(Redirect::to(&target), [removal])
 }
 
-async fn logged_out(State(auth): State<Auth>) -> Response {
+async fn logged_out(State(auth): State<Auth>, base: BasePath) -> Response {
     if auth.mode() == AuthMode::None {
-        return Redirect::to("/").into_response();
+        return Redirect::to(&base.url("/")).into_response();
     }
     page(
+        &base,
         StatusCode::OK,
         "Logged out",
         "You have logged out of lanlord.",
-        Some(("Log in again", "/auth/login")),
+        Some(("Log in again", &base.url("/auth/login"))),
     )
 }
 
-/// Only paths on this site, so the login cannot redirect elsewhere.
-fn safe_return_to(value: Option<&str>) -> String {
+/// Only paths on this site, so the login cannot redirect elsewhere. The
+/// paths are the browser's, under `base`.
+fn safe_return_to(value: Option<&str>, base: &BasePath) -> String {
     match value {
         Some(v)
             if v.starts_with('/')
                 && !v.starts_with("//")
                 && !v.starts_with("/\\")
-                && !v.starts_with("/auth/")
+                && !v.starts_with(&base.url("/auth/"))
                 && !v.chars().any(char::is_control) =>
         {
             v.to_string()
         }
-        _ => "/".into(),
+        _ => base.url("/"),
     }
 }
 
@@ -584,19 +601,26 @@ fn with_cookies<const N: usize>(res: impl IntoResponse, cookies: [Cookie<'static
 }
 
 /// A minimal standalone page for login results.
-fn page(status: StatusCode, title: &str, message: &str, link: Option<(&str, &str)>) -> Response {
+fn page(
+    base: &BasePath,
+    status: StatusCode,
+    title: &str,
+    message: &str,
+    link: Option<(&str, &str)>,
+) -> Response {
     let link = link
         .map(|(text, href)| format!("<p><a href=\"{}\">{}</a></p>", escape(href), escape(text)))
         .unwrap_or_default();
     let html = format!(
         "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{title} · lanlord</title><link rel=\"icon\" href=\"/favicon.svg\">\
+         <title>{title} · lanlord</title><link rel=\"icon\" href=\"{favicon}\">\
          <style>body{{font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;color:#222}}\
          @media(prefers-color-scheme:dark){{body{{background:#111;color:#eee}}a{{color:#8ab4f8}}}}</style>\
          </head><body><h1>{title}</h1><p>{message}</p>{link}</body></html>",
         title = escape(title),
         message = escape(message),
+        favicon = escape(&base.url("/favicon.svg")),
     );
     (status, [(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
 }
@@ -671,11 +695,20 @@ mod tests {
 
     #[test]
     fn return_to_stays_on_site() {
-        assert_eq!(safe_return_to(Some("/devices/3?x=1")), "/devices/3?x=1");
-        assert_eq!(safe_return_to(Some("//evil.example")), "/");
-        assert_eq!(safe_return_to(Some("/\\evil.example")), "/");
-        assert_eq!(safe_return_to(Some("https://evil.example")), "/");
-        assert_eq!(safe_return_to(Some("/auth/login")), "/");
-        assert_eq!(safe_return_to(None), "/");
+        let root = BasePath::default();
+        let safe = |v| safe_return_to(v, &root);
+        assert_eq!(safe(Some("/devices/3?x=1")), "/devices/3?x=1");
+        assert_eq!(safe(Some("//evil.example")), "/");
+        assert_eq!(safe(Some("/\\evil.example")), "/");
+        assert_eq!(safe(Some("https://evil.example")), "/");
+        assert_eq!(safe(Some("/auth/login")), "/");
+        assert_eq!(safe(None), "/");
+
+        let base = BasePath::parse("/lanlord").unwrap();
+        let safe = |v| safe_return_to(v, &base);
+        assert_eq!(safe(Some("/lanlord/devices/3")), "/lanlord/devices/3");
+        assert_eq!(safe(Some("/lanlord/auth/login")), "/lanlord/");
+        assert_eq!(safe(Some("//evil.example")), "/lanlord/");
+        assert_eq!(safe(None), "/lanlord/");
     }
 }

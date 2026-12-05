@@ -11,6 +11,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { withBase } from "@/lib/base";
 
 /** The status buttons: presence, or devices not yet marked as known. */
 type Presence = "all" | "online" | "offline" | "unknown";
@@ -105,7 +106,7 @@ export function DevicesPage() {
   if (activeTag) exportParams.set("tag", activeTag);
   if (search.trim()) exportParams.set("q", search.trim());
   const exportQuery = exportParams.toString();
-  const exportUrl = `/api/v1/devices.csv${exportQuery ? `?${exportQuery}` : ""}`;
+  const exportUrl = `${withBase("/api/v1/devices.csv")}${exportQuery ? `?${exportQuery}` : ""}`;
 
   const locationItems: Record<string, string> = { all: "All locations", none: "No location" };
   for (const l of locations) locationItems[String(l.id)] = l.name;

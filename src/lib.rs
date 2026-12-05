@@ -1,6 +1,7 @@
 pub mod alerts;
 pub mod api;
 pub mod auth;
+pub mod base_path;
 pub mod config;
 pub mod db;
 pub mod device_type;

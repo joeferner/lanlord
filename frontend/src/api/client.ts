@@ -3,6 +3,7 @@
 // changing the API.
 import createClient from "openapi-fetch";
 import type { components, paths } from "./schema";
+import { basePath } from "@/lib/base";
 
 export type Device = components["schemas"]["Device"];
 export type UpnpDevice = components["schemas"]["UpnpDevice"];
@@ -38,7 +39,7 @@ export type ImportReport = components["schemas"]["ImportReport"];
 export type ImportRow = components["schemas"]["ImportRow"];
 type ErrorBody = components["schemas"]["ErrorBody"];
 
-export const api = createClient<paths>({ baseUrl: "/" });
+export const api = createClient<paths>({ baseUrl: basePath });
 
 export class ApiError extends Error {
   constructor(

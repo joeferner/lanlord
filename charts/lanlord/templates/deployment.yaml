@@ -58,6 +58,10 @@ spec:
           env:
             - name: LANLORD_LISTEN
               value: "0.0.0.0:{{ .Values.port }}"
+            {{- with .Values.config.basePath }}
+            - name: LANLORD_BASE_PATH
+              value: {{ . | quote }}
+            {{- end }}
             - name: LANLORD_SCAN__ENABLED
               value: {{ .Values.config.scan.enabled | quote }}
             {{- with .Values.config.scan.interface }}

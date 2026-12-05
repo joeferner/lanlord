@@ -27,6 +27,8 @@ use axum::{
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use cookie::{Cookie, SameSite};
+
+use crate::base_path::BasePath;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use utoipa::ToSchema;
@@ -160,12 +162,16 @@ impl Auth {
     }
 
     /// Starts a session for a user who just logged in; returns its cookie.
-    async fn create_session(&self, session: Session) -> sqlx::Result<Cookie<'static>> {
+    async fn create_session(
+        &self,
+        session: Session,
+        base: &BasePath,
+    ) -> sqlx::Result<Cookie<'static>> {
         let token = random_token();
         self.db()
             .create_session(&hash_token(&token), &session)
             .await?;
-        Ok(self.session_cookie(token))
+        Ok(self.session_cookie(token, base))
     }
 
     /// Ends the session of this request, if there is one; returns it.
@@ -176,10 +182,12 @@ impl Auth {
         }
     }
 
-    fn session_cookie(&self, token: String) -> Cookie<'static> {
+    /// The session cookie, for the pages under `base` only (other apps on the
+    /// same host do not get it).
+    fn session_cookie(&self, token: String, base: &BasePath) -> Cookie<'static> {
         let ttl = self.oidc().expect("oidc mode").session_ttl();
         Cookie::build((SESSION_COOKIE, token))
-            .path("/")
+            .path(base.cookie_path())
             .http_only(true)
             .secure(self.secure_cookies())
             .same_site(SameSite::Lax)
@@ -187,9 +195,9 @@ impl Auth {
             .build()
     }
 
-    fn removal_cookie(&self) -> Cookie<'static> {
+    fn removal_cookie(&self, base: &BasePath) -> Cookie<'static> {
         Cookie::build((SESSION_COOKIE, ""))
-            .path("/")
+            .path(base.cookie_path())
             .http_only(true)
             .secure(self.secure_cookies())
             .same_site(SameSite::Lax)
@@ -207,6 +215,7 @@ impl Auth {
     async fn principal(
         &self,
         headers: &HeaderMap,
+        base: &BasePath,
     ) -> sqlx::Result<(Option<Principal>, Option<Cookie<'static>>)> {
         if self.mode() == AuthMode::None {
             let admin = Principal {
@@ -237,7 +246,7 @@ impl Auth {
         let mut cookie = None;
         if session.expires_at < now + ttl - EXTEND_AFTER {
             self.db().extend_session(&hash, now + ttl).await?;
-            cookie = Some(self.session_cookie(token));
+            cookie = Some(self.session_cookie(token, base));
         }
         let principal = Principal {
             name: session.name,
@@ -286,7 +295,12 @@ impl Auth {
 
 /// Resolves the caller of every request and stores it as an extension.
 pub async fn authenticate(State(auth): State<Auth>, mut req: Request, next: Next) -> Response {
-    let (principal, cookie) = match auth.principal(req.headers()).await {
+    let base = req
+        .extensions()
+        .get::<BasePath>()
+        .cloned()
+        .unwrap_or_default();
+    let (principal, cookie) = match auth.principal(req.headers(), &base).await {
         Ok(found) => found,
         Err(err) => return ApiError::Internal(err.into()).into_response(),
     };

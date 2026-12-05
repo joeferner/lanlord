@@ -8,6 +8,7 @@ import { DevicePage } from "./pages/DevicePage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { EventsPage } from "./pages/EventsPage";
 import "./index.css";
+import { basePath, withBase } from "./lib/base";
 
 // The login expired (or the user logged out in another tab): log in again and
 // come back here.
@@ -16,7 +17,7 @@ function loginOnUnauthorized(error: Error) {
   if (redirecting || !(error instanceof ApiError) || error.status !== 401) return;
   redirecting = true;
   const here = window.location.pathname + window.location.search;
-  window.location.assign(`/auth/login?return_to=${encodeURIComponent(here)}`);
+  window.location.assign(`${withBase("/auth/login")}?return_to=${encodeURIComponent(here)}`);
 }
 
 const queryClient = new QueryClient({
@@ -33,16 +34,20 @@ const queryClient = new QueryClient({
 
 // The server answers every non-API path with index.html, so these URLs can be
 // reloaded and bookmarked.
-const router = createBrowserRouter([
-  {
-    element: <Layout />,
-    children: [
-      { index: true, element: <DevicesPage /> },
-      { path: "events", element: <EventsPage /> },
-      { path: "devices/:id", element: <DevicePage /> },
-    ],
-  },
-]);
+const router = createBrowserRouter(
+  [
+    {
+      element: <Layout />,
+      children: [
+        { index: true, element: <DevicesPage /> },
+        { path: "events", element: <EventsPage /> },
+        { path: "devices/:id", element: <DevicePage /> },
+      ],
+    },
+  ],
+  // "/lanlord", not "/lanlord/": that one would not match the page at "/lanlord".
+  { basename: basePath.replace(/\/$/, "") || "/" },
+);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

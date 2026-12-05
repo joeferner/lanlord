@@ -28,6 +28,10 @@ pub struct Config {
     /// Address and port the HTTP server listens on. The pod runs with
     /// `hostNetwork`, so pick a port that is free on the node.
     pub listen: SocketAddr,
+    /// Path prefix when served behind a reverse proxy under a path, such as
+    /// `/lanlord`; empty when served at the root. See [`crate::base_path`].
+    #[serde(default)]
+    pub base_path: String,
     /// sqlx database URL: `sqlite://path?mode=rwc` or `postgres://user:pass@host/db`.
     pub database_url: String,
     /// Postgres password, kept out of the URL (e.g. from a Secret a Postgres
@@ -351,6 +355,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([0, 0, 0, 0], 8686)),
+            base_path: String::new(),
             database_url: "sqlite://lanlord.db?mode=rwc".into(),
             database_password: Secret::default(),
             auth: AuthConfig {
@@ -389,11 +394,27 @@ impl Config {
             )
             .extract()
             .context("invalid configuration")?;
+        let base = config.base_path()?;
         if config.auth.mode == AuthMode::Oidc {
             config.auth.oidc.validate()?;
+            let callback = base.url("/auth/callback");
+            if let Ok(url) = url::Url::parse(&config.auth.oidc.redirect_url)
+                && url.path() != callback
+            {
+                tracing::warn!(
+                    "auth.oidc.redirect_url ends in {}, not {callback}: logins come back to \
+                     the wrong place unless a proxy rewrites it",
+                    url.path()
+                );
+            }
         }
         config.router.validate()?;
         Ok(config)
+    }
+
+    /// The validated [`Config::base_path`].
+    pub fn base_path(&self) -> anyhow::Result<crate::base_path::BasePath> {
+        crate::base_path::BasePath::parse(&self.base_path).map_err(anyhow::Error::msg)
     }
 }
 
