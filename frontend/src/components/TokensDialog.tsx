@@ -46,7 +46,7 @@ export function TokensDialog({ open, onOpenChange }: { open: boolean; onOpenChan
             <AlertTitle>Login is off</AlertTitle>
             <AlertDescription>
               With auth mode <code>none</code> the API is open to everyone and tokens are not checked. They take effect
-              once OIDC login is enabled.
+              once login (OIDC or proxy) is enabled.
             </AlertDescription>
           </Alert>
         )}

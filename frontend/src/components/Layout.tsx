@@ -59,9 +59,10 @@ export function Layout() {
             </Link>
           </nav>
           <HeaderMenu
-            name={me?.auth_mode === "oidc" ? (me.name ?? "Signed in") : null}
+            name={me && me.auth_mode !== "none" ? (me.name ?? "Signed in") : null}
             email={me?.email ?? null}
-            readOnly={me?.auth_mode === "oidc" && me.role === "viewer"}
+            readOnly={me?.auth_mode !== "none" && me?.role === "viewer"}
+            canLogOut={me?.can_log_out ?? false}
             admin={me?.role === "admin"}
             version={info?.version ?? null}
             live={live}
@@ -90,16 +91,19 @@ function HeaderMenu({
   name,
   email,
   readOnly,
+  canLogOut,
   admin,
   version,
   live,
   systemProblem,
   open,
 }: {
-  /** Shown when logged in with OIDC; `null` without login. */
+  /** Shown when logged in (OIDC or proxy); `null` without login. */
   name: string | null;
   email: string | null;
   readOnly: boolean;
+  /** Without a logout URL a proxy's login cannot be ended from here. */
+  canLogOut: boolean;
   admin: boolean;
   version: string | null;
   live: boolean;
@@ -107,7 +111,7 @@ function HeaderMenu({
   systemProblem: boolean;
   open: Record<"tags" | "locations" | "tokens" | "alerts" | "settings", () => void>;
 }) {
-  // Logging out is a real form POST: the server answers with a redirect to the provider's logout.
+  // Logging out is a real form POST: the server answers with a redirect to the provider's (or proxy's) logout.
   const logout = useRef<HTMLFormElement>(null);
   const liveText = live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically";
 
@@ -165,7 +169,7 @@ function HeaderMenu({
               </DropdownMenuItem>
             </>
           )}
-          {name && (
+          {canLogOut && (
             <>
               <DropdownMenuSeparator />
               <DropdownMenuItem onClick={() => logout.current?.submit()}>
@@ -183,7 +187,7 @@ function HeaderMenu({
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
-      {name && <form ref={logout} method="post" action={withBase("/auth/logout")} hidden />}
+      {canLogOut && <form ref={logout} method="post" action={withBase("/auth/logout")} hidden />}
     </div>
   );
 }

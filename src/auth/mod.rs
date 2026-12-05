@@ -1,12 +1,15 @@
 //! Authentication and authorization.
 //!
-//! Two modes (`auth.mode`):
-//! - `none`: everyone is an admin. For development or behind an auth proxy.
+//! Three modes (`auth.mode`):
+//! - `none`: everyone is an admin. For development or trusted networks.
 //! - `oidc`: users log in with an OpenID Connect provider (see [`oidc`]); the
 //!   provider's groups claim decides their role. A login is a server-side
 //!   session: the cookie holds a random token, the database its hash.
+//! - `proxy`: a forward-auth proxy logs users in and names them and their
+//!   groups in request headers, believed only from trusted addresses (see
+//!   [`proxy`]).
 //!
-//! In mode `oidc`, scripts and integrations call the API with an API token
+//! In modes `oidc` and `proxy`, scripts and integrations call the API with an API token
 //! instead (`Authorization: Bearer <token>`), created by an admin with the
 //! admin or viewer role. Tokens are stored hashed, like sessions.
 //!
@@ -15,11 +18,16 @@
 //! for writes ([`require_role`]); web UI pages redirect to the login.
 
 mod oidc;
+mod proxy;
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use axum::{
-    extract::{Request, State},
+    extract::{ConnectInfo, Request, State, connect_info::MockConnectInfo},
     http::{HeaderMap, HeaderValue, Method, header},
     middleware::Next,
     response::{IntoResponse, Response},
@@ -40,6 +48,7 @@ use crate::{
 };
 
 pub use oidc::router;
+pub use proxy::Refusal;
 
 pub const SESSION_COOKIE: &str = "lanlord_session";
 /// API tokens start with this, so they are easy to recognize (and to find
@@ -96,6 +105,16 @@ pub enum Via {
     Session,
     /// An API token, by ID.
     Token(i64),
+    /// Named by the forward-auth proxy (auth mode `proxy`).
+    Proxy,
+}
+
+impl Via {
+    /// Whether the browser sends the credentials on its own (a cookie, the
+    /// proxy's cookie), so that another site could make it send a request.
+    fn ambient(self) -> bool {
+        matches!(self, Via::Session | Via::Proxy)
+    }
 }
 
 /// Authentication state shared by the handlers.
@@ -106,6 +125,7 @@ struct Inner {
     mode: AuthMode,
     db: Option<Db>,
     oidc: Option<oidc::Oidc>,
+    proxy: Option<proxy::Proxy>,
 }
 
 impl Auth {
@@ -115,6 +135,7 @@ impl Auth {
             mode: AuthMode::None,
             db: None,
             oidc: None,
+            proxy: None,
         }))
     }
 
@@ -126,6 +147,13 @@ impl Auth {
             AuthMode::Oidc => Ok(Self(Arc::new(Inner {
                 mode: AuthMode::Oidc,
                 oidc: Some(oidc::Oidc::new(config.oidc.clone())?),
+                proxy: None,
+                db: Some(db),
+            }))),
+            AuthMode::Proxy => Ok(Self(Arc::new(Inner {
+                mode: AuthMode::Proxy,
+                oidc: None,
+                proxy: Some(proxy::Proxy::new(config.proxy.clone())?),
                 db: Some(db),
             }))),
         }
@@ -139,8 +167,25 @@ impl Auth {
         self.0.oidc.as_ref()
     }
 
+    fn proxy(&self) -> Option<&proxy::Proxy> {
+        self.0.proxy.as_ref()
+    }
+
     fn db(&self) -> &Db {
-        self.0.db.as_ref().expect("oidc mode has a database")
+        self.0
+            .db
+            .as_ref()
+            .expect("modes with login have a database")
+    }
+
+    /// Whether the web UI offers to log out: always with OIDC, with a proxy
+    /// only when its logout URL is configured.
+    pub fn can_log_out(&self) -> bool {
+        match self.mode() {
+            AuthMode::None => false,
+            AuthMode::Oidc => true,
+            AuthMode::Proxy => self.proxy().and_then(proxy::Proxy::logout_url).is_some(),
+        }
     }
 
     /// Deletes expired sessions at startup and then every hour.
@@ -211,12 +256,15 @@ impl Auth {
             .is_some_and(|o| o.public_url().scheme() == "https")
     }
 
-    /// Looks up the caller. Returns a new cookie when the session was extended.
+    /// Looks up the caller of a request from `peer`. Returns a new cookie
+    /// when the session was extended, and in mode `proxy` why nobody is
+    /// logged in.
     async fn principal(
         &self,
         headers: &HeaderMap,
+        peer: Option<IpAddr>,
         base: &BasePath,
-    ) -> sqlx::Result<(Option<Principal>, Option<Cookie<'static>>)> {
+    ) -> sqlx::Result<Caller> {
         if self.mode() == AuthMode::None {
             let admin = Principal {
                 name: None,
@@ -224,22 +272,35 @@ impl Auth {
                 role: Role::Admin,
                 via: Via::Anonymous,
             };
-            return Ok((Some(admin), None));
+            return Ok(Caller::found(admin));
         }
-        // A request with a token is judged by the token alone, never the cookie.
+        // A request with a token is judged by the token alone, never the
+        // cookie or the proxy's headers.
         if let Some(token) = bearer_token(headers) {
-            return Ok((self.token_principal(token).await?, None));
+            return Ok(Caller {
+                principal: self.token_principal(token).await?,
+                ..Caller::default()
+            });
+        }
+        if let Some(proxy) = self.proxy() {
+            return Ok(match proxy.principal(headers, peer) {
+                Ok(p) => Caller::found(p),
+                Err(refusal) => Caller {
+                    refusal: Some(refusal),
+                    ..Caller::default()
+                },
+            });
         }
         let Some(token) = session_token(headers) else {
-            return Ok((None, None));
+            return Ok(Caller::default());
         };
         let hash = hash_token(&token);
         let now = Utc::now();
         let Some(session) = self.db().get_session(&hash, now).await? else {
-            return Ok((None, None));
+            return Ok(Caller::default());
         };
         let Some(role) = Role::parse(&session.role) else {
-            return Ok((None, None));
+            return Ok(Caller::default());
         };
         // Sliding expiry: activity keeps the login alive.
         let ttl = self.oidc().expect("oidc mode").session_ttl();
@@ -254,7 +315,11 @@ impl Auth {
             role,
             via: Via::Session,
         };
-        Ok((Some(principal), cookie))
+        Ok(Caller {
+            principal: Some(principal),
+            cookie,
+            refusal: None,
+        })
     }
 
     async fn token_principal(&self, token: &str) -> sqlx::Result<Option<Principal>> {
@@ -283,12 +348,57 @@ impl Auth {
     /// `Origin` on cross-origin requests; one from another site (even a
     /// same-site subdomain the `SameSite` cookie lets through) is refused.
     fn same_origin(&self, headers: &HeaderMap) -> bool {
-        let Some(oidc) = self.oidc() else {
+        let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
+        if let Some(oidc) = self.oidc() {
+            return match origin {
+                None => true,
+                Some(origin) => origin == oidc.public_url().origin().ascii_serialization(),
+            };
+        }
+        if self.proxy().is_none() {
+            return true;
+        }
+        // lanlord does not know its public URL in mode `proxy`. Browsers say
+        // where a request comes from in `Sec-Fetch-Site`; older ones are held
+        // to the host the proxy forwards.
+        if let Some(site) = headers.get("sec-fetch-site") {
+            return matches!(site.as_bytes(), b"same-origin" | b"none");
+        }
+        let Some(origin) = origin else {
             return true;
         };
-        match headers.get(header::ORIGIN).and_then(|v| v.to_str().ok()) {
-            None => true,
-            Some(origin) => origin == oidc.public_url().origin().ascii_serialization(),
+        let host = headers
+            .get("x-forwarded-host")
+            .or_else(|| headers.get(header::HOST))
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .map(str::trim);
+        let origin_host = url::Url::parse(origin).ok().and_then(|u| {
+            let host = u.host_str()?.to_string();
+            Some(match u.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host,
+            })
+        });
+        matches!((origin_host, host), (Some(o), Some(h)) if o.eq_ignore_ascii_case(h))
+    }
+}
+
+/// Who sent a request, as [`Auth::principal`] found out.
+#[derive(Default)]
+struct Caller {
+    principal: Option<Principal>,
+    /// A new session cookie, when the session was extended.
+    cookie: Option<Cookie<'static>>,
+    /// Mode `proxy`: why nobody is logged in.
+    refusal: Option<Refusal>,
+}
+
+impl Caller {
+    fn found(principal: Principal) -> Self {
+        Self {
+            principal: Some(principal),
+            ..Self::default()
         }
     }
 }
@@ -300,12 +410,20 @@ pub async fn authenticate(State(auth): State<Auth>, mut req: Request, next: Next
         .get::<BasePath>()
         .cloned()
         .unwrap_or_default();
-    let (principal, cookie) = match auth.principal(req.headers(), &base).await {
+    let peer = peer_addr(&req);
+    let Caller {
+        principal,
+        cookie,
+        refusal,
+    } = match auth.principal(req.headers(), peer, &base).await {
         Ok(found) => found,
         Err(err) => return ApiError::Internal(err.into()).into_response(),
     };
     if let Some(principal) = principal {
         req.extensions_mut().insert(principal);
+    }
+    if let Some(refusal) = refusal {
+        req.extensions_mut().insert(refusal);
     }
     let mut res = next.run(req).await;
     if let Some(cookie) = cookie
@@ -314,6 +432,16 @@ pub async fn authenticate(State(auth): State<Auth>, mut req: Request, next: Next
         res.headers_mut().append(header::SET_COOKIE, value);
     }
     res
+}
+
+/// The address the connection comes from: `ConnectInfo`, or the
+/// `MockConnectInfo` tests set (as the `ConnectInfo` extractor reads it).
+fn peer_addr(req: &Request) -> Option<IpAddr> {
+    let ext = req.extensions();
+    ext.get::<ConnectInfo<SocketAddr>>()
+        .map(|c| c.0)
+        .or_else(|| ext.get::<MockConnectInfo<SocketAddr>>().map(|m| m.0))
+        .map(|addr| addr.ip())
 }
 
 /// For the API: reading needs a viewer, everything else an admin.
@@ -326,7 +454,7 @@ pub async fn require_role(State(auth): State<Auth>, req: Request, next: Next) ->
         return ApiError::Forbidden("this requires the admin role".into()).into_response();
     }
     // Only cookies are sent by browsers on their own; a token is not (no CSRF).
-    if !read && principal.via == Via::Session && !auth.same_origin(req.headers()) {
+    if !read && principal.via.ambient() && !auth.same_origin(req.headers()) {
         return ApiError::Forbidden("cross-origin request refused".into()).into_response();
     }
     next.run(req).await
@@ -397,6 +525,54 @@ mod tests {
         assert!(token.starts_with("lanlord_") && token.starts_with(&prefix));
         assert_eq!(prefix.len(), 12);
         assert_eq!(hash, hash_token(&token));
+    }
+
+    #[test]
+    fn proxy_mode_refuses_cross_site_writes() {
+        let auth = Auth(Arc::new(Inner {
+            mode: AuthMode::Proxy,
+            db: None,
+            oidc: None,
+            proxy: Some(
+                proxy::Proxy::new(crate::config::ProxyAuthConfig {
+                    trusted_proxies: vec!["10.0.0.0/8".parse().unwrap()],
+                    ..Default::default()
+                })
+                .unwrap(),
+            ),
+        }));
+        let ok = |pairs: &[(&'static str, &str)]| {
+            let headers: HeaderMap = pairs
+                .iter()
+                .map(|(k, v)| (header::HeaderName::from_static(k), v.parse().unwrap()))
+                .collect();
+            auth.same_origin(&headers)
+        };
+        // Browsers that send Sec-Fetch-Site are judged by it alone.
+        assert!(ok(&[
+            ("sec-fetch-site", "same-origin"),
+            ("origin", "https://x")
+        ]));
+        assert!(!ok(&[("sec-fetch-site", "cross-site")]));
+        assert!(!ok(&[("sec-fetch-site", "same-site")]));
+        // Older ones by Origin against the forwarded host.
+        assert!(ok(&[]));
+        assert!(ok(&[
+            ("origin", "https://lan.example.com"),
+            ("host", "lan.example.com")
+        ]));
+        assert!(ok(&[
+            ("origin", "https://lan.example.com:8443"),
+            ("host", "10.0.0.5:8686"),
+            ("x-forwarded-host", "lan.example.com:8443"),
+        ]));
+        assert!(!ok(&[
+            ("origin", "https://evil.example"),
+            ("host", "lan.example.com")
+        ]));
+        assert!(!ok(&[("origin", "null"), ("host", "lan.example.com")]));
+        assert!(!ok(&[("origin", "https://lan.example.com")]));
+        assert!(!auth.can_log_out());
     }
 
     #[test]

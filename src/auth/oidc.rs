@@ -18,7 +18,7 @@ use std::{
 
 use anyhow::Context;
 use axum::{
-    Router,
+    Extension, Router,
     extract::{Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{Html, IntoResponse, Redirect, Response},
@@ -39,7 +39,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use url::Url;
 
-use super::{Auth, Role};
+use super::{Auth, Principal, Refusal, Role};
 use crate::base_path::BasePath;
 use crate::{
     config::{AuthMode, OidcConfig},
@@ -246,9 +246,29 @@ struct LoginParams {
 async fn login(
     State(auth): State<Auth>,
     base: BasePath,
+    user: Option<Extension<Principal>>,
+    refusal: Option<Extension<Refusal>>,
     Query(params): Query<LoginParams>,
 ) -> Response {
     let return_to = safe_return_to(params.return_to.as_deref(), &base);
+    // The proxy logs users in before the request reaches lanlord: either it
+    // did, or there is nothing lanlord can do but say why not.
+    if auth.mode() == AuthMode::Proxy {
+        if user.is_some() {
+            return Redirect::to(&return_to).into_response();
+        }
+        let why = refusal.map_or_else(
+            || "The login proxy did not name a user.".to_string(),
+            |Extension(r)| r.0,
+        );
+        return page(
+            &base,
+            StatusCode::FORBIDDEN,
+            "Not logged in",
+            &why,
+            Some(("Try again", &return_to)),
+        );
+    }
     let Some(oidc) = auth.oidc() else {
         return Redirect::to(&return_to).into_response();
     };
@@ -497,6 +517,12 @@ async fn complete_login(
 }
 
 async fn logout(State(auth): State<Auth>, base: BasePath, headers: HeaderMap) -> Response {
+    if let Some(proxy) = auth.proxy() {
+        let target = proxy
+            .logout_url()
+            .map_or_else(|| base.url("/"), String::from);
+        return Redirect::to(&target).into_response();
+    }
     let Some(oidc) = auth.oidc() else {
         return Redirect::to(&base.url("/")).into_response();
     };
@@ -521,7 +547,7 @@ async fn logout(State(auth): State<Auth>, base: BasePath, headers: HeaderMap) ->
 }
 
 async fn logged_out(State(auth): State<Auth>, base: BasePath) -> Response {
-    if auth.mode() == AuthMode::None {
+    if auth.mode() != AuthMode::Oidc {
         return Redirect::to(&base.url("/")).into_response();
     }
     page(

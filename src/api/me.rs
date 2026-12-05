@@ -13,8 +13,11 @@ use crate::{
 #[derive(Serialize, ToSchema)]
 pub struct Me {
     /// `none`: no login, everyone is an admin. `oidc`: logged in with the
-    /// OpenID Connect provider; log out with a `POST` to `/auth/logout`.
+    /// OpenID Connect provider. `proxy`: logged in by a forward-auth proxy.
     pub auth_mode: AuthMode,
+    /// Whether a `POST` to `/auth/logout` logs out: with OIDC, and with a
+    /// proxy whose logout URL is configured.
+    pub can_log_out: bool,
     /// Display name; `null` in auth mode `none`.
     #[schema(example = "Jane Doe")]
     pub name: Option<String>,
@@ -39,6 +42,7 @@ pub fn router() -> OpenApiRouter<AppState> {
 async fn get_me(State(auth): State<Auth>, Extension(user): Extension<Principal>) -> Json<Me> {
     Json(Me {
         auth_mode: auth.mode(),
+        can_log_out: auth.can_log_out(),
         name: user.name,
         email: user.email,
         role: user.role,

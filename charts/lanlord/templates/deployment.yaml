@@ -109,6 +109,26 @@ spec:
             - name: LANLORD_AUTH__OIDC__SESSION_DAYS
               value: {{ .oidc.sessionDays | quote }}
             {{- end }}
+            {{- if eq .mode "proxy" }}
+            - name: LANLORD_AUTH__PROXY__TRUSTED_PROXIES
+              value: {{ required "config.auth.proxy.trustedProxies is required with auth mode proxy" .proxy.trustedProxies | join "," | quote }}
+            - name: LANLORD_AUTH__PROXY__USER_HEADER
+              value: {{ .proxy.userHeader | quote }}
+            - name: LANLORD_AUTH__PROXY__NAME_HEADER
+              value: {{ .proxy.nameHeader | quote }}
+            - name: LANLORD_AUTH__PROXY__EMAIL_HEADER
+              value: {{ .proxy.emailHeader | quote }}
+            - name: LANLORD_AUTH__PROXY__GROUPS_HEADER
+              value: {{ .proxy.groupsHeader | quote }}
+            - name: LANLORD_AUTH__PROXY__ADMIN_GROUP
+              value: {{ .proxy.adminGroup | quote }}
+            - name: LANLORD_AUTH__PROXY__VIEWER_GROUP
+              value: {{ .proxy.viewerGroup | quote }}
+            {{- with .proxy.logoutUrl }}
+            - name: LANLORD_AUTH__PROXY__LOGOUT_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.config.router }}
             {{- if and .kind (ne .kind "none") }}

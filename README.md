@@ -155,7 +155,8 @@ home.example.com {
 ### Login (OIDC)
 
 By default (`auth.mode = none`) there is no login and anyone who can reach lanlord can change everything; lanlord logs
-a warning at startup. Use it only on a trusted network or behind your own authenticating proxy.
+a warning at startup. Use it only on a trusted network. If a login proxy already guards your apps, use
+[`auth.mode = proxy`](#login-through-a-proxy-forward-auth) instead, so lanlord knows who is who.
 
 With `auth.mode = oidc`, users log in with any OpenID Connect provider (Authentik, Keycloak, Authelia, Google, ...)
 through the Authorization Code flow with PKCE. Their role comes from a groups claim in the ID token (or, if it is not
@@ -190,6 +191,71 @@ survive restarts. A session lasts `session_days` (default 7) after the last visi
 and the API docs (`/api/docs`, `/api/openapi.json`) stay reachable without logging in; everything else needs a
 session or an API token, and writes need the admin role.
 
+### Login through a proxy (forward auth)
+
+If Authelia, Authentik or oauth2-proxy already logs users in in front of your apps, let it do so for lanlord too:
+with `auth.mode = proxy`, lanlord takes the user and their groups from the headers the proxy adds. The groups decide
+the role as with OIDC (`auth.proxy.admin_group`, default `lanlord-admins`; `auth.proxy.viewer_group`, default
+`lanlord-viewers`, empty for everyone the proxy lets through).
+
+Anyone can send a `Remote-User` header, so lanlord believes these headers only on connections from
+`auth.proxy.trusted_proxies`, the addresses the proxy connects from. Make that list as narrow as you can: lanlord
+listens on the host network, so it can be reached without the proxy, and a request from anywhere else is not logged
+in whatever its headers say. On Kubernetes the proxy (the ingress controller) connects from the pod network, e.g.
+`10.42.0.0/16` on k3s. The proxy must also replace these headers on the requests it passes on rather than forward a
+client's own; Authelia, Authentik and the examples below do.
+
+```sh
+LANLORD_AUTH__MODE=proxy
+LANLORD_AUTH__PROXY__TRUSTED_PROXIES=10.42.0.0/16    # several: comma-separated
+LANLORD_AUTH__PROXY__LOGOUT_URL=https://auth.example.com/logout
+```
+
+| Proxy        | Headers (`user_header`, `name_header`, `email_header`, `groups_header`)                        | Logout URL                                   |
+| ------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| Authelia     | `Remote-User`, `Remote-Name`, `Remote-Email`, `Remote-Groups` (the defaults)                      | `https://<authelia>/logout`                  |
+| Authentik    | `X-authentik-username`, `X-authentik-name`, `X-authentik-email`, `X-authentik-groups`             | `https://<lanlord host>/outpost.goauthentik.io/sign_out` |
+| oauth2-proxy | `X-Auth-Request-User`, `X-Auth-Request-Preferred-Username`, `X-Auth-Request-Email`, `X-Auth-Request-Groups` | `https://<lanlord host>/oauth2/sign_out` |
+
+Groups may be separated by `,` or `|`. Without `logout_url` the web UI has no **Log out** item. When the proxy lets a
+request through without a user, or with one in neither group, lanlord shows a page saying why.
+
+**Caddy** with Authelia:
+
+```caddyfile
+lanlord.example.com {
+    forward_auth authelia:9091 {
+        uri /api/authz/forward-auth
+        copy_headers Remote-User Remote-Groups Remote-Name Remote-Email
+    }
+    reverse_proxy 192.168.1.5:8686
+}
+```
+
+**Traefik** with Authelia (file provider):
+
+```yaml
+http:
+  middlewares:
+    authelia:
+      forwardAuth:
+        address: http://authelia:9091/api/authz/forward-auth
+        authResponseHeaders: [Remote-User, Remote-Groups, Remote-Name, Remote-Email]
+  routers:
+    lanlord:
+      rule: Host(`lanlord.example.com`)
+      middlewares: [authelia]
+      service: lanlord
+```
+
+API tokens work in this mode too and from any address, so scripts, Home Assistant and [MCP](#mcp-ai-assistants)
+clients can call lanlord directly, or through the proxy if it passes requests with an `Authorization: Bearer` header
+on (in Authelia, a `bypass` rule for `/api/` and `/mcp`). A browser logged in by the proxy cannot use `/mcp`. Writes
+from the browser must come from lanlord's own pages (checked with `Sec-Fetch-Site`, or `Origin` against the forwarded
+host), as with OIDC.
+
+With Helm, set `config.auth.mode=proxy` and the `config.auth.proxy.*` values (`trustedProxies` is a list).
+
 ### API tokens
 
 Scripts and integrations such as Home Assistant use API tokens instead of a login. An admin creates them in the web UI
@@ -203,7 +269,8 @@ curl -H "Authorization: Bearer lanlord_..." https://lanlord.example.com/api/v1/d
 
 In `/api/docs`, enter the token under authentication to try the endpoints with it. Revoking a token takes effect
 immediately. Tokens cannot list or create tokens (that needs an admin logged in with a browser), so a leaked token
-cannot be used to make new ones. Tokens are checked only with `auth.mode = oidc`; with `none` the API is open anyway.
+cannot be used to make new ones. Tokens are checked with `auth.mode = oidc` and `proxy`; with `none` the API is open
+anyway.
 
 ### MCP (AI assistants)
 
@@ -695,7 +762,7 @@ environment variables. Nested keys use `__` in variable names.
 | `base_path`         | `LANLORD_BASE_PATH`         | empty; e.g. `/lanlord` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) |
 | `database_url`      | `LANLORD_DATABASE_URL`      | `sqlite://lanlord.db?mode=rwc`                               |
 | `database_password` | `LANLORD_DATABASE_PASSWORD` | empty; Postgres password apart from the URL, overrides it    |
-| `auth.mode`         | `LANLORD_AUTH__MODE`        | `none` (no login); `oidc`                                    |
+| `auth.mode`         | `LANLORD_AUTH__MODE`        | `none` (no login); `oidc`; `proxy`                           |
 | `scan.enabled`      | `LANLORD_SCAN__ENABLED`     | `true`                                                       |
 | `scan.interface`    | `LANLORD_SCAN__INTERFACE`   | interface of the default route                               |
 | `scan.cidr`         | `LANLORD_SCAN__CIDR`        | the interface's IPv4 subnet (/16 at most)                    |
@@ -728,6 +795,20 @@ With `auth.mode = oidc` (see [Login (OIDC)](#login-oidc)), the `auth.oidc` setti
 | `admin_group`              | `lanlord-admins`           | group whose members are admins                             |
 | `viewer_group`             | `lanlord-viewers`          | group whose members are viewers; empty: every user         |
 | `session_days`             | `7`                        | days a login lasts after the last visit (1 to 365)         |
+
+With `auth.mode = proxy` (see [Login through a proxy](#login-through-a-proxy-forward-auth)), the `auth.proxy`
+settings, as `LANLORD_AUTH__PROXY__<NAME>`:
+
+| Setting           | Default           | Meaning                                                              |
+| ----------------- | ----------------- | -------------------------------------------------------------------- |
+| `trusted_proxies` | required          | networks the proxy connects from; a list, or comma-separated         |
+| `user_header`     | `Remote-User`     | login name; requests without it are not logged in                    |
+| `name_header`     | `Remote-Name`     | display name; the login name if missing                              |
+| `email_header`    | `Remote-Email`    |                                                                      |
+| `groups_header`   | `Remote-Groups`   | groups, separated by `,` or `\|`                                     |
+| `admin_group`     | `lanlord-admins`  | group whose members are admins                                       |
+| `viewer_group`    | `lanlord-viewers` | group whose members are viewers; empty: every user                   |
+| `logout_url`      | empty             | the proxy's logout URL; empty: no **Log out** in the web UI          |
 
 Logging uses `RUST_LOG` (default `lanlord=info,tower_http=info`).
 

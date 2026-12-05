@@ -113,13 +113,16 @@ interface Options {
   router: boolean;
   /** Its `base_path` (e.g. `/lanlord`); pages are then at `${basePath}/...`. Default: served at the root. */
   basePath: string;
+  /** More `LANLORD_*` settings, e.g. another auth mode. Default: none. */
+  env: Record<string, string>;
 }
 
 export const test = base.extend<{ lanlord: Lanlord; network: FakeNetwork } & Options>({
   router: [false, { option: true }],
   basePath: ["", { option: true }],
+  env: [{}, { option: true }],
 
-  lanlord: async ({ router, basePath }, use, testInfo) => {
+  lanlord: async ({ router, basePath, env: extraEnv }, use, testInfo) => {
     const dir = await mkdtemp(join(tmpdir(), "lanlord-e2e-"));
     const log = join(dir, "lanlord.log");
     const port = await freePort();
@@ -139,6 +142,7 @@ export const test = base.extend<{ lanlord: Lanlord; network: FakeNetwork } & Opt
         LANLORD_FAKE_NETWORK__ROUTER: String(router),
         LANLORD_BASE_PATH: basePath,
         RUST_LOG: "lanlord=info",
+        ...extraEnv,
       },
     });
     closeSync(out); // the server has its own copy

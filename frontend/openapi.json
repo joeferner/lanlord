@@ -2128,7 +2128,8 @@
         "type": "string",
         "enum": [
           "none",
-          "oidc"
+          "oidc",
+          "proxy"
         ]
       },
       "Change": {
@@ -3291,12 +3292,17 @@
         "description": "The caller.",
         "required": [
           "auth_mode",
+          "can_log_out",
           "role"
         ],
         "properties": {
           "auth_mode": {
             "$ref": "#/components/schemas/AuthMode",
-            "description": "`none`: no login, everyone is an admin. `oidc`: logged in with the\nOpenID Connect provider; log out with a `POST` to `/auth/logout`."
+            "description": "`none`: no login, everyone is an admin. `oidc`: logged in with the\nOpenID Connect provider. `proxy`: logged in by a forward-auth proxy."
+          },
+          "can_log_out": {
+            "type": "boolean",
+            "description": "Whether a `POST` to `/auth/logout` logs out: with OIDC, and with a\nproxy whose logout URL is configured."
           },
           "email": {
             "type": [

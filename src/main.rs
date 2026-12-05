@@ -68,6 +68,20 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     if config.auth.mode == lanlord::config::AuthMode::None {
         tracing::warn!("auth mode is `none`: anyone who can reach the server can change it");
     }
+    if config.auth.mode == lanlord::config::AuthMode::Proxy {
+        let proxies: Vec<_> = config
+            .auth
+            .proxy
+            .trusted_proxies
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        tracing::info!(
+            "auth mode is `proxy`: trusting {} from {}",
+            config.auth.proxy.user_header,
+            proxies.join(", ")
+        );
+    }
 
     let oui = Arc::new(Oui::load(config.oui.path.as_deref())?);
     tracing::info!("{} MAC vendor prefixes loaded", oui.len());
@@ -202,13 +216,17 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         .await
         .with_context(|| format!("cannot listen on {}", config.listen))?;
     tracing::info!("listening on http://{}", config.listen);
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async move {
-            shutdown_signal().await;
-            // Close live-update streams, or shutdown waits for browsers to leave.
-            live.shutdown();
-        })
-        .await?;
+    // The peer address decides whether auth mode `proxy` trusts the headers.
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        // Close live-update streams, or shutdown waits for browsers to leave.
+        live.shutdown();
+    })
+    .await?;
     Ok(())
 }
 
