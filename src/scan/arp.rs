@@ -11,6 +11,12 @@
 //! the sweep both count. While a sweep runs, senders go to the sweep only: its
 //! results are written moments later anyway.
 //!
+//! Then the devices that were online before the sweep and have not answered
+//! are asked again, a few times, with requests sent to their own MAC rather
+//! than to everyone. A Wi-Fi device in power save often sleeps through
+//! broadcasts: the access point sends those only at set times. Frames to one
+//! device are kept for it until it wakes up, so it still answers those.
+//!
 //! The socket does not put the interface in promiscuous mode: requests and
 //! announcements are broadcast and the answers this machine waits for are
 //! sent to it, so all of them arrive anyway. Promiscuous mode would only add
@@ -54,7 +60,19 @@ pub struct SweepOptions {
     pub packet_interval: Duration,
     /// How long to keep listening after the last request.
     pub reply_wait: Duration,
+    /// Hosts expected to answer (online before the sweep): MAC and address.
+    /// Those that did not answer the broadcasts are asked again by unicast.
+    /// Only the first [`MAX_RETRIED`] are.
+    pub expected: Vec<(MacAddr, Ipv4Addr)>,
+    /// Unicast rounds for expected hosts that did not answer.
+    pub retry_rounds: u32,
+    /// How long each unicast round listens for answers.
+    pub retry_wait: Duration,
 }
+
+/// The most hosts a sweep asks again by unicast, so a large subnet with
+/// many devices gone at once does not stretch the sweep.
+pub const MAX_RETRIED: usize = 256;
 
 impl Default for SweepOptions {
     fn default() -> Self {
@@ -62,8 +80,21 @@ impl Default for SweepOptions {
             rounds: 2,
             packet_interval: Duration::from_millis(2),
             reply_wait: Duration::from_secs(2),
+            expected: Vec::new(),
+            retry_rounds: 3,
+            retry_wait: Duration::from_millis(1500),
         }
     }
+}
+
+/// What a sweep found.
+#[derive(Debug, Default)]
+pub struct Swept {
+    pub hosts: SweepHosts,
+    /// Expected hosts that missed the broadcasts and were asked by unicast.
+    pub retried: u32,
+    /// Of those, how many answered.
+    pub recovered: u32,
 }
 
 /// Hosts found by a sweep: MAC → the IPv4 addresses it holds, in numeric
@@ -161,7 +192,7 @@ impl Listener {
 
     /// Runs one blocking sweep of the subnet. One at a time: a second sweep
     /// started while one runs would share its hosts.
-    pub fn sweep(&self, opts: &SweepOptions) -> anyhow::Result<SweepHosts> {
+    pub fn sweep(&self, opts: &SweepOptions) -> anyhow::Result<Swept> {
         let target = &self.target;
         *self.shared.sweep.lock().unwrap() = Some(Claims::new());
         let mut frame = [0u8; 42];
@@ -171,33 +202,95 @@ impl Listener {
             'rounds: for _ in 0..opts.rounds {
                 for ip in hosts(target.cidr).filter(|ip| *ip != target.ip) {
                     build_request(&mut frame, target.mac, target.ip, ip);
-                    match tx.send_to(&frame, None) {
-                        Some(Ok(())) => {}
-                        Some(Err(err)) => {
-                            send_error = Some(err);
-                            break 'rounds;
-                        }
-                        None => {
-                            send_error = Some(io::Error::other("send buffer full"));
-                            break 'rounds;
-                        }
+                    if let Err(err) = send(tx.as_mut(), &frame) {
+                        send_error = Some(err);
+                        break 'rounds;
                     }
                     thread::sleep(opts.packet_interval);
                 }
             }
         }
+        let (mut retried, mut recovered) = (0, 0);
         if send_error.is_none() {
             thread::sleep(opts.reply_wait);
+            let mut missing = self.missing(opts);
+            retried = missing.len() as u32;
+            for _ in 0..opts.retry_rounds {
+                if missing.is_empty() {
+                    break;
+                }
+                // The broadcasts went out: a failure here ends the retries,
+                // not the sweep.
+                let sent = {
+                    let mut tx = self.tx.lock().unwrap();
+                    missing.iter().try_for_each(|&(mac, ip)| {
+                        build_unicast_request(&mut frame, target.mac, target.ip, mac, ip);
+                        send(tx.as_mut(), &frame)?;
+                        thread::sleep(opts.packet_interval);
+                        Ok::<_, io::Error>(())
+                    })
+                };
+                if let Err(err) = sent {
+                    tracing::warn!("sending unicast ARP requests failed: {err}");
+                    break;
+                }
+                thread::sleep(opts.retry_wait);
+                missing = self.still_missing(missing);
+            }
+            recovered = retried - missing.len() as u32;
+            if retried > 0 {
+                tracing::debug!(
+                    retried,
+                    recovered,
+                    "asked hosts that missed the broadcasts again"
+                );
+            }
         }
         let found = self.shared.sweep.lock().unwrap().take();
         if let Some(err) = send_error {
             return Err(err).context("sending ARP requests failed");
         }
-        let mut found = resolve_flux(found.unwrap_or_default());
+        let mut hosts = resolve_flux(found.unwrap_or_default());
         // We never answer our own requests, but this machine is on the network too.
-        found.insert(target.mac, vec![target.ip]);
-        Ok(found)
+        hosts.insert(target.mac, vec![target.ip]);
+        Ok(Swept {
+            hosts,
+            retried,
+            recovered,
+        })
     }
+
+    /// The expected hosts (up to [`MAX_RETRIED`]) whose MAC has sent nothing
+    /// in the sweep so far.
+    fn missing(&self, opts: &SweepOptions) -> Vec<(MacAddr, Ipv4Addr)> {
+        let claims = self.shared.sweep.lock().unwrap();
+        let claims = claims.as_ref().expect("a sweep is running");
+        retry_targets(&opts.expected, claims, self.target.mac)
+    }
+
+    /// Those of `hosts` whose MAC has still sent nothing.
+    fn still_missing(&self, mut hosts: Vec<(MacAddr, Ipv4Addr)>) -> Vec<(MacAddr, Ipv4Addr)> {
+        let claims = self.shared.sweep.lock().unwrap();
+        let claims = claims.as_ref().expect("a sweep is running");
+        hosts.retain(|(mac, _)| !claims.contains_key(mac));
+        hosts
+    }
+}
+
+/// The expected hosts to ask again: not this machine, not heard from in
+/// the sweep, each MAC once, at most [`MAX_RETRIED`].
+fn retry_targets(
+    expected: &[(MacAddr, Ipv4Addr)],
+    claims: &Claims,
+    own_mac: MacAddr,
+) -> Vec<(MacAddr, Ipv4Addr)> {
+    let mut seen = HashSet::new();
+    expected
+        .iter()
+        .filter(|(mac, _)| *mac != own_mac && !claims.contains_key(mac) && seen.insert(*mac))
+        .take(MAX_RETRIED)
+        .copied()
+        .collect()
 }
 
 /// Picks each MAC's addresses from everything each MAC claimed in a sweep.
@@ -307,8 +400,7 @@ pub fn probe(target: &Target, ip: Ipv4Addr, wait: Duration) -> io::Result<Option
     let mut sent = 0;
     while start.elapsed() < wait {
         if sent < TRIES && start.elapsed() >= wait * sent / TRIES {
-            tx.send_to(&frame, None)
-                .unwrap_or_else(|| Err(io::Error::other("send buffer full")))?;
+            send(tx.as_mut(), &frame)?;
             sent += 1;
         }
         match rx.next() {
@@ -327,10 +419,38 @@ pub fn probe(target: &Target, ip: Ipv4Addr, wait: Duration) -> io::Result<Option
     Ok(None)
 }
 
+fn send(tx: &mut dyn DataLinkSender, frame: &[u8]) -> io::Result<()> {
+    tx.send_to(frame, None)
+        .unwrap_or_else(|| Err(io::Error::other("send buffer full")))
+}
+
 /// Writes an Ethernet broadcast frame with an ARP who-has request for `target_ip`.
 fn build_request(buf: &mut [u8; 42], src_mac: MacAddr, src_ip: Ipv4Addr, target_ip: Ipv4Addr) {
+    build_frame(buf, MacAddr::broadcast(), src_mac, src_ip, target_ip);
+}
+
+/// Writes a frame to `dst_mac` alone with an ARP who-has request for
+/// `target_ip` (as a host does to check that an entry in its ARP cache is
+/// still good).
+fn build_unicast_request(
+    buf: &mut [u8; 42],
+    src_mac: MacAddr,
+    src_ip: Ipv4Addr,
+    dst_mac: MacAddr,
+    target_ip: Ipv4Addr,
+) {
+    build_frame(buf, dst_mac, src_mac, src_ip, target_ip);
+}
+
+fn build_frame(
+    buf: &mut [u8; 42],
+    dst_mac: MacAddr,
+    src_mac: MacAddr,
+    src_ip: Ipv4Addr,
+    target_ip: Ipv4Addr,
+) {
     let mut eth = MutableEthernetPacket::new(&mut buf[..]).expect("buffer fits an Ethernet header");
-    eth.set_destination(MacAddr::broadcast());
+    eth.set_destination(dst_mac);
     eth.set_source(src_mac);
     eth.set_ethertype(EtherTypes::Arp);
 
@@ -400,6 +520,49 @@ mod tests {
             parse_arp_sender(&frame),
             Some((mac, Ipv4Addr::new(192, 168, 1, 10)))
         );
+    }
+
+    #[test]
+    fn unicast_request_goes_to_one_mac() {
+        let (me, phone) = (
+            MacAddr::new(2, 0, 0, 0, 0, 1),
+            MacAddr::new(2, 0, 0, 0, 0, 9),
+        );
+        let mut frame = [0u8; 42];
+        build_unicast_request(
+            &mut frame,
+            me,
+            Ipv4Addr::new(192, 168, 1, 10),
+            phone,
+            Ipv4Addr::new(192, 168, 1, 20),
+        );
+        let eth = EthernetPacket::new(&frame).unwrap();
+        assert_eq!(eth.get_destination(), phone);
+        let arp = ArpPacket::new(eth.payload()).unwrap();
+        assert_eq!(arp.get_operation(), ArpOperations::Request);
+        assert_eq!(arp.get_target_hw_addr(), MacAddr::zero());
+        assert_eq!(arp.get_target_proto_addr(), Ipv4Addr::new(192, 168, 1, 20));
+    }
+
+    #[test]
+    fn retries_go_to_expected_hosts_not_heard_from() {
+        let own = mac(1);
+        let claims = Claims::from([(mac(2), vec![ip(2)])]);
+        let expected = [
+            (own, ip(1)),
+            (mac(2), ip(2)),
+            (mac(3), ip(3)),
+            (mac(3), ip(33)),
+            (mac(4), ip(4)),
+        ];
+        assert_eq!(
+            retry_targets(&expected, &claims, own),
+            [(mac(3), ip(3)), (mac(4), ip(4))]
+        );
+        let many: Vec<_> = (0..300u16)
+            .map(|i| (MacAddr::new(2, 1, 0, 0, (i >> 8) as u8, i as u8), ip(5)))
+            .collect();
+        assert_eq!(retry_targets(&many, &Claims::new(), own).len(), MAX_RETRIED);
     }
 
     fn mac(last: u8) -> MacAddr {

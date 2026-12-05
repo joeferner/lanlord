@@ -418,17 +418,26 @@ async fn sweep_once(ctx: &Ctx) {
     let duration_ms = elapsed.as_millis() as u64;
     metrics.record_sweep(
         elapsed.as_secs_f64(),
-        result.as_ref().ok().map(|(hosts_found, o)| SweepCounts {
-            hosts_found: *hosts_found,
-            new_devices: o.new_devices,
-            came_online: o.came_online,
-            went_offline: o.went_offline,
+        result.as_ref().ok().map(|r| SweepCounts {
+            hosts_found: r.hosts_found,
+            new_devices: r.outcome.new_devices,
+            came_online: r.outcome.came_online,
+            went_offline: r.outcome.went_offline,
+            retried: r.retried,
+            recovered: r.recovered,
         }),
     );
     let summary = match result {
-        Ok((hosts_found, outcome)) => {
+        Ok(Recorded {
+            hosts_found,
+            outcome,
+            retried,
+            recovered,
+        }) => {
             tracing::info!(
                 hosts_found,
+                retried,
+                recovered,
                 new = outcome.new_devices,
                 online = outcome.came_online,
                 offline = outcome.went_offline,
@@ -486,20 +495,35 @@ struct Swept {
     hosts: Vec<SeenHost>,
     /// The router's answer, if there is a router and it answered.
     snapshot: Option<RouterSnapshot>,
+    /// Online devices that missed the broadcasts and were asked again by
+    /// unicast, and how many of them answered.
+    retried: u32,
+    recovered: u32,
 }
 
-async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOutcome)> {
+/// What a sweep found and changed.
+struct Recorded {
+    hosts_found: u32,
+    outcome: crate::db::SweepOutcome,
+    /// See [`Swept`].
+    retried: u32,
+    recovered: u32,
+}
+
+async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
     let db = &ctx.db;
     let Swept {
         cidr,
         own_mac,
         mut hosts,
         snapshot,
+        retried,
+        recovered,
     } = match &ctx.source {
         Source::Arp => arp_sweep(ctx).await?,
         #[cfg(feature = "fake-network")]
         Source::Fake(fake) => {
-            let found = fake.sweep();
+            let found = fake.sweep(&db.online_hosts().await?);
             {
                 let mut s = ctx.status.write().unwrap();
                 s.interface = Some("fake0".into());
@@ -510,6 +534,8 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
                 own_mac: found.own_mac,
                 hosts: found.hosts,
                 snapshot: poll_router(ctx).await,
+                retried: found.retried,
+                recovered: found.recovered,
             }
         }
     };
@@ -599,7 +625,12 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<(u32, crate::db::SweepOut
             tracing::warn!("cannot apply the router's data: {err:#}");
         }
     }
-    Ok((hosts.len() as u32, outcome))
+    Ok(Recorded {
+        hosts_found: hosts.len() as u32,
+        outcome,
+        retried,
+        recovered,
+    })
 }
 
 /// Sweeps the configured interface with ARP, polling the router meanwhile.
@@ -623,13 +654,18 @@ async fn arp_sweep(ctx: &Ctx) -> anyhow::Result<Swept> {
     let cidr = target.cidr;
     let own_mac = target.mac.to_string().to_ascii_lowercase();
     let listener = listener(ctx, target).await?;
+    let opts = arp::SweepOptions {
+        expected: expected_hosts(&ctx.db.online_hosts().await?, cidr),
+        ..Default::default()
+    };
     // The router is asked while the ARP sweep runs.
     let (found, snapshot) = tokio::join!(
-        tokio::task::spawn_blocking(move || listener.sweep(&arp::SweepOptions::default())),
+        tokio::task::spawn_blocking(move || listener.sweep(&opts)),
         poll_router(ctx),
     );
     let found = found??;
     let hosts = found
+        .hosts
         .into_iter()
         .flat_map(|(mac, ips)| {
             let mac = mac.to_string().to_ascii_lowercase();
@@ -644,7 +680,24 @@ async fn arp_sweep(ctx: &Ctx) -> anyhow::Result<Swept> {
         own_mac,
         hosts,
         snapshot,
+        retried: found.retried,
+        recovered: found.recovered,
     })
+}
+
+/// The stored hosts the sweep can ask again: a MAC and an address in the
+/// subnet.
+fn expected_hosts(
+    online: &[(String, String)],
+    cidr: Ipv4Network,
+) -> Vec<(pnet_datalink::MacAddr, std::net::Ipv4Addr)> {
+    online
+        .iter()
+        .filter_map(|(mac, ip)| {
+            let ip: std::net::Ipv4Addr = ip.parse().ok()?;
+            net::is_host(cidr, ip).then_some((mac.parse().ok()?, ip))
+        })
+        .collect()
 }
 
 /// Records a router poll: names, static IP flags, links and details.
