@@ -79,6 +79,7 @@ async fn scenario() {
         watched_devices: true,
         dhcp_servers: true,
         ip_changes: true,
+        open_ports: true,
     })
     .await
     .unwrap();

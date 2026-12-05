@@ -40,6 +40,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
   const [passive, setPassive] = useState(settings.passive_presence_enabled);
   const [disabledProbes, setDisabledProbes] = useState(settings.disabled_probes);
+  const [refreshHours, setRefreshHours] = useState(String(settings.probe_refresh_hours));
   const [localDomains, setLocalDomains] = useState(settings.local_domains.join(" "));
 
   const submit = handled(async (e: FormEvent) => {
@@ -54,6 +55,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       dhcp_enabled: dhcp,
       passive_presence_enabled: passive,
       disabled_probes: disabledProbes,
+      probe_refresh_hours: Number(refreshHours),
       local_domains: localDomains.split(/[\s,]+/).filter(Boolean),
     });
     onDone();
@@ -143,7 +145,12 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           home.arpa, fritz.box and other common ones, and this server's DNS search domains, are removed anyway.
         </p>
       </div>
-      <ProbeSettings disabled={disabledProbes} onChange={setDisabledProbes} />
+      <ProbeSettings
+        disabled={disabledProbes}
+        onChange={setDisabledProbes}
+        refreshHours={refreshHours}
+        onRefreshHoursChange={setRefreshHours}
+      />
       {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
@@ -200,7 +207,17 @@ function SystemStatus() {
   );
 }
 
-function ProbeSettings({ disabled, onChange }: { disabled: string[]; onChange: (disabled: string[]) => void }) {
+function ProbeSettings({
+  disabled,
+  onChange,
+  refreshHours,
+  onRefreshHoursChange,
+}: {
+  disabled: string[];
+  onChange: (disabled: string[]) => void;
+  refreshHours: string;
+  onRefreshHoursChange: (hours: string) => void;
+}) {
   const { data: probes } = useProbes();
   if (!probes?.length) return null;
   const toggle = (name: string, on: boolean) => onChange(on ? disabled.filter((n) => n !== name) : [...disabled, name]);
@@ -208,7 +225,8 @@ function ProbeSettings({ disabled, onChange }: { disabled: string[]; onChange: (
     <fieldset className="space-y-3">
       <legend className="text-sm font-medium">Active probes</legend>
       <p className="-mt-1 text-xs text-muted-foreground">
-        Ask each device directly what it is: once when it is first seen, and when you press Rescan. One device at a time.
+        Ask each device directly what it is: when it is first seen, again every few hours (below), and when you press Rescan.
+        One device at a time.
       </p>
       {probes.map((p) => {
         const unavailable = p.readiness === "unavailable";
@@ -233,6 +251,23 @@ function ProbeSettings({ disabled, onChange }: { disabled: string[]; onChange: (
           </label>
         );
       })}
+      <div className="space-y-1.5">
+        <Label htmlFor="probe-refresh">Probe online devices again every (hours)</Label>
+        <Input
+          id="probe-refresh"
+          type="number"
+          min={0}
+          max={8760}
+          step={1}
+          required
+          value={refreshHours}
+          onChange={(e) => onRefreshHoursChange(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          So that changes show: ports that opened or closed are recorded as events, and new open ports can be alerted on. 0
+          probes a device only when it is first seen and on Rescan.
+        </p>
+      </div>
     </fieldset>
   );
 }

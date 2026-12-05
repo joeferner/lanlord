@@ -69,6 +69,45 @@ pub struct OpenPort {
     pub product: Option<String>,
 }
 
+impl OpenPort {
+    /// `22/tcp (ssh, OpenSSH 9.6)`, `8080/tcp`.
+    pub fn describe(&self) -> String {
+        let about: Vec<&str> = [self.service.as_deref(), self.product.as_deref()]
+            .into_iter()
+            .flatten()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .collect();
+        if about.is_empty() {
+            format!("{}/{}", self.port, self.protocol)
+        } else {
+            format!("{}/{} ({})", self.port, self.protocol, about.join(", "))
+        }
+    }
+
+    fn same_port(&self, other: &OpenPort) -> bool {
+        self.port == other.port && self.protocol == other.protocol
+    }
+}
+
+/// The ports open in `after` and not in `before` (`port_opened`), then those
+/// open in `before` and not in `after` (`port_closed`). Ports are compared by
+/// number and protocol: a new product version on the same port is no change.
+fn port_changes<'a>(
+    before: &'a [OpenPort],
+    after: &'a [OpenPort],
+) -> Vec<(&'static str, &'a OpenPort)> {
+    let opened = after
+        .iter()
+        .filter(|a| !before.iter().any(|b| b.same_port(a)))
+        .map(|p| ("port_opened", p));
+    let closed = before
+        .iter()
+        .filter(|b| !after.iter().any(|a| a.same_port(b)))
+        .map(|p| ("port_closed", p));
+    opened.chain(closed).collect()
+}
+
 /// The latest run of one probe against a device.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct ProbeResult {
@@ -128,6 +167,12 @@ impl Db {
     /// Stores a probe run, replacing the previous run of the same probe. A
     /// failed run keeps the previous run's output and fields, so one timeout
     /// does not lose what an earlier run found.
+    ///
+    /// A run that worked is compared with the last one that worked: each
+    /// port open now and not then is recorded as a `port_opened` event, each
+    /// one open then and not now as `port_closed`. The first run that works
+    /// only sets what later runs are compared with. Returns how many ports
+    /// opened or closed.
     pub async fn record_probe_result(
         &self,
         device_id: i64,
@@ -135,10 +180,40 @@ impl Db {
         ip: &str,
         result: &Result<(String, ProbeFields), String>,
         at: DateTime<Utc>,
-    ) -> sqlx::Result<()> {
+    ) -> sqlx::Result<usize> {
         with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            let mut changes = 0;
             match result {
                 Ok((raw, fields)) => {
+                    let before: Option<Option<String>> = sqlx::query_scalar(
+                        "SELECT fields FROM probe_results WHERE device_id = $1 AND probe = $2",
+                    )
+                    .bind(device_id)
+                    .bind(probe)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                    let before = before.flatten().and_then(|f| {
+                        serde_json::from_str::<ProbeFields>(&f)
+                            .inspect_err(|err| tracing::warn!(probe, "unreadable probe fields: {err}"))
+                            .ok()
+                    });
+                    if let Some(before) = before {
+                        for (kind, port) in port_changes(&before.ports, &fields.ports) {
+                            sqlx::query(
+                                "INSERT INTO device_events (device_id, kind, at, ip, detail) \
+                                 VALUES ($1, $2, $3, $4, $5)",
+                            )
+                            .bind(device_id)
+                            .bind(kind)
+                            .bind(at)
+                            .bind(ip)
+                            .bind(super::text(&port.describe()).as_ref())
+                            .execute(&mut *tx)
+                            .await?;
+                            changes += 1;
+                        }
+                    }
                     let raw = super::text(truncate(raw, MAX_RAW));
                     let fields = serde_json::to_string(fields).expect("probe fields serialize");
                     sqlx::query(
@@ -153,7 +228,7 @@ impl Db {
                     .bind(at)
                     .bind(raw.as_ref())
                     .bind(fields)
-                    .execute(p)
+                    .execute(&mut *tx)
                     .await?;
                 }
                 Err(err) => {
@@ -168,11 +243,12 @@ impl Db {
                     .bind(ip)
                     .bind(at)
                     .bind(super::text(err).as_ref())
-                    .execute(p)
+                    .execute(&mut *tx)
                     .await?;
                 }
             }
-            Ok::<_, sqlx::Error>(())
+            tx.commit().await?;
+            Ok::<_, sqlx::Error>(changes)
         })
     }
 
@@ -259,13 +335,22 @@ impl Db {
         self.refresh_auto_names(Some(device_id)).await.map(|_| ())
     }
 
-    /// The probes that have a result (failed or not) for the device.
-    pub async fn probes_run(&self, device_id: i64) -> sqlx::Result<Vec<String>> {
+    /// The probes that have a result (failed or not) for the device, from
+    /// `since` or later if given.
+    pub async fn probes_run(
+        &self,
+        device_id: i64,
+        since: Option<DateTime<Utc>>,
+    ) -> sqlx::Result<Vec<String>> {
         with_pool!(self, p => {
-            sqlx::query_scalar("SELECT probe FROM probe_results WHERE device_id = $1 ORDER BY probe")
-                .bind(device_id)
-                .fetch_all(p)
-                .await
+            sqlx::query_scalar(
+                "SELECT probe FROM probe_results WHERE device_id = $1 \
+                 AND ($2 IS NULL OR ran_at >= $2) ORDER BY probe",
+            )
+            .bind(device_id)
+            .bind(since)
+            .fetch_all(p)
+            .await
         })
     }
 
@@ -291,6 +376,36 @@ impl Db {
         Ok(online
             .into_iter()
             .filter(|&id| probes.iter().any(|p| !done.contains(&(id, p.to_string()))))
+            .collect())
+    }
+
+    /// Online devices with an address whose latest run (failed or not) of
+    /// at least one of `probes` is from before `before`, the longest
+    /// waiting first.
+    pub async fn devices_with_stale_probes(
+        &self,
+        probes: &[&str],
+        before: DateTime<Utc>,
+    ) -> sqlx::Result<Vec<i64>> {
+        if probes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<(i64, String, DateTime<Utc>)> = with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT r.device_id, r.probe, r.ran_at FROM probe_results r \
+                 JOIN devices d ON d.id = r.device_id \
+                 WHERE d.online AND d.ip IS NOT NULL AND r.ran_at < $1 \
+                 ORDER BY r.ran_at, r.device_id",
+            )
+            .bind(before)
+            .fetch_all(p)
+            .await?
+        });
+        let mut seen = std::collections::HashSet::new();
+        Ok(rows
+            .into_iter()
+            .filter(|(id, probe, _)| probes.contains(&probe.as_str()) && seen.insert(*id))
+            .map(|(id, _, _)| id)
             .collect())
     }
 
@@ -350,6 +465,53 @@ mod tests {
         assert_eq!(truncate("abc", 5), "abc");
         assert_eq!(truncate("abc", 2), "ab");
         assert_eq!(truncate("aé", 2), "a");
+    }
+
+    fn port(port: u16, service: Option<&str>, product: Option<&str>) -> OpenPort {
+        OpenPort {
+            port,
+            protocol: "tcp".into(),
+            service: service.map(Into::into),
+            product: product.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn describes_ports() {
+        assert_eq!(port(8080, None, None).describe(), "8080/tcp");
+        assert_eq!(port(22, Some("ssh"), None).describe(), "22/tcp (ssh)");
+        assert_eq!(
+            port(22, Some("ssh"), Some("OpenSSH 9.6")).describe(),
+            "22/tcp (ssh, OpenSSH 9.6)"
+        );
+    }
+
+    #[test]
+    fn port_changes_compare_number_and_protocol() {
+        let before = [
+            port(22, Some("ssh"), Some("OpenSSH 9.6")),
+            port(23, Some("telnet"), None),
+        ];
+        let mut udp = port(23, None, None);
+        udp.protocol = "udp".into();
+        let after = [
+            port(22, Some("ssh"), Some("OpenSSH 9.7")),
+            udp.clone(),
+            port(8080, None, None),
+        ];
+        let changes: Vec<(&str, String)> = port_changes(&before, &after)
+            .into_iter()
+            .map(|(k, p)| (k, p.describe()))
+            .collect();
+        assert_eq!(
+            changes,
+            [
+                ("port_opened", "23/udp".to_string()),
+                ("port_opened", "8080/tcp".to_string()),
+                ("port_closed", "23/tcp (telnet)".to_string()),
+            ]
+        );
+        assert!(port_changes(&before, &before).is_empty());
     }
 
     #[test]

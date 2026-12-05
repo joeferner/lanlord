@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
-import { ArrowRightLeft, Merge, ShieldAlert, Sparkles, Wifi, WifiOff, type LucideIcon } from "lucide-react";
+import { ArrowRightLeft, DoorClosed, DoorOpen, Merge, ShieldAlert, Sparkles, Wifi, WifiOff, type LucideIcon } from "lucide-react";
 import type { DeviceEvent, EventKind } from "@/api/client";
 import { dayLabel, fullDate, timeOfDay } from "@/format";
 import { cn } from "@/lib/utils";
@@ -12,10 +12,22 @@ const look: Record<EventKind, { icon: LucideIcon; className: string }> = {
   ip_change: { icon: ArrowRightLeft, className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
   merged: { icon: Merge, className: "bg-sky-500/10 text-sky-600 dark:text-sky-400" },
   dhcp_server: { icon: ShieldAlert, className: "bg-destructive/10 text-destructive" },
+  port_opened: { icon: DoorOpen, className: "bg-amber-500/10 text-amber-600 dark:text-amber-400" },
+  port_closed: { icon: DoorClosed, className: "bg-muted text-muted-foreground" },
 };
 
 function describe(e: DeviceEvent): ReactNode {
   const ip = (v: string | null | undefined) => <span className="font-mono text-xs">{v ?? "?"}</span>;
+  // `22/tcp (ssh, OpenSSH 9.6)`: the port in mono, the service as text.
+  const port = (v: string | null | undefined) => {
+    const [num, ...about] = (v ?? "?").split(" ");
+    return (
+      <>
+        <span className="font-mono text-xs">{num}</span>
+        {about.length > 0 && <> {about.join(" ")}</>}
+      </>
+    );
+  };
   switch (e.kind) {
     case "new":
       return <>joined the network{e.ip && <> at {ip(e.ip)}</>}</>;
@@ -38,6 +50,10 @@ function describe(e: DeviceEvent): ReactNode {
           {e.detail && <> ({e.detail})</>}
         </>
       );
+    case "port_opened":
+      return <>opened port {port(e.detail)}</>;
+    case "port_closed":
+      return <>closed port {port(e.detail)}</>;
   }
 }
 

@@ -14,10 +14,10 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use lanlord::{
-    alerts::{Alerter, DhcpServerAlert, Dispatcher, IpChangeWatch},
+    alerts::{Alerter, DhcpServerAlert, Dispatcher, EventWatch},
     api::AppState,
     auth::Auth,
-    db::{AlertChannelFields, Db, DeviceChanges, NewDevice, SeenHost},
+    db::{AlertChannelFields, Db, DeviceChanges, NewDevice, OpenPort, ProbeFields, SeenHost},
     device_type::DeviceType,
     live::Live,
     metrics::Metrics,
@@ -105,6 +105,7 @@ fn ntfy(url: &str) -> AlertChannelFields {
         watched_devices: false,
         dhcp_servers: false,
         ip_changes: false,
+        open_ports: false,
     }
 }
 
@@ -120,6 +121,7 @@ fn gotify(url: &str) -> AlertChannelFields {
         watched_devices: true,
         dhcp_servers: true,
         ip_changes: true,
+        open_ports: true,
     }
 }
 
@@ -280,7 +282,7 @@ async fn static_ip_change_alert() {
     c.static_ip_source = Some("user".into());
     db.update_device(nas_id, c).await.unwrap();
 
-    let mut watch = IpChangeWatch::default();
+    let mut watch = EventWatch::default();
     d.ip_changes(&mut watch, Utc::now()).await.unwrap();
 
     // Both move; only the NAS has a static IP.
@@ -311,6 +313,89 @@ async fn static_ip_change_alert() {
     }
     d.ip_changes(&mut watch, Utc::now()).await.unwrap();
     assert!(server.take().is_empty());
+}
+
+#[tokio::test]
+async fn new_open_port_alert() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    let nas = "00:03:93:00:00:05";
+    let out = db
+        .apply_sweep(&[host(nas, "10.0.0.5")], Utc::now(), 3)
+        .await
+        .unwrap();
+    let id = out.new_device_ids[0];
+    let dev = db.get_device(id).await.unwrap().unwrap();
+    let mut c = DeviceChanges::from(&dev);
+    c.name = Some("NAS".into());
+    c.name_source = Some("user".into());
+    db.update_device(id, c).await.unwrap();
+    let ports = |list: &[(u16, &str)]| -> Result<(String, ProbeFields), String> {
+        Ok((
+            String::new(),
+            ProbeFields {
+                ports: list
+                    .iter()
+                    .map(|(port, service)| OpenPort {
+                        port: *port,
+                        protocol: "tcp".into(),
+                        service: Some(service.to_string()),
+                        product: None,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+        ))
+    };
+    let record = |result: Result<(String, ProbeFields), String>| {
+        let db = db.clone();
+        async move {
+            db.record_probe_result(id, "nmap", "10.0.0.5", &result, Utc::now())
+                .await
+                .unwrap();
+        }
+    };
+
+    // A port that opened before lanlord started is not sent.
+    record(ports(&[(22, "ssh")])).await;
+    record(ports(&[(22, "ssh"), (80, "http")])).await;
+    let mut watch = EventWatch::default();
+    d.open_ports(&mut watch, Utc::now()).await.unwrap();
+    assert!(server.take().is_empty());
+
+    record(ports(&[
+        (22, "ssh"),
+        (80, "http"),
+        (445, "microsoft-ds"),
+        (8080, "http-proxy"),
+    ]))
+    .await;
+    d.open_ports(&mut watch, Utc::now()).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1, "only the channel that takes open ports");
+    assert_eq!(got[0].path, "/gotify/message");
+    assert_eq!(got[0].body["title"], "NAS: 2 new open ports");
+    let message = got[0].body["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("445/tcp (microsoft-ds)\n8080/tcp (http-proxy)\n"),
+        "{message}"
+    );
+    assert!(message.contains("IP: 10.0.0.5"), "{message}");
+
+    // Sent once; closed ports are not alerted on.
+    d.open_ports(&mut watch, Utc::now()).await.unwrap();
+    record(ports(&[(22, "ssh")])).await;
+    d.open_ports(&mut watch, Utc::now()).await.unwrap();
+    assert!(server.take().is_empty());
+
+    record(ports(&[(22, "ssh"), (80, "http")])).await;
+    d.open_ports(&mut watch, Utc::now()).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["title"], "NAS: new open port 80/tcp (http)");
 }
 
 #[tokio::test]

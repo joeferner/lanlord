@@ -22,6 +22,13 @@ pub enum EventKind {
     /// It answered DHCP as a server that is not trusted; `ip` is the
     /// server's address, `detail` what it did.
     DhcpServer,
+    /// A probe found a port open that its previous run did not; `ip` is the
+    /// address probed, `detail` the port and its service (`22/tcp (ssh,
+    /// OpenSSH 9.6)`).
+    PortOpened,
+    /// A port that a probe's previous run found open is no longer open;
+    /// `detail` as for `port_opened`.
+    PortClosed,
 }
 
 impl EventKind {
@@ -33,6 +40,8 @@ impl EventKind {
             Self::IpChange => "ip_change",
             Self::Merged => "merged",
             Self::DhcpServer => "dhcp_server",
+            Self::PortOpened => "port_opened",
+            Self::PortClosed => "port_closed",
         }
     }
 
@@ -44,6 +53,8 @@ impl EventKind {
             "ip_change" => Self::IpChange,
             "merged" => Self::Merged,
             "dhcp_server" => Self::DhcpServer,
+            "port_opened" => Self::PortOpened,
+            "port_closed" => Self::PortClosed,
             _ => return None,
         })
     }
@@ -62,7 +73,9 @@ pub struct DeviceEvent {
     pub ip: Option<String>,
     /// Only for `ip_change`.
     pub previous_ip: Option<String>,
-    /// Only for `merged`: the name and MACs of the device merged into this one.
+    /// For `merged`: the name and MACs of the device merged into this one;
+    /// for `dhcp_server`: what it did; for `port_opened` and `port_closed`:
+    /// the port and its service.
     pub detail: Option<String>,
 }
 
@@ -75,6 +88,17 @@ pub struct StaticIpChange {
     pub at: DateTime<Utc>,
     pub ip: String,
     pub previous_ip: String,
+}
+
+/// A `port_opened` event.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct PortOpened {
+    /// The event's ID.
+    pub id: i64,
+    pub device_id: i64,
+    pub at: DateTime<Utc>,
+    /// The port and its service, e.g. `22/tcp (ssh)`.
+    pub detail: String,
 }
 
 #[derive(sqlx::FromRow)]
@@ -186,6 +210,20 @@ impl Db {
                  WHERE e.kind = 'ip_change' AND e.at >= $1 AND d.static_ip \
                  AND e.ip IS NOT NULL AND e.previous_ip IS NOT NULL \
                  ORDER BY e.at, e.id",
+            )
+            .bind(since)
+            .fetch_all(p)
+            .await
+        })
+    }
+
+    /// Ports found newly open at or after `since`, oldest first.
+    pub async fn ports_opened_since(&self, since: DateTime<Utc>) -> sqlx::Result<Vec<PortOpened>> {
+        with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT id, device_id, at, detail FROM device_events \
+                 WHERE kind = 'port_opened' AND at >= $1 AND detail IS NOT NULL \
+                 ORDER BY at, id",
             )
             .bind(since)
             .fetch_all(p)

@@ -15,7 +15,7 @@ use axum::{
     http::{Request, StatusCode},
     routing::get,
 };
-use chrono::Utc;
+use chrono::{Timelike, Utc};
 use futures_util::future::BoxFuture;
 use http_body_util::BodyExt;
 use serde_json::Value;
@@ -438,6 +438,177 @@ async fn a_probe_turned_on_later_runs_after_the_next_sweep() {
     // Done once: later sweeps queue nothing.
     prober.queue_unprobed(&db).await;
     assert_eq!(prober.queue_depth(), 0);
+}
+
+#[tokio::test]
+async fn old_results_are_probed_again() {
+    let db = db().await;
+    let probe = FakeProbe::new(None);
+    let prober = start(&db, &probe, &Metrics::new());
+    let ids = sweep(
+        &db,
+        &[
+            ("aa:00:00:00:0b:01", "192.168.1.111"),
+            ("aa:00:00:00:0b:02", "192.168.1.112"),
+        ],
+    )
+    .await;
+    let [old, recent] = ids[..] else {
+        unreachable!()
+    };
+    let now = Utc::now();
+    let ok = Ok((String::new(), ProbeFields::default()));
+    db.record_probe_result(
+        old,
+        "fake",
+        "192.168.1.111",
+        &ok,
+        now - chrono::Duration::hours(25),
+    )
+    .await
+    .unwrap();
+    db.record_probe_result(
+        recent,
+        "fake",
+        "192.168.1.112",
+        &ok,
+        now - chrono::Duration::hours(23),
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.settings().await.unwrap().probe_refresh_hours, 24);
+
+    // Only the result older than a day is due.
+    prober.queue_unprobed(&db).await;
+    let p = probe.clone();
+    wait_until("the old result was refreshed", move || p.calls() == [old]).await;
+    wait_idle(&prober, &ids).await;
+    prober.queue_unprobed(&db).await;
+    assert_eq!(prober.queue_depth(), 0, "fresh now");
+
+    // 0: never again.
+    let mut settings = db.settings().await.unwrap();
+    settings.probe_refresh_hours = 0;
+    db.save_settings(&settings).await.unwrap();
+    db.record_probe_result(
+        old,
+        "fake",
+        "192.168.1.111",
+        &ok,
+        now - chrono::Duration::days(400),
+    )
+    .await
+    .unwrap();
+    prober.queue_unprobed(&db).await;
+    wait_idle(&prober, &ids).await;
+    assert_eq!(probe.calls(), [old]);
+}
+
+#[tokio::test]
+async fn refreshes_wait_behind_new_devices() {
+    let db = db().await;
+    let gate = Arc::new(Semaphore::new(0));
+    let probe = FakeProbe::new(Some(gate.clone()));
+    let prober = start(&db, &probe, &Metrics::new());
+    let ids = sweep(
+        &db,
+        &[
+            ("aa:00:00:00:0c:01", "192.168.1.121"),
+            ("aa:00:00:00:0c:02", "192.168.1.122"),
+            ("aa:00:00:00:0c:03", "192.168.1.123"),
+        ],
+    )
+    .await;
+    let [a, b, c] = ids[..] else { unreachable!() };
+    prober.refresh(&[a, b]);
+    let p = prober.clone();
+    wait_until("a is running", move || p.state(a) == ProbeState::Running).await;
+    prober.new_devices(&[c]);
+    gate.add_permits(3);
+    let p = probe.clone();
+    wait_until("all probed", move || p.calls().len() == 3).await;
+    assert_eq!(probe.calls(), [a, c, b]);
+}
+
+#[tokio::test]
+async fn port_changes_are_events() {
+    let db = db().await;
+    let ids = sweep(&db, &[("aa:00:00:00:0d:01", "192.168.1.131")]).await;
+    let id = ids[0];
+    let ports = |list: &[(u16, Option<&str>)]| -> Result<(String, ProbeFields), String> {
+        Ok((
+            String::new(),
+            ProbeFields {
+                ports: list
+                    .iter()
+                    .map(|(port, service)| OpenPort {
+                        port: *port,
+                        protocol: "tcp".into(),
+                        service: service.map(Into::into),
+                        product: None,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+        ))
+    };
+    // Whole seconds: Postgres keeps microseconds.
+    let t0 = (Utc::now() - chrono::Duration::hours(1))
+        .with_nanosecond(0)
+        .unwrap();
+    let at = |m: i64| t0 + chrono::Duration::minutes(m);
+    let record = |result: Result<(String, ProbeFields), String>, m: i64| {
+        let db = db.clone();
+        async move {
+            db.record_probe_result(id, "nmap", "192.168.1.131", &result, at(m))
+                .await
+                .unwrap()
+        }
+    };
+    let events = || async {
+        let mut events: Vec<(String, String)> = db
+            .list_events(&lanlord::db::EventFilter {
+                device_id: Some(id),
+                limit: 100,
+                ..Default::default()
+            })
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    lanlord::db::EventKind::PortOpened | lanlord::db::EventKind::PortClosed
+                )
+            })
+            .map(|e| (format!("{:?}", e.kind), e.detail.unwrap_or_default()))
+            .collect();
+        events.reverse();
+        events
+    };
+
+    // The first run is what later runs are compared with.
+    assert_eq!(record(ports(&[(22, Some("ssh"))]), 0).await, 0);
+    // A failed run changes nothing, and the next is compared with the last
+    // one that worked.
+    assert_eq!(record(Err("host seems down".into()), 1).await, 0);
+    assert_eq!(
+        record(ports(&[(22, Some("ssh")), (80, Some("http"))]), 2).await,
+        1
+    );
+    assert_eq!(record(ports(&[(80, Some("http"))]), 3).await, 1);
+    // Same ports: nothing.
+    assert_eq!(record(ports(&[(80, Some("http"))]), 4).await, 0);
+    assert_eq!(
+        events().await,
+        [
+            ("PortOpened".to_string(), "80/tcp (http)".to_string()),
+            ("PortClosed".to_string(), "22/tcp (ssh)".to_string()),
+        ]
+    );
+    let opened = db.ports_opened_since(t0).await.unwrap();
+    assert_eq!(opened.len(), 1);
+    assert_eq!((opened[0].device_id, opened[0].at), (id, at(2)));
 }
 
 const DESCRIPTION: &str = r#"<?xml version="1.0"?>

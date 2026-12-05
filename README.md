@@ -9,7 +9,7 @@ optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
 > name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. It sends
-> new-device, up/down and static IP change alerts (ntfy, Gotify), reads names and reservations from TP-Link Deco
+> new-device, up/down, static IP change and new open port alerts (ntfy, Gotify), reads names and reservations from TP-Link Deco
 > routers, and learns names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
 > [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
@@ -321,9 +321,13 @@ the sweep first sees it, and again when you press **Rescan** on its page (`POST 
 After each sweep, online devices that a probe has never run against (devices from before probing existed, or from
 before a probe was added) are queued too, for only the probes they are missing; a failed run counts, so they are not
 retried every sweep.
+Online devices are also probed again once their results are older than `probe_refresh_hours` (Settings: "Probe online
+devices again every", default 24; 0 turns this off), behind everything else in the queue, so that what changed shows.
 Rescans go ahead of newly found devices and also read the device's UPnP descriptions again, whether or not they are
 due. The device page shows the latest result of each probe with its raw output; a failed run keeps what the run
-before found. `lanlord_probe_queue_depth` shows how many devices are waiting. Probes are off when scanning is
+before found. When a run finds ports open that the last run that worked did not, or no longer finds ports it did, each
+is recorded as a **port opened** or **port closed** event (the first run only sets what later runs are compared with).
+A new version of the service on the same port is no change. `lanlord_probe_queue_depth` shows how many devices are waiting. Probes are off when scanning is
 (`scan.enabled = false`). Settings turns each probe on and off (`disabled_probes`); nmap is off by default, the others
 on. A probe turned on later runs on every online device after the next sweep. With all of them off, Rescan
 only rereads UPnP descriptions. Settings also shows a probe that cannot run here, and why (nmap not installed, or turned
@@ -389,8 +393,8 @@ OS, and Settings says so.
 
 nmap is **off by default**: port scans are what intrusion detection systems (including the ones built into some
 routers) look for, some devices log them, and scanning a whole network takes a while. Turn it on in Settings
-("Active probes"); after the next sweep it scans every online device, one at a time. `nmap.enabled = false` removes it
-for good.
+("Active probes"); after the next sweep it scans every online device, one at a time, and again every
+`probe_refresh_hours`. `nmap.enabled = false` removes it for good.
 
 ### Connected to
 
@@ -505,6 +509,10 @@ changed** alert, sent to channels that take "Static IP devices changing address"
 another device took. Several changes between checks (every 30 seconds) are one alert from the first address to the
 last, and a device that is back where it was gets none. Devices without Static IP change addresses all the time under
 DHCP, so they get no alert; their IP changes are still on the Events page.
+
+When a probe (nmap) finds ports newly open on a device, channels that take "New open ports" get one alert per device
+listing them, such as **NAS: new open port 8080/tcp (http-proxy)**. Closed ports are on the Events page but not alerted
+on. Ports are compared with the device's previous scan, so this needs nmap turned on and `probe_refresh_hours` above 0.
 
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>

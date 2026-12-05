@@ -76,6 +76,8 @@ pub struct UpdateSettings {
     /// Replaces the list of probes that are turned off.
     #[schema(example = json!(["nmap"]))]
     disabled_probes: Option<Vec<String>>,
+    #[schema(minimum = 0, maximum = 8760)]
+    probe_refresh_hours: Option<u32>,
     /// Replaces the list of domains removed from automatic device names.
     /// Written as `ferner.home`, `.ferner.home` or `*.ferner.home`; any case.
     #[schema(example = json!(["ferner.home"]))]
@@ -151,6 +153,9 @@ async fn update_settings(
         v.sort();
         v.dedup();
         settings.disabled_probes = v;
+    }
+    if let Some(v) = req.probe_refresh_hours {
+        settings.probe_refresh_hours = v;
     }
     let old_domains = settings.local_domains.clone();
     if let Some(v) = req.local_domains {
