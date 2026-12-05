@@ -32,6 +32,28 @@ test("the events feed follows the network as it changes", async ({ page, network
   await expect(speaker.filter({ hasText: "came online at 192.168.1.11" })).toBeVisible();
 });
 
+test("a device that sleeps through broadcasts stays online", async ({ page, network, request }) => {
+  const asleep = { mac: SPEAKER, ip: "192.168.1.10", misses_broadcasts: true };
+  const stranger = { mac: "aa:00:00:00:00:20", ip: "192.168.1.20", misses_broadcasts: true };
+  await network.sweepWith({ hosts: [ROUTER, { mac: SPEAKER, ip: "192.168.1.10" }] });
+  await page.goto("/events");
+
+  // Asked again by unicast after missing the broadcasts: never a miss, however many sweeps.
+  await network.set({ hosts: [ROUTER, asleep, stranger] });
+  for (let i = 0; i < 4; i++) await network.sweep();
+  const devices = (await (await request.get("/api/v1/devices")).json()) as { macs: string[]; online: boolean }[];
+  expect(devices.find((d) => d.macs.includes(SPEAKER))?.online).toBe(true);
+  // Only devices that were online are asked: one never seen is not found this way.
+  expect(devices.find((d) => d.macs.includes(stranger.mac))).toBeUndefined();
+  const metrics = await (await request.get("/metrics")).text();
+  expect(metrics).toContain("lanlord_scan_unicast_recovered_total 4");
+
+  // Asked at the address it had: after moving, it misses sweeps and goes offline (3 by default).
+  await network.set({ hosts: [ROUTER, { ...asleep, ip: "192.168.1.11" }] });
+  for (let i = 0; i < 3; i++) await network.sweep();
+  await expect(page.getByRole("listitem").filter({ hasText: "went offline" })).toBeVisible();
+});
+
 test("a sweep that finds only this machine is not a miss", async ({ page, network, request }) => {
   await network.sweepWith({ hosts: [ROUTER, { mac: SPEAKER, ip: "192.168.1.10" }] });
   await page.goto("/");

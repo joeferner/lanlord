@@ -94,6 +94,8 @@ struct Inner {
     hosts_found: Gauge,
     last_success: Gauge<f64, AtomicU64>,
     new_devices: Counter,
+    sweep_retried: Counter,
+    sweep_recovered: Counter,
     presence_changes: Family<ChangeLabels, Counter>,
     devices: Family<DeviceLabels, Gauge>,
     alerts: Family<AlertLabels, Counter>,
@@ -125,6 +127,8 @@ impl Metrics {
         let hosts_found = Gauge::default();
         let last_success = Gauge::<f64, AtomicU64>::default();
         let new_devices = Counter::default();
+        let sweep_retried = Counter::default();
+        let sweep_recovered = Counter::default();
         let presence_changes = Family::<ChangeLabels, Counter>::default();
         let devices = Family::<DeviceLabels, Gauge>::default();
         let alerts = Family::<AlertLabels, Counter>::default();
@@ -163,6 +167,17 @@ impl Metrics {
             "new_devices",
             "Devices discovered, by sweeps or between them",
             new_devices.clone(),
+        );
+        registry.register(
+            "scan_unicast_retries",
+            "Online devices that did not answer a sweep's broadcast requests and were asked again \
+             with requests sent to their own MAC",
+            sweep_retried.clone(),
+        );
+        registry.register(
+            "scan_unicast_recovered",
+            "Devices asked again by unicast that answered, so the sweep did not count them as missed",
+            sweep_recovered.clone(),
         );
         registry.register(
             "presence_changes",
@@ -234,6 +249,8 @@ impl Metrics {
                 hosts_found,
                 last_success,
                 new_devices,
+                sweep_retried,
+                sweep_recovered,
                 presence_changes,
                 devices,
                 alerts,
@@ -261,6 +278,8 @@ impl Metrics {
                 m.last_success
                     .set(chrono::Utc::now().timestamp_millis() as f64 / 1000.0);
                 m.new_devices.inc_by(c.new_devices.into());
+                m.sweep_retried.inc_by(c.retried.into());
+                m.sweep_recovered.inc_by(c.recovered.into());
                 m.presence_changes
                     .get_or_create(&ChangeLabels { change: "online" })
                     .inc_by(c.came_online.into());
@@ -373,6 +392,10 @@ pub struct SweepCounts {
     pub new_devices: u32,
     pub came_online: u32,
     pub went_offline: u32,
+    /// Online devices that missed the broadcasts and were asked by unicast.
+    pub retried: u32,
+    /// Of those, how many answered.
+    pub recovered: u32,
 }
 
 #[cfg(test)]
@@ -390,6 +413,8 @@ mod tests {
                 new_devices: 2,
                 came_online: 3,
                 went_offline: 1,
+                retried: 4,
+                recovered: 3,
             }),
         );
         metrics.record_sweep(0.1, None);
@@ -402,6 +427,8 @@ mod tests {
             r#"lanlord_scans_total{result="error"} 1"#,
             "lanlord_scan_hosts_found 44",
             "lanlord_new_devices_total 2",
+            "lanlord_scan_unicast_retries_total 4",
+            "lanlord_scan_unicast_recovered_total 3",
             r#"lanlord_presence_changes_total{change="online"} 3"#,
             r#"lanlord_presence_changes_total{change="offline"} 1"#,
             "lanlord_scan_duration_seconds_count 2",

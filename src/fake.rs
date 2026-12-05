@@ -87,6 +87,11 @@ impl Default for FakeState {
 pub struct FakeHost {
     pub mac: String,
     pub ip: Ipv4Addr,
+    /// It sleeps through broadcasts (a Wi-Fi device in power save): it
+    /// answers only the requests sent to its own MAC, which a sweep sends
+    /// to devices that were online and did not answer the broadcasts.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub misses_broadcasts: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -158,6 +163,10 @@ pub struct FakeSweep {
     pub own_mac: String,
     /// This machine and the hosts in the subnet.
     pub hosts: Vec<SeenHost>,
+    /// As for a real sweep: hosts that missed the broadcasts and were
+    /// asked again, and how many of them answered.
+    pub retried: u32,
+    pub recovered: u32,
 }
 
 impl FakeNetwork {
@@ -169,27 +178,48 @@ impl FakeNetwork {
         self.state.lock().unwrap().clone()
     }
 
-    /// Who answers a sweep now.
-    pub fn sweep(&self) -> FakeSweep {
+    /// Who answers a sweep now. `expected` are the hosts (MAC and
+    /// address) that were online, which the sweep asks again by unicast if
+    /// they miss the broadcasts: a host that misses broadcasts answers only
+    /// if it is listed at its address.
+    pub fn sweep(&self, expected: &[(String, String)]) -> FakeSweep {
         let s = self.state();
+        let in_subnet = || s.hosts.iter().filter(|h| net::is_host(s.cidr, h.ip));
+        let broadcast: Vec<&FakeHost> = in_subnet().filter(|h| !h.misses_broadcasts).collect();
+        let heard = |mac: &str| mac == s.own_mac || broadcast.iter().any(|h| h.mac == mac);
+        let mut asked: Vec<&(String, String)> = Vec::new();
+        for e in expected {
+            if !heard(&e.0) && !asked.iter().any(|a| a.0 == e.0) {
+                asked.push(e);
+            }
+        }
+        let answered: Vec<&FakeHost> = in_subnet()
+            .filter(|h| h.misses_broadcasts)
+            .filter(|h| {
+                asked
+                    .iter()
+                    .any(|(mac, ip)| *mac == h.mac && *ip == h.ip.to_string())
+            })
+            .collect();
+        let recovered = asked
+            .iter()
+            .filter(|(mac, _)| answered.iter().any(|h| h.mac == *mac))
+            .count();
         let hosts = std::iter::once(SeenHost {
             mac: s.own_mac.clone(),
             ip: s.own_ip.to_string(),
         })
-        .chain(
-            s.hosts
-                .iter()
-                .filter(|h| net::is_host(s.cidr, h.ip))
-                .map(|h| SeenHost {
-                    mac: h.mac.clone(),
-                    ip: h.ip.to_string(),
-                }),
-        )
+        .chain(broadcast.iter().chain(&answered).map(|h| SeenHost {
+            mac: h.mac.clone(),
+            ip: h.ip.to_string(),
+        }))
         .collect();
         FakeSweep {
             cidr: s.cidr,
-            own_mac: s.own_mac,
+            own_mac: s.own_mac.clone(),
             hosts,
+            retried: asked.len() as u32,
+            recovered: recovered as u32,
         }
     }
 

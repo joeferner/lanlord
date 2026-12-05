@@ -26,6 +26,11 @@ import { LANLORD_BIN } from "./paths";
 export interface FakeHost {
   mac: string;
   ip: string;
+  /**
+   * Sleeps through broadcasts (a Wi-Fi device in power save): answers only the requests a sweep sends to the MAC of
+   * a device that was online and missed the broadcasts. Default false.
+   */
+  misses_broadcasts?: boolean;
 }
 
 /** A client in the fake router's client list. */

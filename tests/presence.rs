@@ -744,6 +744,47 @@ mod sightings {
 }
 
 #[tokio::test]
+async fn online_hosts_for_unicast_retries() {
+    let db = db().await;
+    let t0 = Utc::now() - Duration::minutes(10);
+    let (nas, phone, gone) = (
+        "aa:00:00:00:00:02",
+        "aa:00:00:00:00:03",
+        "aa:00:00:00:00:04",
+    );
+    db.apply_sweep(
+        &[
+            host(nas, "10.0.0.2"),
+            host(phone, "10.0.0.3"),
+            host(gone, "10.0.0.4"),
+        ],
+        t0,
+        1,
+    )
+    .await
+    .unwrap();
+    // The phone answers a sweep later; the other one goes offline.
+    db.apply_sweep(
+        &[host(nas, "10.0.0.2"), host(phone, "10.0.0.3")],
+        t0 + Duration::minutes(5),
+        1,
+    )
+    .await
+    .unwrap();
+    db.apply_sweep(&[host(phone, "10.0.0.3")], t0 + Duration::minutes(6), 3)
+        .await
+        .unwrap();
+    // Online only, seen longest ago first.
+    assert_eq!(
+        db.online_hosts().await.unwrap(),
+        [
+            (nas.to_string(), "10.0.0.2".to_string()),
+            (phone.to_string(), "10.0.0.3".to_string()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn online_devices_except_this_machine() {
     let db = db().await;
     let own = "02:00:00:00:00:01";
