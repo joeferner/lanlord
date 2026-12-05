@@ -3926,6 +3926,7 @@
           "dhcp_enabled",
           "dhcp_trusted_servers",
           "passive_presence_enabled",
+          "router_presence_max_minutes",
           "disabled_probes",
           "probe_refresh_hours",
           "local_domains"
@@ -4028,6 +4029,14 @@
             "example": 90,
             "maximum": 3650,
             "minimum": 1
+          },
+          "router_presence_max_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "How long the router's word alone keeps a device online, in minutes.\nA router's \"online\" flag can stay on long after a client left, so a\nclient it reports online counts as seen only if, within this time,\nthe device itself was heard (it answered a sweep, or was seen\npassively) or the router's flag turned on. 0: the router's flag\nalways counts.",
+            "example": 60,
+            "maximum": 10080,
+            "minimum": 0
           },
           "scan_interval_secs": {
             "type": "integer",
@@ -4434,6 +4443,15 @@
             "format": "int32",
             "maximum": 3650,
             "minimum": 1
+          },
+          "router_presence_max_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 10080,
+            "minimum": 0
           },
           "scan_interval_secs": {
             "type": [

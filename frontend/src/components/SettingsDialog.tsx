@@ -39,6 +39,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [mdns, setMdns] = useState(settings.mdns_enabled);
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
   const [passive, setPassive] = useState(settings.passive_presence_enabled);
+  const [routerMinutes, setRouterMinutes] = useState(String(settings.router_presence_max_minutes));
   const [disabledProbes, setDisabledProbes] = useState(settings.disabled_probes);
   const [refreshHours, setRefreshHours] = useState(String(settings.probe_refresh_hours));
   const [localDomains, setLocalDomains] = useState(settings.local_domains.join(" "));
@@ -54,6 +55,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       mdns_enabled: mdns,
       dhcp_enabled: dhcp,
       passive_presence_enabled: passive,
+      router_presence_max_minutes: Number(routerMinutes),
       disabled_probes: disabledProbes,
       probe_refresh_hours: Number(refreshHours),
       local_domains: localDomains.split(/[\s,]+/).filter(Boolean),
@@ -89,6 +91,24 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           </span>
         </span>
       </label>
+      <div className="space-y-1.5">
+        <Label htmlFor="router-presence">Trust the router's "online" alone for (minutes)</Label>
+        <Input
+          id="router-presence"
+          type="number"
+          min={0}
+          max={10080}
+          step={1}
+          required
+          value={routerMinutes}
+          onChange={(e) => setRouterMinutes(e.target.value)}
+        />
+        <p className="text-xs text-muted-foreground">
+          Routers can keep a device "online" long after it left. A device the router lists as online, but that has not answered
+          a scan or been noticed in this time (and whose router status did not just turn on), is not counted as seen. 0 always
+          trusts the router.
+        </p>
+      </div>
       <div className="space-y-1.5">
         <Label htmlFor="retention">Keep history for (days)</Label>
         <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />

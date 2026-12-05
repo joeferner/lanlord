@@ -76,6 +76,8 @@ pub struct UpdateSettings {
     /// Replaces the list of probes that are turned off.
     #[schema(example = json!(["nmap"]))]
     disabled_probes: Option<Vec<String>>,
+    #[schema(minimum = 0, maximum = 10080)]
+    router_presence_max_minutes: Option<u32>,
     #[schema(minimum = 0, maximum = 8760)]
     probe_refresh_hours: Option<u32>,
     /// Replaces the list of domains removed from automatic device names.
@@ -153,6 +155,9 @@ async fn update_settings(
         v.sort();
         v.dedup();
         settings.disabled_probes = v;
+    }
+    if let Some(v) = req.router_presence_max_minutes {
+        settings.router_presence_max_minutes = v;
     }
     if let Some(v) = req.probe_refresh_hours {
         settings.probe_refresh_hours = v;

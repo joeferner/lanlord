@@ -58,6 +58,14 @@ pub struct Settings {
     /// adds new devices before the next sweep. DHCP, mDNS and SSDP sightings
     /// also need their own setting on.
     pub passive_presence_enabled: bool,
+    /// How long the router's word alone keeps a device online, in minutes.
+    /// A router's "online" flag can stay on long after a client left, so a
+    /// client it reports online counts as seen only if, within this time,
+    /// the device itself was heard (it answered a sweep, or was seen
+    /// passively) or the router's flag turned on. 0: the router's flag
+    /// always counts.
+    #[schema(example = 60, minimum = 0, maximum = 10080)]
+    pub router_presence_max_minutes: u32,
     /// Active probes that are turned off, by name (`nmap`, `snmp`). The
     /// others probe each device when it is first seen (or, for a probe
     /// turned on later, after the next sweep), again every
@@ -97,6 +105,7 @@ impl Default for Settings {
             dhcp_enabled: true,
             dhcp_trusted_servers: Vec::new(),
             passive_presence_enabled: true,
+            router_presence_max_minutes: 60,
             disabled_probes: vec!["nmap".into()],
             probe_refresh_hours: 24,
             local_domains: Vec::new(),
@@ -123,6 +132,16 @@ impl Settings {
         }
     }
 
+    /// The router's online flag counts only for devices heard directly, or
+    /// whose flag turned on, after this time; `None` if it always counts.
+    pub fn router_presence_cutoff(
+        &self,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> Option<chrono::DateTime<chrono::Utc>> {
+        (self.router_presence_max_minutes > 0)
+            .then(|| now - chrono::Duration::minutes(i64::from(self.router_presence_max_minutes)))
+    }
+
     /// Probe results from before this time are due to be refreshed; `None`
     /// if results are never refreshed.
     pub fn probe_stale_before(
@@ -145,6 +164,8 @@ impl Settings {
     pub const NEW_DEVICE_WAIT_RANGE: std::ops::RangeInclusive<u32> = 0..=60;
     /// Up to a year.
     pub const PROBE_REFRESH_RANGE: std::ops::RangeInclusive<u32> = 0..=8760;
+    /// Up to a week.
+    pub const ROUTER_PRESENCE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
     /// Up to a week; also the range of the per-device override.
     pub const GRACE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
 
@@ -190,6 +211,11 @@ impl Settings {
             "alert_down_grace_minutes",
             self.alert_down_grace_minutes,
             &Self::GRACE_RANGE,
+        )?;
+        check(
+            "router_presence_max_minutes",
+            self.router_presence_max_minutes,
+            &Self::ROUTER_PRESENCE_RANGE,
         )?;
         check(
             "probe_refresh_hours",

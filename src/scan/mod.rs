@@ -539,6 +539,10 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
             }
         }
     };
+    let settings = db.settings().await?;
+    let now = Utc::now();
+    // Hosts that did not answer the sweep but the router says are online.
+    let mut router_only: HashSet<String> = HashSet::new();
     if let Some(snapshot) = &snapshot {
         // Online router clients count as seen; the ARP answer wins for the
         // IP. Clients outside the swept subnet (e.g. a guest network) are
@@ -548,11 +552,34 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
         // would take the address away from its holder, see `apply_sweep`).
         let arp_macs: HashSet<String> = hosts.iter().map(|h| h.mac.clone()).collect();
         let mut taken: HashSet<String> = hosts.iter().map(|h| h.ip.clone()).collect();
+        // A router may keep a client "online" long after it left: its word
+        // alone counts for a while only (see `router_presence_max_minutes`).
+        let stale = match settings.router_presence_cutoff(now) {
+            Some(cutoff) => {
+                let claimed: Vec<String> = snapshot
+                    .clients
+                    .iter()
+                    .flatten()
+                    .filter(|c| c.online)
+                    .map(|c| c.mac.clone())
+                    .chain(snapshot.online_macs.iter().flatten().cloned())
+                    .filter(|m| !arp_macs.contains(m))
+                    .collect();
+                db.stale_router_macs(&claimed, cutoff).await?
+            }
+            None => HashSet::new(),
+        };
+        if !stale.is_empty() {
+            tracing::debug!(
+                count = stale.len(),
+                "router reports devices online that were not heard from directly; not counted as seen"
+            );
+        }
         let from_router: Vec<SeenHost> = snapshot
             .clients
             .iter()
             .flatten()
-            .filter(|c| c.online && !arp_macs.contains(&c.mac))
+            .filter(|c| c.online && !arp_macs.contains(&c.mac) && !stale.contains(&c.mac))
             .filter_map(|c| {
                 let ip = c.ip.filter(|ip| net::is_host(cidr, *ip))?;
                 Some(SeenHost {
@@ -569,7 +596,7 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
         if let Some(macs) = &snapshot.online_macs {
             let missing: Vec<String> = macs
                 .iter()
-                .filter(|m| !arp_macs.contains(*m))
+                .filter(|m| !arp_macs.contains(*m) && !stale.contains(*m))
                 .cloned()
                 .collect();
             hosts.extend(
@@ -581,6 +608,12 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
                     .map(|(mac, ip)| SeenHost { mac, ip }),
             );
         }
+        router_only = hosts
+            .iter()
+            .map(|h| &h.mac)
+            .filter(|m| !arp_macs.contains(*m))
+            .cloned()
+            .collect();
     }
     hosts.sort_by(|a, b| a.mac.cmp(&b.mac));
 
@@ -597,11 +630,9 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
         }
     }
 
-    let settings = db.settings().await?;
-    let now = Utc::now();
     let outcome = {
         let _writing = ctx.presence.hold_writes().await;
-        db.apply_sweep(&hosts, now, settings.offline_after_sweeps)
+        db.apply_sweep_with_router(&hosts, &router_only, now, settings.offline_after_sweeps)
             .await?
     };
     if outcome.went_offline > 0 {

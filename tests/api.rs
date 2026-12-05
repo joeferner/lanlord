@@ -420,7 +420,8 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 5,
                "alert_down_grace_minutes": 10, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": [],
-               "passive_presence_enabled": true, "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
+               "passive_presence_enabled": true, "router_presence_max_minutes": 60,
+               "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
                "local_domains": []})
     );
 
@@ -433,7 +434,8 @@ async fn settings_api() {
                     "alert_ignore_random_mac": true, "alert_down_grace_minutes": 0,
                     "alert_new_device_wait_minutes": 0,
                     "dhcp_trusted_servers": ["192.168.1.2", " 192.168.1.1 ", "192.168.1.2"],
-                    "disabled_probes": ["snmp", "nmap", "snmp"], "probe_refresh_hours": 0}),
+                    "disabled_probes": ["snmp", "nmap", "snmp"], "probe_refresh_hours": 0,
+                    "router_presence_max_minutes": 0}),
         ),
     )
     .await;
@@ -445,7 +447,8 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 0,
                "alert_down_grace_minutes": 0, "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
-               "passive_presence_enabled": true, "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
+               "passive_presence_enabled": true, "router_presence_max_minutes": 0,
+               "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
                "local_domains": []})
     );
 
@@ -460,6 +463,7 @@ async fn settings_api() {
         json!({"disabled_probes": [""]}),
         json!({"disabled_probes": "nmap"}),
         json!({"probe_refresh_hours": 8761}),
+        json!({"router_presence_max_minutes": 10081}),
         json!({"local_domains": ["has space"]}),
         json!({"local_domains": "lan"}),
     ] {
