@@ -4,8 +4,15 @@
 //! A [`Listener`] reads every ARP packet on the interface for as long as it
 //! is open. Each sender with a host address in the subnet (see
 //! [`super::net::is_host`]) (a device asking for the gateway, an
-//! answer to anyone's request, a gratuitous announcement) is passed to its
-//! callback as a passive sighting. A sweep sends a who-has request to every
+//! answer to this machine's request, a gratuitous announcement) is passed to
+//! its callback as a passive sighting.
+//!
+//! The socket does not put the interface in promiscuous mode: requests and
+//! announcements are broadcast and the answers this machine waits for are
+//! sent to it, so all of them arrive anyway. Promiscuous mode would only add
+//! answers between other hosts that a switch happens to flood, and turning it
+//! on and off logs "entered/left promiscuous mode" in the kernel log every
+//! time a socket opens or closes ([`probe`] opens one per call). A sweep sends a who-has request to every
 //! address in the subnet through the listener and collects the senders the
 //! listener sees while it runs, so replies and other ARP traffic during the
 //! sweep both count. While a sweep runs, senders go to the sweep only: its
@@ -264,16 +271,21 @@ fn counts(own_mac: MacAddr, cidr: ipnetwork::Ipv4Network, mac: MacAddr, ip: Ipv4
 /// Opens a raw Ethernet channel on the target interface; reads time out
 /// every 100 ms so callers can check their deadlines.
 fn open(target: &Target) -> io::Result<(Box<dyn DataLinkSender>, Box<dyn DataLinkReceiver>)> {
-    let config = pnet_datalink::Config {
-        read_timeout: Some(Duration::from_millis(100)),
-        ..Default::default()
-    };
-    match pnet_datalink::channel(&target.interface, config)? {
+    match pnet_datalink::channel(&target.interface, channel_config())? {
         Channel::Ethernet(tx, rx) => Ok((tx, rx)),
         _ => Err(io::Error::other(format!(
             "unsupported channel type on {}",
             target.interface.name
         ))),
+    }
+}
+
+/// The raw channel's settings. Not promiscuous: see the module docs.
+fn channel_config() -> pnet_datalink::Config {
+    pnet_datalink::Config {
+        read_timeout: Some(Duration::from_millis(100)),
+        promiscuous: false,
+        ..Default::default()
     }
 }
 
@@ -359,6 +371,13 @@ fn parse_arp_sender(frame: &[u8]) -> Option<(MacAddr, Ipv4Addr)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// pnet defaults to promiscuous; the kernel then logs each socket's open
+    /// and close (lanlord #78).
+    #[test]
+    fn channel_is_not_promiscuous() {
+        assert!(!channel_config().promiscuous);
+    }
 
     #[test]
     fn request_round_trips_through_parser() {
