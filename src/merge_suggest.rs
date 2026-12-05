@@ -9,7 +9,9 @@
 //! - the same name in the router's client list.
 //!
 //! Generic names (`iPhone`, `Galaxy-S23`, `android-…`, `MacBook-Pro`) never
-//! count: many devices send them. Accepting a suggestion runs the manual
+//! count: many devices send them. A router name does not count either when
+//! the device itself sent a different host name: some routers (the Deco)
+//! give a client the name of the one that had its address before. Accepting a suggestion runs the manual
 //! merge; nothing is merged automatically. A suggestion the user turned down
 //! is not made again.
 
@@ -102,8 +104,21 @@ pub fn suggest(devices: &[Facts], dismissed: &HashSet<(i64, i64)>) -> Vec<Sugges
     }
     let mut out = Vec::new();
     for d in devices.iter().filter(|d| d.all_random && !d.ignored) {
+        // The host names the device sent itself.
+        let own: HashSet<String> = d
+            .identities
+            .iter()
+            .filter(|i| i.signal != Signal::Router && is_specific(&i.name))
+            .map(|i| letters(&i.name))
+            .collect();
         let mut found: Vec<(i64, Vec<Match>)> = Vec::new();
         for identity in d.identities.iter().filter(|i| is_specific(&i.name)) {
+            if identity.signal == Signal::Router
+                && !own.is_empty()
+                && !own.contains(&letters(&identity.name))
+            {
+                continue;
+            }
             for &target in targets.get(&identity.key()).into_iter().flatten() {
                 if target == d.id
                     || dismissed.contains(&(d.id, target))
@@ -133,6 +148,15 @@ pub fn suggest(devices: &[Facts], dismissed: &HashSet<(i64, i64)>) -> Vec<Sugges
         }));
     }
     out
+}
+
+/// A name's letters and digits, lowercase: a router shows `kitchen-tablet`
+/// as `Kitchen Tablet`.
+fn letters(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 /// Words of device names that many devices send: makes, models, kinds of
@@ -389,6 +413,29 @@ mod tests {
         // Turned down: not suggested again, whichever way round.
         assert!(suggest(&devices, &HashSet::from([(1, 2)])).is_empty());
         assert!(suggest(&devices, &HashSet::from([(2, 1)])).is_empty());
+    }
+
+    #[test]
+    fn a_router_name_the_device_contradicts_does_not_count() {
+        let devices = vec![
+            device(1, false, true, vec![named(Signal::Router, "Sams-iPhone")]),
+            // The router passed the old client's name on to a guest's phone,
+            // which calls itself something else.
+            device(
+                2,
+                true,
+                true,
+                vec![
+                    named(Signal::Router, "Sams-iPhone"),
+                    named(Signal::Mdns, "Guests-Pixel"),
+                ],
+            ),
+            // A device that sent no host name of its own: the router's word counts.
+            device(3, true, true, vec![named(Signal::Router, "Sams-iPhone")]),
+        ];
+        let got = suggest(&devices, &HashSet::new());
+        let pairs: Vec<_> = got.iter().map(|s| (s.device_id, s.target_id)).collect();
+        assert_eq!(pairs, [(3, 1)]);
     }
 
     #[test]
