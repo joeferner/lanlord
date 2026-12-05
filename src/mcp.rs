@@ -57,7 +57,7 @@ async fn handle(
     let Some(Extension(principal)) = principal else {
         return ApiError::Unauthorized.into_response();
     };
-    if principal.via == Via::Session {
+    if matches!(principal.via, Via::Session | Via::Proxy) {
         return ApiError::Forbidden("use an API token (Authorization: Bearer ...)".into())
             .into_response();
     }

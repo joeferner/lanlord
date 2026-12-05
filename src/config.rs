@@ -245,6 +245,9 @@ pub struct AuthConfig {
     /// Settings for `mode = "oidc"`; ignored otherwise.
     #[serde(default)]
     pub oidc: OidcConfig,
+    /// Settings for `mode = "proxy"`; ignored otherwise.
+    #[serde(default)]
+    pub proxy: ProxyAuthConfig,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -255,6 +258,9 @@ pub enum AuthMode {
     None,
     /// Log in with an OpenID Connect provider; roles come from a groups claim.
     Oidc,
+    /// A forward-auth proxy (Authelia, Authentik, oauth2-proxy, ...) logs the
+    /// user in and passes who it is in request headers.
+    Proxy,
 }
 
 /// OpenID Connect login (Authorization Code flow with PKCE).
@@ -351,6 +357,120 @@ impl OidcConfig {
     }
 }
 
+/// Trusted-header ("forward auth") login: a reverse proxy authenticates the
+/// user and names them in request headers. lanlord believes those headers only
+/// on connections from `trusted_proxies`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ProxyAuthConfig {
+    /// Addresses the proxy connects from, e.g. `10.42.0.0/16` for a
+    /// Kubernetes pod network or `127.0.0.1/32` for a proxy on the same host.
+    /// A list, or a comma-separated string (handy in an environment
+    /// variable). Requests from anywhere else are not logged in, whatever
+    /// headers they carry.
+    #[serde(deserialize_with = "networks")]
+    pub trusted_proxies: Vec<ipnetwork::IpNetwork>,
+    /// Header with the user's login name. Requests from the proxy without it
+    /// are not logged in.
+    pub user_header: String,
+    /// Header with the display name; the login name when missing.
+    pub name_header: String,
+    pub email_header: String,
+    /// Header with the user's groups, separated by `,` (Authelia) or `|`
+    /// (Authentik).
+    pub groups_header: String,
+    /// Members of this group are admins: they can change everything.
+    pub admin_group: String,
+    /// Members of this group are viewers: read-only. Empty: every user the
+    /// proxy lets through is at least a viewer. Users in neither group are
+    /// refused.
+    pub viewer_group: String,
+    /// The proxy's logout URL, e.g. `https://auth.example.com/logout`.
+    /// Empty: the web UI has no Log out item.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub logout_url: String,
+}
+
+impl Default for ProxyAuthConfig {
+    fn default() -> Self {
+        Self {
+            trusted_proxies: vec![],
+            user_header: "Remote-User".into(),
+            name_header: "Remote-Name".into(),
+            email_header: "Remote-Email".into(),
+            groups_header: "Remote-Groups".into(),
+            admin_group: "lanlord-admins".into(),
+            viewer_group: "lanlord-viewers".into(),
+            logout_url: String::new(),
+        }
+    }
+}
+
+impl ProxyAuthConfig {
+    /// Checks the values needed for proxy login; returns a message for the
+    /// operator.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        ensure!(
+            !self.trusted_proxies.is_empty(),
+            "auth.proxy.trusted_proxies must list the proxy's addresses when auth.mode is proxy"
+        );
+        if let Some(net) = self.trusted_proxies.iter().find(|n| n.prefix() == 0) {
+            anyhow::bail!(
+                "auth.proxy.trusted_proxies must not contain {net}: anyone could send the \
+                 login headers"
+            );
+        }
+        for (name, value) in [
+            ("user_header", &self.user_header),
+            ("name_header", &self.name_header),
+            ("email_header", &self.email_header),
+            ("groups_header", &self.groups_header),
+        ] {
+            axum::http::HeaderName::try_from(value.trim())
+                .with_context(|| format!("auth.proxy.{name} is not a valid header name"))?;
+        }
+        ensure!(
+            !self.admin_group.trim().is_empty(),
+            "auth.proxy.admin_group must not be empty"
+        );
+        if !self.logout_url.is_empty() {
+            let url = url::Url::parse(&self.logout_url)
+                .context("auth.proxy.logout_url is not a valid URL")?;
+            ensure!(
+                matches!(url.scheme(), "http" | "https"),
+                "auth.proxy.logout_url must be an http(s) URL"
+            );
+        }
+        Ok(())
+    }
+}
+
+/// A list of networks, or one string of them separated by commas.
+fn networks<'de, D: serde::Deserializer<'de>>(
+    de: D,
+) -> Result<Vec<ipnetwork::IpNetwork>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Networks {
+        List(Vec<String>),
+        One(String),
+    }
+    let items = match Networks::deserialize(de)? {
+        Networks::List(list) => list,
+        Networks::One(s) => s.split(',').map(String::from).collect(),
+    };
+    items
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            s.parse()
+                .map_err(|e| serde::de::Error::custom(format!("{s:?}: {e}")))
+        })
+        .collect()
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -361,6 +481,7 @@ impl Default for Config {
             auth: AuthConfig {
                 mode: AuthMode::None,
                 oidc: OidcConfig::default(),
+                proxy: ProxyAuthConfig::default(),
             },
             scan: ScanConfig {
                 enabled: true,
@@ -407,6 +528,9 @@ impl Config {
                     url.path()
                 );
             }
+        }
+        if config.auth.mode == AuthMode::Proxy {
+            config.auth.proxy.validate()?;
         }
         config.router.validate()?;
         Ok(config)
@@ -498,6 +622,57 @@ mod tests {
 
             jail.set_env("LANLORD_AUTH__OIDC__REDIRECT_URL", "not a url");
             assert!(Config::load(None).is_err());
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn proxy_config() {
+        figment::Jail::expect_with(|jail| {
+            jail.set_env("LANLORD_AUTH__MODE", "proxy");
+            assert!(Config::load(None).is_err(), "trusted_proxies missing");
+
+            jail.set_env(
+                "LANLORD_AUTH__PROXY__TRUSTED_PROXIES",
+                "10.42.0.0/16, 127.0.0.1/32,::1/128",
+            );
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.auth.mode, AuthMode::Proxy);
+            let p = &cfg.auth.proxy;
+            assert_eq!(
+                p.trusted_proxies,
+                vec![
+                    "10.42.0.0/16".parse().unwrap(),
+                    "127.0.0.1/32".parse().unwrap(),
+                    "::1/128".parse().unwrap()
+                ]
+            );
+            assert_eq!(p.user_header, "Remote-User");
+            assert_eq!(p.groups_header, "Remote-Groups");
+            assert_eq!(p.admin_group, "lanlord-admins");
+            assert_eq!(p.logout_url, "");
+
+            jail.create_file(
+                "lanlord.toml",
+                "[auth.proxy]\ntrusted_proxies = [\"172.16.0.0/12\"]\ngroups_header = \"X-authentik-groups\"\n",
+            )?;
+            jail.clear_env();
+            jail.set_env("LANLORD_AUTH__MODE", "proxy");
+            let cfg = Config::load(Some(Path::new("lanlord.toml"))).unwrap();
+            assert_eq!(
+                cfg.auth.proxy.trusted_proxies,
+                vec!["172.16.0.0/12".parse().unwrap()]
+            );
+            assert_eq!(cfg.auth.proxy.groups_header, "X-authentik-groups");
+
+            jail.set_env("LANLORD_AUTH__PROXY__TRUSTED_PROXIES", "0.0.0.0/0");
+            assert!(Config::load(None).is_err(), "everyone trusted");
+            jail.set_env("LANLORD_AUTH__PROXY__TRUSTED_PROXIES", "10.0.0.0/8");
+            jail.set_env("LANLORD_AUTH__PROXY__USER_HEADER", "Remote User");
+            assert!(Config::load(None).is_err(), "bad header name");
+            jail.set_env("LANLORD_AUTH__PROXY__USER_HEADER", "X-Forwarded-User");
+            jail.set_env("LANLORD_AUTH__PROXY__LOGOUT_URL", "/logout");
+            assert!(Config::load(None).is_err(), "relative logout URL");
             Ok(())
         });
     }

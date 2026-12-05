@@ -809,7 +809,7 @@ export interface components {
             role: components["schemas"]["Role"];
         };
         /** @enum {string} */
-        AuthMode: "none" | "oidc";
+        AuthMode: "none" | "oidc" | "proxy";
         /** @description The `data` of a `change` event on `/api/v1/stream`. */
         Change: {
             topics: components["schemas"]["Topic"][];
@@ -1316,9 +1316,14 @@ export interface components {
         Me: {
             /**
              * @description `none`: no login, everyone is an admin. `oidc`: logged in with the
-             *     OpenID Connect provider; log out with a `POST` to `/auth/logout`.
+             *     OpenID Connect provider. `proxy`: logged in by a forward-auth proxy.
              */
             auth_mode: components["schemas"]["AuthMode"];
+            /**
+             * @description Whether a `POST` to `/auth/logout` logs out: with OIDC, and with a
+             *     proxy whose logout URL is configured.
+             */
+            can_log_out: boolean;
             email?: string | null;
             /**
              * @description Display name; `null` in auth mode `none`.

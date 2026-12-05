@@ -36,8 +36,10 @@ config:
     path: ""
   auth:
     # none: no login, everyone can change everything (lanlord logs a warning).
-    #   Only for trusted networks or behind your own auth proxy.
+    #   Only for trusted networks.
     # oidc: log in with an OpenID Connect provider (Authentik, Keycloak, ...).
+    # proxy: a forward-auth proxy (Authelia, Authentik, oauth2-proxy) logs
+    #   users in and names them in request headers. See the README.
     mode: none
     oidc:
       # e.g. https://authentik.example.com/application/o/lanlord/
@@ -64,6 +66,26 @@ config:
       viewerGroup: lanlord-viewers
       # Days a login lasts without activity.
       sessionDays: 7
+    proxy:
+      # Addresses the proxy connects from, e.g. the cluster's pod network
+      # (10.42.0.0/16 on k3s). Required with mode proxy. Headers from any
+      # other address are ignored: lanlord runs with hostNetwork, so it can
+      # be reached without the proxy.
+      trustedProxies: []
+      # Headers the proxy sets. Authentik: X-authentik-username,
+      # X-authentik-name, X-authentik-email, X-authentik-groups.
+      userHeader: Remote-User
+      nameHeader: Remote-Name
+      emailHeader: Remote-Email
+      # Groups separated by , or |.
+      groupsHeader: Remote-Groups
+      # Members can change everything.
+      adminGroup: lanlord-admins
+      # Members can look but not change. Empty: every user the proxy lets
+      # through. Users in neither group are refused.
+      viewerGroup: lanlord-viewers
+      # The proxy's logout URL. Empty: the web UI has no Log out item.
+      logoutUrl: ""
   # Read names, online state and DHCP reservations from the router on every
   # sweep (read-only). See the README.
   router:

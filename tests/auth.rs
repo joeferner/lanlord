@@ -26,7 +26,7 @@ use lanlord::{
     api::AppState,
     auth::Auth,
     base_path::BasePath,
-    config::{AuthConfig, AuthMode, OidcConfig},
+    config::{AuthConfig, AuthMode, OidcConfig, ProxyAuthConfig},
     db::Db,
     live::Live,
     metrics::Metrics,
@@ -182,6 +182,7 @@ async fn app_under(viewer_group: &str, prefix: &str) -> TestApp {
             viewer_group: viewer_group.into(),
             ..OidcConfig::default()
         },
+        proxy: ProxyAuthConfig::default(),
     };
     let auth = Auth::new(&config, db.clone()).unwrap();
     let base = BasePath::parse(prefix).unwrap();
@@ -388,7 +389,7 @@ async fn admin_logs_in_and_out() {
     assert_eq!(res.status, StatusCode::OK);
     assert_eq!(
         res.json(),
-        json!({"auth_mode": "oidc", "name": "Ada", "email": "ada@example.com", "role": "admin"})
+        json!({"auth_mode": "oidc", "can_log_out": true, "name": "Ada", "email": "ada@example.com", "role": "admin"})
     );
     let res = call(
         &t.app,
@@ -641,7 +642,7 @@ async fn mode_none_is_admin() {
     let res = call(&app, "GET", "/api/v1/me", None, None).await;
     assert_eq!(
         res.json(),
-        json!({"auth_mode": "none", "name": null, "email": null, "role": "admin"})
+        json!({"auth_mode": "none", "can_log_out": false, "name": null, "email": null, "role": "admin"})
     );
     let res = call(&app, "GET", "/auth/login?return_to=/events", None, None).await;
     assert_eq!(res.location(), "/events");
@@ -918,4 +919,181 @@ async fn mcp_needs_a_token_and_follows_its_role() {
             .unwrap()
             .contains("admin")
     );
+}
+
+/// The app in auth mode `proxy`, trusting `10.42.0.0/16`; every request
+/// comes from `peer`.
+async fn proxy_app(peer: &str) -> (Router, Db) {
+    let db = Db::connect_with("sqlite::memory:", 1).await.unwrap();
+    let config = AuthConfig {
+        mode: AuthMode::Proxy,
+        oidc: OidcConfig::default(),
+        proxy: ProxyAuthConfig {
+            trusted_proxies: vec!["10.42.0.0/16".parse().unwrap()],
+            logout_url: "https://auth.example.com/logout".into(),
+            ..ProxyAuthConfig::default()
+        },
+    };
+    let app = proxy_app_with(&config, &db, peer);
+    (app, db)
+}
+
+fn proxy_app_with(config: &AuthConfig, db: &Db, peer: &str) -> Router {
+    let auth = Auth::new(config, db.clone()).unwrap();
+    let base = BasePath::default();
+    let app = web::router_with_base(
+        AppState {
+            db: db.clone(),
+            scanner: Scanner::disabled(),
+            oui: OUI.clone(),
+            live: Live::new(),
+            metrics: Metrics::new(),
+            auth,
+            alerter: Alerter::without_task(db.clone(), OUI.clone(), Metrics::new()),
+            prober: lanlord::probe::Prober::disabled(),
+            health: lanlord::health::Health::new(),
+            waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+        },
+        &base,
+    );
+    let peer: std::net::SocketAddr = peer.parse().unwrap();
+    lanlord::base_path::serve_under(base, app)
+        .layer(axum::extract::connect_info::MockConnectInfo(peer))
+}
+
+const ADMIN: [(&str, &str); 4] = [
+    ("remote-user", "ada"),
+    ("remote-name", "Ada Lovelace"),
+    ("remote-email", "ada@example.com"),
+    ("remote-groups", "staff,lanlord-admins"),
+];
+const VIEWER: [(&str, &str); 2] = [("remote-user", "bob"), ("remote-groups", "lanlord-viewers")];
+
+#[tokio::test]
+async fn proxy_mode_trusts_headers_from_the_proxy() {
+    let (app, _db) = proxy_app("10.42.3.4:51000").await;
+
+    let res = send(&app, "GET", "/api/v1/me", &ADMIN, None).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.body);
+    assert_eq!(
+        res.json(),
+        json!({"auth_mode": "proxy", "can_log_out": true, "name": "Ada Lovelace",
+               "email": "ada@example.com", "role": "admin"})
+    );
+    let res = send(&app, "GET", "/", &ADMIN, None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    let res = send(&app, "GET", "/auth/login?return_to=/events", &ADMIN, None).await;
+    assert_eq!(res.location(), "/events");
+
+    // Writes: an admin may, from lanlord's own pages only.
+    let office = || Some(json!({"name": "Office"}));
+    let same = [ADMIN.as_slice(), &[("sec-fetch-site", "same-origin")]].concat();
+    let res = send(&app, "POST", "/api/v1/locations", &same, office()).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    let cross = [ADMIN.as_slice(), &[("sec-fetch-site", "cross-site")]].concat();
+    let res = send(&app, "POST", "/api/v1/locations", &cross, office()).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = send(&app, "POST", "/api/v1/locations", &VIEWER, office()).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+    let res = send(&app, "GET", "/api/v1/locations", &VIEWER, None).await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.json()[0]["name"], "Office");
+
+    // Neither group, or no user at all.
+    let res = send(
+        &app,
+        "GET",
+        "/api/v1/me",
+        &[("remote-user", "eve"), ("remote-groups", "staff")],
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    let res = send(
+        &app,
+        "GET",
+        "/auth/login",
+        &[("remote-user", "eve"), ("remote-groups", "staff")],
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+    assert!(
+        res.body
+            .contains("eve is not in the lanlord-admins or lanlord-viewers group"),
+        "{}",
+        res.body
+    );
+    let res = send(&app, "GET", "/auth/login", &[], None).await;
+    assert!(
+        res.body.contains("did not send the remote-user header"),
+        "{}",
+        res.body
+    );
+
+    // Logging out is the proxy's business.
+    let res = send(&app, "POST", "/auth/logout", &ADMIN, None).await;
+    assert_eq!(res.location(), "https://auth.example.com/logout");
+
+    // A browser's login is not an MCP client.
+    let res = send(&app, "POST", "/mcp", &ADMIN, Some(json!({}))).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN, "{}", res.body);
+}
+
+#[tokio::test]
+async fn proxy_mode_ignores_headers_from_elsewhere() {
+    let (proxy, db) = proxy_app("10.42.3.4:51000").await;
+    // The same server, reached directly (it runs with hostNetwork).
+    let config = AuthConfig {
+        mode: AuthMode::Proxy,
+        oidc: OidcConfig::default(),
+        proxy: ProxyAuthConfig {
+            trusted_proxies: vec!["10.42.0.0/16".parse().unwrap()],
+            ..ProxyAuthConfig::default()
+        },
+    };
+    let direct = proxy_app_with(&config, &db, "192.168.1.50:40000");
+
+    let res = send(&direct, "GET", "/api/v1/me", &ADMIN, None).await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    let res = send(
+        &direct,
+        "POST",
+        "/api/v1/locations",
+        &ADMIN,
+        Some(json!({"name": "x"})),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::UNAUTHORIZED);
+    let res = send(&direct, "GET", "/devices", &ADMIN, None).await;
+    assert_eq!(res.location(), "/auth/login?return_to=%2Fdevices");
+    let res = send(&direct, "GET", "/auth/login", &ADMIN, None).await;
+    assert_eq!(res.status, StatusCode::FORBIDDEN);
+    assert!(res.body.contains("192.168.1.50"), "{}", res.body);
+    let res = send(&direct, "GET", "/healthz", &[], None).await;
+    assert_eq!(res.status, StatusCode::OK);
+
+    // API tokens work from anywhere, and are managed through the proxy.
+    let res = send(
+        &proxy,
+        "POST",
+        "/api/v1/tokens",
+        &ADMIN,
+        Some(json!({"name": "script", "role": "viewer"})),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.body);
+    assert_eq!(res.json()["created_by"], "Ada Lovelace");
+    let bearer = format!("Bearer {}", res.json()["token"].as_str().unwrap());
+    let res = send(
+        &direct,
+        "GET",
+        "/api/v1/me",
+        &[("authorization", &bearer)],
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK);
+    assert_eq!(res.json()["role"], "viewer");
+    assert_eq!(res.json()["can_log_out"], false);
 }
