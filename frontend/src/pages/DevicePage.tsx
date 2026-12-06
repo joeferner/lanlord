@@ -23,9 +23,11 @@ import {
   useDeviceRouter,
   useDeviceUpnp,
   useDismissMergeSuggestion,
+  useMergeRules,
   useMergeSuggestions,
   useRescanDevice,
   useScanStatus,
+  useSetMergeRules,
   useSettings,
   useWakeDevice,
 } from "@/api/hooks";
@@ -38,6 +40,8 @@ import { MergeDialog } from "@/components/MergeDialog";
 import { PresenceBar } from "@/components/PresenceBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -159,6 +163,7 @@ function DeviceDetail({ device }: { device: Device }) {
           <PresenceCard device={device} className="lg:col-span-2" />
           <IpHistoryCard device={device} />
           <TimelineCard device={device} className="lg:col-span-2" />
+          <MergeRulesCard device={device} className="lg:col-span-3" />
           <ConnectedDevicesCard device={device} className="lg:col-span-3" />
           <RouterCard device={device} className="lg:col-span-3" />
           <DhcpCard device={device} className="lg:col-span-3" />
@@ -255,6 +260,122 @@ function MergeSuggestionBanner({
       )}
       {dismiss.error && <p className="w-full text-destructive">{dismiss.error.message}</p>}
     </div>
+  );
+}
+
+/** A name as rules match it: letters and digits, lowercase (`Sam's iPhone` is `Sams-iPhone`). */
+function ruleKey(name: string): string {
+  return name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/**
+ * Opt-in auto-merge: a new device with private MACs that sends one of these
+ * names is merged into this one. Shown for devices with a private MAC, or
+ * that have rules.
+ */
+function MergeRulesCard({ device, className }: { device: Device; className?: string }) {
+  const { data, error } = useMergeRules(device.id);
+  const setRules = useSetMergeRules();
+  const canEdit = useCanEdit();
+  const [typed, setTyped] = useState("");
+  const rules = data?.rules ?? [];
+  if (!data || (!device.random_mac && rules.length === 0)) {
+    return error ? <p className={cn("text-sm text-destructive", className)}>{error.message}</p> : null;
+  }
+  const seenSignal = new Map(data.seen.map((s) => [ruleKey(s.name), s.signal]));
+  const ruleKeys = new Set(rules.map((r) => ruleKey(r.name)));
+  const options = [
+    ...rules.map((r) => ({ name: r.name, checked: true, sharedWith: r.shared_with })),
+    ...data.seen.filter((s) => !ruleKeys.has(ruleKey(s.name))).map((s) => ({ name: s.name, checked: false, sharedWith: [] })),
+  ];
+  const names = rules.map((r) => r.name);
+  const save = (next: string[]) => setRules.mutate({ id: device.id, names: next }, { onSuccess: () => setTyped("") });
+  const toggle = (name: string, on: boolean) =>
+    save(on ? [...names, name] : names.filter((n) => ruleKey(n) !== ruleKey(name)));
+
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>Auto-merge</CardTitle>
+        <CardDescription>
+          A private MAC can change, for example when a phone forgets the network or has its network settings reset. When a new
+          device sends one of these names, lanlord merges it into this one automatically.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3 text-sm">
+        {options.length === 0 ? (
+          <p className="text-muted-foreground">
+            It has not sent a name of its own yet. Generic names such as <em>iPhone</em> cannot be used. Give the phone a
+            name of its own (on an iPhone: Settings → General → About → Name), which it sends at its next lease renewal, or
+            type the name it sends below.
+          </p>
+        ) : (
+          <ul className="space-y-2">
+            {options.map((o) => (
+              <li key={ruleKey(o.name)}>
+                <label className={cn("flex items-start gap-2.5", canEdit && "cursor-pointer")}>
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={o.checked}
+                    disabled={!canEdit || setRules.isPending}
+                    onCheckedChange={(v) => toggle(o.name, v)}
+                  />
+                  <span>
+                    New devices that send <strong className="font-medium">{o.name}</strong>
+                    {seenSignal.has(ruleKey(o.name)) && (
+                      <span className="text-muted-foreground">
+                        {" "}
+                        · its {signalText[seenSignal.get(ruleKey(o.name))!]}
+                      </span>
+                    )}
+                    {o.sharedWith.length > 0 && (
+                      <span className="block text-amber-600 dark:text-amber-400">
+                        Also a rule on{" "}
+                        {o.sharedWith.map((d, i) => (
+                          <span key={d.id}>
+                            {i > 0 && ", "}
+                            <Link to={`/devices/${d.id}`} className="underline underline-offset-2">
+                              {d.name ?? "an unnamed device"}
+                            </Link>
+                          </span>
+                        ))}
+                        : this name merges into neither while both have it.
+                      </span>
+                    )}
+                  </span>
+                </label>
+              </li>
+            ))}
+          </ul>
+        )}
+        {canEdit && (
+          <form
+            className="flex max-w-md gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (typed.trim()) save([...names, typed.trim()]);
+            }}
+          >
+            <Input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              placeholder="Another name it sends"
+              aria-label="Another name it sends"
+              maxLength={63}
+            />
+            <Button type="submit" variant="outline" disabled={!typed.trim() || setRules.isPending}>
+              Add
+            </Button>
+          </form>
+        )}
+        {setRules.error && <p className="text-destructive">{setRules.error.message}</p>}
+        <p className="text-xs text-muted-foreground">
+          A device is merged only if lanlord first saw it in the last 10 minutes, all its MACs are private, this device is
+          offline, no other device has a rule for the name, and their operating systems match. Only DHCP and mDNS host names
+          count; router names do not. Every automatic merge is recorded in the timeline.
+        </p>
+      </CardContent>
+    </Card>
   );
 }
 

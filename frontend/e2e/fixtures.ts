@@ -31,6 +31,8 @@ export interface FakeHost {
    * a device that was online and missed the broadcasts. Default false.
    */
   misses_broadcasts?: boolean;
+  /** The DHCP host name it sends, heard just before each sweep it answers (with an iOS fingerprint). */
+  dhcp_hostname?: string;
 }
 
 /** A client in the fake router's client list. */

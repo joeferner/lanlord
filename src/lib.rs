@@ -14,6 +14,7 @@ pub mod live;
 pub mod mac;
 pub mod mcp;
 pub mod mdns;
+pub mod merge_rules;
 pub mod merge_suggest;
 pub mod metrics;
 pub mod names;

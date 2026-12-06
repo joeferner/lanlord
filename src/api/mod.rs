@@ -11,6 +11,7 @@ mod import;
 mod info;
 mod locations;
 mod me;
+mod merge_rules;
 mod merge_suggestions;
 mod scan;
 mod settings;
@@ -174,6 +175,7 @@ fn api_router() -> OpenApiRouter<AppState> {
             .merge(dhcp::router())
             .merge(events::router())
             .merge(locations::router())
+            .merge(merge_rules::router())
             .merge(merge_suggestions::router())
             .merge(scan::router())
             .merge(settings::router())

@@ -929,6 +929,87 @@ async fn merge_suggestions_api() {
 }
 
 #[tokio::test]
+async fn merge_rules_api() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let (_, a) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:01"], "name": "Sam's phone"})),
+    )
+    .await;
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Old phone"})),
+    )
+    .await;
+    let (a, b) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+    let now = chrono::Utc::now();
+    db.record_mdns_host("02:00:00:00:00:01", "Sams-iPhone.local", now)
+        .await
+        .unwrap();
+    db.record_mdns_host("02:00:00:00:00:01", "iPhone.local", now)
+        .await
+        .unwrap();
+
+    let path = format!("/api/v1/devices/{a}/merge-rules");
+    let (s, got) = call(&app, "GET", &path, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        got,
+        json!({"rules": [], "seen": [{"name": "Sams-iPhone", "signal": "mdns"}]}),
+        "generic names are not offered"
+    );
+
+    let (s, got) = call(
+        &app,
+        "PUT",
+        &path,
+        Some(json!({"names": [" Sams-iPhone ", "sams iphone", "Sams-iPad"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        got["rules"],
+        json!([
+            {"name": "Sams-iPhone", "shared_with": []},
+            {"name": "Sams-iPad", "shared_with": []},
+        ])
+    );
+
+    // Another device with the same rule is pointed out.
+    call(
+        &app,
+        "PUT",
+        &format!("/api/v1/devices/{b}/merge-rules"),
+        Some(json!({"names": ["SAMS-IPHONE"]})),
+    )
+    .await;
+    let (_, got) = call(&app, "GET", &path, None).await;
+    assert_eq!(
+        got["rules"][0]["shared_with"],
+        json!([{"id": b, "name": "Old phone"}])
+    );
+
+    for bad in [json!({"names": ["iPhone"]}), json!({"names": [""]})] {
+        let (s, body) = call(&app, "PUT", &path, Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    }
+    let (s, _) = call(&app, "GET", "/api/v1/devices/9999/merge-rules", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = call(
+        &app,
+        "PUT",
+        "/api/v1/devices/9999/merge-rules",
+        Some(json!({"names": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
 async fn device_types() {
     let app = app().await;
     // Brother makes printers; the name is more specific than the vendor.

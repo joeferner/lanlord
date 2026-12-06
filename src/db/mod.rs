@@ -16,6 +16,7 @@ mod evidence;
 mod ignore;
 mod locations;
 mod mdns;
+mod merge_rules;
 mod merge_suggest;
 mod presence;
 mod probes;
@@ -197,6 +198,7 @@ impl Db {
         with_pool!(self, p => {
             for sql in [
                 "DELETE FROM merge_dismissals",
+                "DELETE FROM merge_rules",
                 "DELETE FROM device_events",
                 "DELETE FROM probe_results",
                 "DELETE FROM device_tags",

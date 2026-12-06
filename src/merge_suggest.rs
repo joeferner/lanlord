@@ -11,9 +11,10 @@
 //! Generic names (`iPhone`, `Galaxy-S23`, `android-…`, `MacBook-Pro`) never
 //! count: many devices send them. A router name does not count either when
 //! the device itself sent a different host name: some routers (the Deco)
-//! give a client the name of the one that had its address before. Accepting a suggestion runs the manual
-//! merge; nothing is merged automatically. A suggestion the user turned down
-//! is not made again.
+//! give a client the name of the one that had its address before.
+//! Accepting a suggestion runs the manual merge (automatic merges are
+//! opt-in: see [`crate::merge_rules`]). A suggestion the user turned down is
+//! not made again.
 
 use std::collections::{HashMap, HashSet};
 
@@ -152,7 +153,7 @@ pub fn suggest(devices: &[Facts], dismissed: &HashSet<(i64, i64)>) -> Vec<Sugges
 
 /// A name's letters and digits, lowercase: a router shows `kitchen-tablet`
 /// as `Kitchen Tablet`.
-fn letters(name: &str) -> String {
+pub(crate) fn letters(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)

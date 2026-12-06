@@ -684,10 +684,24 @@ impl Db {
     /// Returns `None` if either device does not exist. The caller checks
     /// that they differ.
     pub async fn merge_devices(&self, target: i64, source: i64) -> sqlx::Result<Option<Device>> {
+        self.merge_devices_noting(target, source, None).await
+    }
+
+    /// [`Db::merge_devices`], adding `note` to the `merged` event (why it
+    /// was merged, for automatic merges).
+    pub async fn merge_devices_noting(
+        &self,
+        target: i64,
+        source: i64,
+        note: Option<&str>,
+    ) -> sqlx::Result<Option<Device>> {
         let Some(src) = self.get_device_row(source).await? else {
             return Ok(None);
         };
-        let detail = merge_detail(&src);
+        let detail = match note {
+            Some(note) => format!("{}; {note}", merge_detail(&src)),
+            None => merge_detail(&src),
+        };
         let now = Utc::now();
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
@@ -718,6 +732,10 @@ impl Db {
                  (SELECT s.probe FROM probe_results s WHERE s.device_id = $2 AND s.ran_at > probe_results.ran_at)",
                 "UPDATE probe_results SET device_id = $1 WHERE device_id = $2 \
                  AND probe NOT IN (SELECT probe FROM probe_results WHERE device_id = $1)",
+                // The source's merge rules (ones the target lacks) carry over.
+                "INSERT INTO merge_rules (device_id, name, name_key, created_at) \
+                 SELECT $1, name, name_key, created_at FROM merge_rules WHERE device_id = $2 \
+                 AND name_key NOT IN (SELECT name_key FROM merge_rules WHERE device_id = $1)",
                 "UPDATE devices SET connected_to_id = $1 WHERE connected_to_id = $2 AND id <> $1",
                 // The target was connected to the source: that link is gone.
                 "UPDATE devices SET connected_to_id = NULL, connected_port = NULL, connected_source = NULL \

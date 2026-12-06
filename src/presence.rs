@@ -370,6 +370,11 @@ impl Tracker {
             self.db
                 .sync_dhcp_names(Some(std::slice::from_ref(&mac)))
                 .await?;
+            // A merge rule may name it: then it joins the rule's device
+            // (and no new-device alert goes out for it).
+            if crate::merge_rules::apply(&self.db, &self.live).await > 0 {
+                self.alerter.check();
+            }
             self.prober.new_devices(&[id]);
             self.alerter.new_devices(vec![id]);
         } else if out.came_online {

@@ -688,6 +688,8 @@ impl Recorder {
         }
         if !changed.is_empty() {
             self.live.notify(&[Topic::Devices]);
+            // A new device may just have sent a host name a merge rule has.
+            crate::merge_rules::apply(&self.db, &self.live).await;
         }
         Ok(())
     }

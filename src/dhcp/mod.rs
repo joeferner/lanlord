@@ -272,6 +272,8 @@ impl Recorder {
                 .sync_dhcp_names(Some(std::slice::from_ref(&m.mac)))
                 .await?;
             self.live.notify(&[Topic::Devices]);
+            // A new device may just have sent a name a merge rule has.
+            crate::merge_rules::apply(&self.db, &self.live).await;
         }
         Ok(())
     }

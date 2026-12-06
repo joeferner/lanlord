@@ -1021,6 +1021,108 @@
         }
       }
     },
+    "/api/v1/devices/{id}/merge-rules": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Get a device's merge rules",
+        "description": "Opt-in auto-merge: a new device (first seen in the last few minutes)\nwhose MACs are all random and that sends a rule's name is merged into\nthis device, unless this device is online, rules on other devices match\ntoo, or their operating systems differ. Router names never count.",
+        "operationId": "get_merge_rules",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Set a device's merge rules",
+        "description": "Replaces the device's rules. Generic names (`iPhone`, `android-…`,\n`Galaxy-S23`) are refused: many devices send them.",
+        "operationId": "set_merge_rules",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetMergeRules"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeRules"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "A name is generic, empty or too long, or too many",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/{id}/probes": {
       "get": {
         "tags": [
@@ -3435,6 +3537,50 @@
           }
         }
       },
+      "MergeRule": {
+        "type": "object",
+        "required": [
+          "name",
+          "shared_with"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Sams-iPhone"
+          },
+          "shared_with": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RuleOwner"
+            },
+            "description": "Other devices with a rule for the same name. While there are any,\nnone of them is merged into by it."
+          }
+        }
+      },
+      "MergeRules": {
+        "type": "object",
+        "description": "A device's auto-merge rules, and the names a rule can be made from.",
+        "required": [
+          "rules",
+          "seen"
+        ],
+        "properties": {
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeRule"
+            },
+            "description": "New devices whose MACs are all random and that send one of these\nnames (as their DHCP or mDNS host name, ignoring case and punctuation)\nare merged into this device."
+          },
+          "seen": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeenName"
+            },
+            "description": "Specific names this device sent itself (DHCP and mDNS host names).\nGeneric ones such as `iPhone` are left out: they cannot be rules."
+          }
+        }
+      },
       "MergeSignal": {
         "type": "string",
         "description": "Where an identity was seen.",
@@ -3947,6 +4093,24 @@
           }
         }
       },
+      "RuleOwner": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ScanStatus": {
         "type": "object",
         "description": "The state of the scanner, as shown in the UI.",
@@ -4070,6 +4234,23 @@
           }
         }
       },
+      "SeenName": {
+        "type": "object",
+        "required": [
+          "name",
+          "signal"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "Sams-iPhone"
+          },
+          "signal": {
+            "$ref": "#/components/schemas/MergeSignal",
+            "description": "`dhcp` or `mdns`."
+          }
+        }
+      },
       "ServerInfo": {
         "type": "object",
         "required": [
@@ -4087,6 +4268,22 @@
             "example": "0.1.0"
           }
         }
+      },
+      "SetMergeRules": {
+        "type": "object",
+        "required": [
+          "names"
+        ],
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The rule names; replaces the device's rules. Empty removes them."
+          }
+        },
+        "additionalProperties": false
       },
       "Settings": {
         "type": "object",

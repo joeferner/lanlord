@@ -595,7 +595,7 @@ any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`
 When a device you know comes back under a new MAC, open the new device and choose **Merge into…** to fold it into the
 one you set up. The new device's MACs, history and tags move over and it is deleted; the device you merge into keeps
 its name, location, comments, type and alert settings. A down alert sent for either device is followed by a "back
-up" alert once the merged device is online. Merging is never automatic and cannot be undone.
+up" alert once the merged device is online. Merging cannot be undone, and is automatic only with a merge rule (below).
 
 lanlord suggests such merges itself. A device whose MACs are all random gets a banner on its page (and a merge icon in
 the devices list) when an offline device went by the same **specific** name: the same DHCP host name with the same
@@ -604,6 +604,16 @@ devices send (`iPhone`, `iPhone-15-Pro`, `Galaxy-S23`, `MacBook-Pro`, `android-�
 of their own (on an iPhone: Settings → General → About → Name) for this to work. **Merge into…** in the banner opens
 the merge with that device picked; **Not the same** turns the suggestion down for good. Through the API:
 `GET /api/v1/merge-suggestions`.
+
+To have lanlord merge on its own, tick a name under **Auto-merge** on the device's page (the specific names it sent are
+offered) or type one. A new device that sends that name as its DHCP or mDNS host name is then merged into it, but only
+when all of these hold: lanlord first saw the new device in the last 10 minutes and all its MACs are random; nobody
+has named it or marked it known; no other device has a rule for the name; the device with the rule is offline (if it
+is online, two devices use the name at once, and nothing is merged); and when both have a known operating system,
+it is the same kind (so a guest's Android sending the same name is left alone). Router names never count, since
+some routers give a new client the name of the one that had its address before. Generic names are refused. Each
+automatic merge records a `merged` event naming the rule and the name that matched. Through the API:
+`GET` and `PUT /api/v1/devices/{id}/merge-rules`.
 
 ### Ignoring devices
 
