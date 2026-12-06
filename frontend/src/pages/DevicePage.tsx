@@ -38,6 +38,7 @@ import { deviceTypes } from "@/deviceTypes";
 import { EventList } from "@/components/EventList";
 import { MergeDialog } from "@/components/MergeDialog";
 import { PhoneNamingHelp } from "@/components/PhoneNamingHelp";
+import { ScrollFade } from "@/components/ScrollFade";
 import { PresenceBar } from "@/components/PresenceBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -719,35 +720,37 @@ function IpHistoryCard({ device }: { device: Device }) {
           {rows && rows.length <= 1 ? "The address has not changed." : "Addresses the device has used"}
         </CardDescription>
       </CardHeader>
-      <CardContent className="max-h-72 overflow-y-auto">
-        {changes.error && <p className="text-sm text-destructive">{changes.error.message}</p>}
-        {rows && rows.length > 0 && (
-          <Table className="max-w-2xl">
-            <TableHeader>
-              <TableRow className="text-xs hover:bg-transparent">
-                <TableHead className="pl-0">Address</TableHead>
-                <TableHead>From</TableHead>
-                <TableHead className="pr-0 text-right">For</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r, i) => (
-                <TableRow key={i} className="hover:bg-transparent">
-                  <TableCell className="pl-0 font-mono text-xs">
-                    {r.ip ?? "?"}
-                    {r.until === null && <span className="ml-2 font-sans text-primary">current</span>}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground" title={fullDate(r.from)}>
-                    {r.from ? timeAgo(r.from) : "earlier"}
-                  </TableCell>
-                  <TableCell className="pr-0 text-right text-muted-foreground tabular-nums">
-                    {r.from ? duration((r.until ? new Date(r.until).getTime() : now) - new Date(r.from).getTime()) : "—"}
-                  </TableCell>
+      <CardContent>
+        <ScrollFade className="max-h-72">
+          {changes.error && <p className="text-sm text-destructive">{changes.error.message}</p>}
+          {rows && rows.length > 0 && (
+            <Table className="max-w-2xl">
+              <TableHeader>
+                <TableRow className="text-xs hover:bg-transparent">
+                  <TableHead className="pl-0">Address</TableHead>
+                  <TableHead>From</TableHead>
+                  <TableHead className="pr-0 text-right">For</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+              </TableHeader>
+              <TableBody>
+                {rows.map((r, i) => (
+                  <TableRow key={i} className="hover:bg-transparent">
+                    <TableCell className="pl-0 font-mono text-xs">
+                      {r.ip ?? "?"}
+                      {r.until === null && <span className="ml-2 font-sans text-primary">current</span>}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground" title={fullDate(r.from)}>
+                      {r.from ? timeAgo(r.from) : "earlier"}
+                    </TableCell>
+                    <TableCell className="pr-0 text-right text-muted-foreground tabular-nums">
+                      {r.from ? duration((r.until ? new Date(r.until).getTime() : now) - new Date(r.from).getTime()) : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </ScrollFade>
       </CardContent>
     </Card>
   );
@@ -762,24 +765,26 @@ function TimelineCard({ device, className }: { device: Device; className?: strin
         <CardTitle>Timeline</CardTitle>
         <CardDescription>Presence and address changes, newest first</CardDescription>
       </CardHeader>
-      <CardContent className="max-h-96 overflow-y-auto">
-        {history.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
-        {history.error && <p className="text-sm text-destructive">{history.error.message}</p>}
-        {history.data && events.length === 0 && (
-          <p className="text-sm text-muted-foreground">No events yet. They are recorded from the next scan on.</p>
-        )}
-        <EventList events={events} />
-        {history.hasNextPage && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-4"
-            disabled={history.isFetchingNextPage}
-            onClick={() => void history.fetchNextPage()}
-          >
-            {history.isFetchingNextPage ? "Loading…" : "Load older events"}
-          </Button>
-        )}
+      <CardContent>
+        <ScrollFade className="max-h-96">
+          {history.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
+          {history.error && <p className="text-sm text-destructive">{history.error.message}</p>}
+          {history.data && events.length === 0 && (
+            <p className="text-sm text-muted-foreground">No events yet. They are recorded from the next scan on.</p>
+          )}
+          <EventList events={events} />
+          {history.hasNextPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              disabled={history.isFetchingNextPage}
+              onClick={() => void history.fetchNextPage()}
+            >
+              {history.isFetchingNextPage ? "Loading…" : "Load older events"}
+            </Button>
+          )}
+        </ScrollFade>
       </CardContent>
     </Card>
   );
