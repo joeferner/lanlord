@@ -724,6 +724,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Device summary
+         * @description How many devices there are, online, offline, new and not marked as known,
+         *     for dashboards such as Homepage. Small and stable: fields are only ever
+         *     added. A read-only API token is enough.
+         */
+        get: operations["get_summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/checks": {
         parameters: {
             query?: never;
@@ -1969,6 +1991,54 @@ export interface components {
              *     Docker `02:42`). Sorted by prefix.
              */
             vendor_overrides: components["schemas"]["VendorOverride"][];
+        };
+        /**
+         * @description Device counts for dashboards, e.g. a Homepage widget.
+         *
+         *     Devices without a MAC (added by hand) and ignored devices are not counted,
+         *     as in the `lanlord_devices` metric. Fields are only ever added.
+         */
+        Summary: {
+            /**
+             * Format: date-time
+             * @description When the last sweep finished (whether it worked or not); `null` before
+             *     the first one or with scanning turned off.
+             */
+            last_scan_at?: string | null;
+            /**
+             * Format: int32
+             * @description Not marked as known, and first seen in the last 24 hours.
+             * @example 1
+             */
+            new: number;
+            /**
+             * Format: int32
+             * @example 11
+             */
+            offline: number;
+            /**
+             * Format: int32
+             * @example 31
+             */
+            online: number;
+            /**
+             * Format: int32
+             * @description Devices counted: `online + offline`.
+             * @example 42
+             */
+            total: number;
+            /**
+             * Format: int32
+             * @description Not marked as known, whenever they were first seen (includes `new`).
+             * @example 3
+             */
+            unknown: number;
+            /**
+             * Format: int32
+             * @description Watched devices that are offline.
+             * @example 0
+             */
+            watched_offline: number;
         };
         /**
          * @description A free-form label for devices (e.g. "IoT", "family", "work").
@@ -3573,6 +3643,25 @@ export interface operations {
                 };
                 content: {
                     "text/event-stream": components["schemas"]["Change"];
+                };
+            };
+        };
+    };
+    get_summary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Summary"];
                 };
             };
         };

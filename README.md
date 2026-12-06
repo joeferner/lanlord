@@ -689,6 +689,49 @@ person under Settings → People → **Track devices**.
   `lanlord_db_table_rows{table}` (rows in each database table, to watch the database's size). The chart can create a Prometheus
   Operator ServiceMonitor (`serviceMonitor.enabled`).
 
+### Dashboards (Homepage, Grafana)
+
+`GET /api/v1/summary` returns device counts for dashboards, and is small and stable (fields are only ever added):
+
+```json
+{"total": 42, "online": 31, "offline": 11, "new": 1, "unknown": 3, "watched_offline": 0,
+ "last_scan_at": "2026-12-06T17:10:36Z"}
+```
+
+`new` counts devices nobody has marked as known that lanlord first saw in the last 24 hours, the ones the web UI badges
+**New**. `unknown` counts every device not marked as known, `new` included. Devices without a MAC and ignored devices
+are not counted, as in the `lanlord_devices` metric.
+
+For [Homepage](https://gethomepage.dev), create a read-only [API token](#api-tokens) and use the `customapi` widget
+(the block display shows up to four fields):
+
+```yaml
+- lanlord:
+    icon: mdi-lan
+    href: https://lanlord.example.com
+    widget:
+      type: customapi
+      url: https://lanlord.example.com/api/v1/summary
+      headers:
+        Authorization: Bearer {{HOMEPAGE_VAR_LANLORD_TOKEN}}
+      mappings:
+        - field: online
+          label: Online
+        - field: offline
+          label: Offline
+        - field: new
+          label: New
+        - field: unknown
+          label: Unknown
+```
+
+A Grafana dashboard for `/metrics` is in [charts/lanlord/dashboards/lanlord.json](charts/lanlord/dashboards/lanlord.json):
+devices online, offline, not known and watched-but-offline, presence changes, sweep duration and results, passive
+sightings, router polls, alerts, probes and table sizes. Import it under **Dashboards → New → Import**. It picks the
+Prometheus data source from a variable at the top, so it works whatever the data source is called, and an
+**Instance** variable picks among several lanlords. With the Helm chart, `grafanaDashboard.enabled` creates a
+ConfigMap labelled `grafana_dashboard: "1"`, which the Grafana sidecar in kube-prometheus-stack loads on its own.
+
 ## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the checks to run before a pull request and how to add a router
@@ -946,7 +989,7 @@ examples/       oui_compact: converts IEEE CSVs to data/oui.tsv; demo_seed: made
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
 tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP, probe-queue, SNMP (against a fake agent) and nmap (against a fake nmap script) tests
-charts/lanlord/ Helm chart
+charts/lanlord/ Helm chart; dashboards/lanlord.json is the Grafana dashboard
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart), release and screenshot workflows
 ```

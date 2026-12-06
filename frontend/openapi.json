@@ -1914,6 +1914,27 @@
         }
       }
     },
+    "/api/v1/summary": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Device summary",
+        "description": "How many devices there are, online, offline, new and not marked as known,\nfor dashboards such as Homepage. Small and stable: fields are only ever\nadded. A read-only API token is enough.",
+        "operationId": "get_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Summary"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/checks": {
       "get": {
         "tags": [
@@ -4552,6 +4573,68 @@
               "$ref": "#/components/schemas/VendorOverride"
             },
             "description": "Vendor names for MAC prefixes, ahead of the IEEE registry: virtual\nmachines, containers, home-made boards. The longest matching prefix\nwins; they also name locally administered MACs (QEMU `52:54:00`,\nDocker `02:42`). Sorted by prefix."
+          }
+        }
+      },
+      "Summary": {
+        "type": "object",
+        "description": "Device counts for dashboards, e.g. a Homepage widget.\n\nDevices without a MAC (added by hand) and ignored devices are not counted,\nas in the `lanlord_devices` metric. Fields are only ever added.",
+        "required": [
+          "total",
+          "online",
+          "offline",
+          "new",
+          "unknown",
+          "watched_offline"
+        ],
+        "properties": {
+          "last_scan_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When the last sweep finished (whether it worked or not); `null` before\nthe first one or with scanning turned off."
+          },
+          "new": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Not marked as known, and first seen in the last 24 hours.",
+            "example": 1,
+            "minimum": 0
+          },
+          "offline": {
+            "type": "integer",
+            "format": "int32",
+            "example": 11,
+            "minimum": 0
+          },
+          "online": {
+            "type": "integer",
+            "format": "int32",
+            "example": 31,
+            "minimum": 0
+          },
+          "total": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Devices counted: `online + offline`.",
+            "example": 42,
+            "minimum": 0
+          },
+          "unknown": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Not marked as known, whenever they were first seen (includes `new`).",
+            "example": 3,
+            "minimum": 0
+          },
+          "watched_offline": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Watched devices that are offline.",
+            "example": 0,
+            "minimum": 0
           }
         }
       },

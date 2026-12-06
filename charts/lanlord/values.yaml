@@ -223,6 +223,21 @@ serviceMonitor:
   scrapeTimeout: ""
   labels: {}
 
+# A ConfigMap holding the Grafana dashboard (dashboards/lanlord.json), for
+# Grafana's dashboard sidecar (kube-prometheus-stack and the Grafana chart
+# load ConfigMaps labelled grafana_dashboard). The dashboard picks its
+# Prometheus data source from a variable, so it needs no editing.
+grafanaDashboard:
+  enabled: false
+  # Label the sidecar looks for; match its `label`/`labelValue`.
+  labels:
+    grafana_dashboard: "1"
+  # e.g. grafana_folder: Network (with the sidecar's folderAnnotation).
+  annotations: {}
+  # Namespace for the ConfigMap; empty: the release's. Set it when the
+  # sidecar only watches Grafana's own namespace.
+  namespace: ""
+
 livenessProbe:
   httpGet:
     path: /healthz
