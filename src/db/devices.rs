@@ -82,6 +82,9 @@ pub struct Device {
     pub static_ip_source: Option<String>,
     /// Watched devices get up/down alerts.
     pub watched: bool,
+    /// Its presence is published over MQTT (and announced to Home Assistant
+    /// through MQTT discovery), for presence detection elsewhere.
+    pub mqtt_publish: bool,
     /// Minutes this device may be offline before a down alert; `null` uses
     /// the `alert_down_grace_minutes` setting.
     pub alert_grace_minutes: Option<u32>,
@@ -120,6 +123,7 @@ pub struct NewDevice {
     pub static_ip: bool,
     pub static_ip_source: Option<String>,
     pub watched: bool,
+    pub mqtt_publish: bool,
     pub alert_grace_minutes: Option<u32>,
     pub known: bool,
     pub device_type: Option<DeviceType>,
@@ -138,6 +142,7 @@ pub struct DeviceChanges {
     pub static_ip: bool,
     pub static_ip_source: Option<String>,
     pub watched: bool,
+    pub mqtt_publish: bool,
     pub alert_grace_minutes: Option<u32>,
     pub known: bool,
     /// Tag names, trimmed and without duplicates (ignoring case).
@@ -158,6 +163,7 @@ impl From<&Device> for DeviceChanges {
             static_ip: d.static_ip,
             static_ip_source: d.static_ip_source.clone(),
             watched: d.watched,
+            mqtt_publish: d.mqtt_publish,
             alert_grace_minutes: d.alert_grace_minutes,
             known: d.known,
             tags: d.tags.clone(),
@@ -182,6 +188,7 @@ struct DeviceRow {
     static_ip: bool,
     static_ip_source: Option<String>,
     watched: bool,
+    mqtt_publish: bool,
     alert_grace_minutes: Option<i32>,
     known: bool,
     ignored: bool,
@@ -226,6 +233,7 @@ impl DeviceRow {
             static_ip: self.static_ip,
             static_ip_source: self.static_ip_source,
             watched: self.watched,
+            mqtt_publish: self.mqtt_publish,
             alert_grace_minutes: self.alert_grace_minutes.and_then(|m| u32::try_from(m).ok()),
             known: self.known,
             ignored: self.ignored,
@@ -375,7 +383,7 @@ macro_rules! select_devices {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
      d.connected_to_id, c.name AS connected_to_name, d.connected_port, d.connected_source, \
-     d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
+     d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.mqtt_publish, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id \
      LEFT JOIN devices c ON c.id = d.connected_to_id ",
@@ -509,8 +517,8 @@ impl Db {
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
                  known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source, \
-                 connected_to_id, connected_port, connected_source) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15) RETURNING id",
+                 connected_to_id, connected_port, connected_source, mqtt_publish) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15, $16) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -527,6 +535,7 @@ impl Db {
             .bind(new.connected_to_id)
             .bind(&new.connected_port)
             .bind(&new.connected_source)
+            .bind(new.mqtt_publish)
             .fetch_one(&mut *tx)
             .await?;
             for mac in &new.macs {
@@ -567,7 +576,7 @@ impl Db {
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
                  static_ip = $5, watched = $6, known = $7, device_type = $8, updated_at = $9, \
                  alert_grace_minutes = $11, down_alerted = (down_alerted AND $6), static_ip_source = $12, \
-                 connected_to_id = $13, connected_port = $14, connected_source = $15 \
+                 connected_to_id = $13, connected_port = $14, connected_source = $15, mqtt_publish = $16 \
                  WHERE id = $10",
             )
             .bind(&c.name)
@@ -585,6 +594,7 @@ impl Db {
             .bind(c.connected_to_id)
             .bind(&c.connected_port)
             .bind(&c.connected_source)
+            .bind(c.mqtt_publish)
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -607,7 +617,7 @@ impl Db {
     /// Deletes devices that only ever had random (locally administered)
     /// MACs, are offline, were last seen before `cutoff` and that the user
     /// never touched: no name, type, location, comments, tags or grace set
-    /// by them, and not known or watched. Phones and laptops leave these
+    /// by them, and not known, watched or published over MQTT. Phones and laptops leave these
     /// behind when they change MAC. Returns the IDs deleted.
     pub async fn forget_stale_random_mac_devices(
         &self,
@@ -617,7 +627,7 @@ impl Db {
             sqlx::query_as(
                 "SELECT d.id, m.mac FROM devices d JOIN device_macs m ON m.device_id = d.id \
                  WHERE NOT d.online AND d.last_seen < $1 \
-                 AND NOT d.known AND NOT d.watched \
+                 AND NOT d.known AND NOT d.watched AND NOT d.mqtt_publish \
                  AND (d.name_source IS NULL OR d.name_source <> 'user') \
                  AND d.device_type IS NULL AND d.location_id IS NULL \
                  AND (d.comments IS NULL OR d.comments = '') AND d.alert_grace_minutes IS NULL \

@@ -102,6 +102,7 @@ async fn api_get(db: &Db, uri: &str) -> Value {
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
         waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+        mqtt: lanlord::mqtt::Mqtt::disabled(),
     });
     let res = app
         .oneshot(Request::get(uri).body(Body::empty()).unwrap())

@@ -70,6 +70,7 @@ async fn app_with_waker(live: Live, waker: Waker) -> (Router, Db) {
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
         waker,
+        mqtt: lanlord::mqtt::Mqtt::disabled(),
     });
     (app, db)
 }
@@ -926,6 +927,30 @@ async fn merge_suggestions_api() {
         let (s, _) = call(&app, "POST", "/api/v1/merge-suggestions/dismiss", Some(bad)).await;
         assert_eq!(s, StatusCode::BAD_REQUEST);
     }
+}
+
+#[tokio::test]
+async fn mqtt_api() {
+    let (app, _db) = app_and_db(Live::new()).await;
+    let (s, status) = call(&app, "GET", "/api/v1/mqtt", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(status["configured"], false);
+    assert_eq!(status["connected"], false);
+
+    let (_, d) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:01"], "mqtt_publish": true})),
+    )
+    .await;
+    assert_eq!(d["mqtt_publish"], true);
+    let path = format!("/api/v1/devices/{}", d["id"]);
+    let (s, d) = call(&app, "PATCH", &path, Some(json!({"mqtt_publish": false}))).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(d["mqtt_publish"], false);
+    let (_, d) = call(&app, "PATCH", &path, Some(json!({"name": "Phone"}))).await;
+    assert_eq!(d["mqtt_publish"], false, "kept when not given");
 }
 
 #[tokio::test]

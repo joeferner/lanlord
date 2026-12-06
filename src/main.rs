@@ -182,6 +182,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     );
     health.log_summary_when_ready(health::SUMMARY_WAIT);
     lanlord::retention::start(db.clone(), live.clone());
+    let mqtt = lanlord::mqtt::Mqtt::start(&config.mqtt, db.clone(), oui.clone(), live.clone())?;
     let auth = Auth::new(&config.auth, db.clone())?;
     auth.start_pruning();
     let base = config.base_path()?;
@@ -197,6 +198,7 @@ async fn serve(config: Config) -> anyhow::Result<()> {
             prober,
             health,
             waker: Waker::new(config.scan.clone()),
+            mqtt: mqtt.clone(),
         },
         &base,
     );
@@ -228,6 +230,8 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         live.shutdown();
     })
     .await?;
+    // Tell MQTT subscribers that lanlord is going away.
+    mqtt.wait_stopped(std::time::Duration::from_secs(3)).await;
     Ok(())
 }
 

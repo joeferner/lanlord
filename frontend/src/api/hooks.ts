@@ -494,6 +494,16 @@ export function useSettings() {
  * What works on the server (raw sockets, ARP, DHCP capture, mDNS, SSDP, probes). Asks again every few seconds while a part
  * is still starting, then every minute.
  */
+/** The MQTT connection (configured in lanlord's configuration file, not in Settings). */
+export function useMqttStatus() {
+  return useQuery({
+    queryKey: ["mqtt"],
+    queryFn: () => unwrap(api.GET("/api/v1/mqtt")),
+    // Connecting takes a moment after startup; the published count follows edits.
+    refetchInterval: 15_000,
+  });
+}
+
 export function useSystemChecks() {
   return useQuery({
     queryKey: keys.checks,
