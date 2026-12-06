@@ -954,6 +954,44 @@ async fn mqtt_api() {
 }
 
 #[tokio::test]
+async fn summary_api() {
+    let (app, _db) = app_and_db(Live::new()).await;
+    let (s, sum) = call(&app, "GET", "/api/v1/summary", None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(sum["total"], 0);
+    assert_eq!(sum["new"], 0);
+    assert!(sum["last_scan_at"].is_null());
+
+    for body in [
+        json!({"macs": ["02:00:00:00:00:01"], "known": false}),
+        json!({"macs": ["02:00:00:00:00:02"], "watched": true}),
+        json!({"macs": ["02:00:00:00:00:03"]}),
+        // Not counted: no MAC, or ignored.
+        json!({"name": "Switch"}),
+        json!({"macs": ["02:00:00:00:00:04"], "known": false}),
+    ] {
+        let (s, _) = call(&app, "POST", "/api/v1/devices", Some(body)).await;
+        assert_eq!(s, StatusCode::CREATED);
+    }
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(json!({"ignore_list": ["02:00:00:00:00:04"]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, sum) = call(&app, "GET", "/api/v1/summary", None).await;
+    assert_eq!(
+        sum,
+        json!({
+            "total": 3, "online": 0, "offline": 3, "new": 1, "unknown": 1,
+            "watched_offline": 1, "last_scan_at": null,
+        })
+    );
+}
+
+#[tokio::test]
 async fn merge_rules_api() {
     let (app, db) = app_and_db(Live::new()).await;
     let (_, a) = call(

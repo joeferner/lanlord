@@ -17,6 +17,7 @@ mod mqtt;
 mod scan;
 mod settings;
 mod stream;
+mod summary;
 mod tags;
 mod tokens;
 
@@ -186,7 +187,8 @@ fn api_router() -> OpenApiRouter<AppState> {
             .merge(tokens::router())
             .merge(info::router())
             .merge(me::router())
-            .merge(mqtt::router()),
+            .merge(mqtt::router())
+            .merge(summary::router()),
     )
 }
 
