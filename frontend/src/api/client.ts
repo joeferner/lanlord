@@ -30,6 +30,7 @@ export type EventPage = components["schemas"]["EventPage"];
 export type Tag = components["schemas"]["Tag"];
 export type DeviceType = components["schemas"]["DeviceType"];
 export type Me = components["schemas"]["Me"];
+export type MqttStatus = components["schemas"]["MqttStatus"];
 export type Role = components["schemas"]["Role"];
 export type ApiToken = components["schemas"]["ApiToken"];
 export type CreateApiToken = components["schemas"]["CreateApiToken"];

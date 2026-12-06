@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Activity, ArrowLeft, Check, Eye, Merge, Pencil, Pin, Power, RefreshCw, Shuffle, X } from "lucide-react";
+import { Activity, ArrowLeft, Check, Eye, Merge, Pencil, Pin, Power, RadioTower, RefreshCw, Shuffle, X } from "lucide-react";
 import {
   ApiError,
   type Device,
@@ -439,6 +439,7 @@ function DetailsCard({ device }: { device: Device }) {
     device.known && { icon: Check, label: "Known" },
     device.static_ip && { icon: Pin, label: device.static_ip_source === "router" ? "Static IP (router reservation)" : "Static IP" },
     device.watched && { icon: Eye, label: "Watched" },
+    device.mqtt_publish && { icon: RadioTower, label: "Published to MQTT" },
   ].filter((f) => !!f);
   return (
     <Card>

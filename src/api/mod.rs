@@ -13,6 +13,7 @@ mod locations;
 mod me;
 mod merge_rules;
 mod merge_suggestions;
+mod mqtt;
 mod scan;
 mod settings;
 mod stream;
@@ -69,6 +70,7 @@ pub struct AppState {
     pub prober: Prober,
     pub health: Health,
     pub waker: Waker,
+    pub mqtt: crate::mqtt::Mqtt,
 }
 
 #[derive(OpenApi)]
@@ -183,7 +185,8 @@ fn api_router() -> OpenApiRouter<AppState> {
             .merge(tags::router())
             .merge(tokens::router())
             .merge(info::router())
-            .merge(me::router()),
+            .merge(me::router())
+            .merge(mqtt::router()),
     )
 }
 

@@ -198,6 +198,7 @@ async fn app_under(viewer_group: &str, prefix: &str) -> TestApp {
             prober: lanlord::probe::Prober::disabled(),
             health: lanlord::health::Health::new(),
             waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+            mqtt: lanlord::mqtt::Mqtt::disabled(),
         },
         &base,
     );
@@ -638,6 +639,7 @@ async fn mode_none_is_admin() {
         prober: lanlord::probe::Prober::disabled(),
         health: lanlord::health::Health::new(),
         waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+        mqtt: lanlord::mqtt::Mqtt::disabled(),
     });
     let res = call(&app, "GET", "/api/v1/me", None, None).await;
     assert_eq!(
@@ -953,6 +955,7 @@ fn proxy_app_with(config: &AuthConfig, db: &Db, peer: &str) -> Router {
             prober: lanlord::probe::Prober::disabled(),
             health: lanlord::health::Health::new(),
             waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+            mqtt: lanlord::mqtt::Mqtt::disabled(),
         },
         &base,
     );

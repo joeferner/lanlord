@@ -17,6 +17,7 @@ pub mod mdns;
 pub mod merge_rules;
 pub mod merge_suggest;
 pub mod metrics;
+pub mod mqtt;
 pub mod names;
 pub mod oui;
 pub mod presence;

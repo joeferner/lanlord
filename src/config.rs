@@ -51,6 +51,9 @@ pub struct Config {
     /// The nmap probe (an active probe; see the `disabled_probes` setting).
     #[serde(default)]
     pub nmap: NmapConfig,
+    /// Publishing device presence over MQTT (and Home Assistant discovery).
+    #[serde(default)]
+    pub mqtt: MqttConfig,
     /// A made-up network instead of the real one, for UI tests. Only in
     /// builds with the `fake-network` feature.
     #[cfg(feature = "fake-network")]
@@ -95,6 +98,97 @@ impl Default for SnmpConfig {
             enabled: true,
             community: Secret::new("public"),
         }
+    }
+}
+
+/// Publishing the presence of devices over MQTT, for Home Assistant (through
+/// MQTT discovery) and anything else that reads MQTT. Off while `host` is empty.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct MqttConfig {
+    /// Broker host name or address; empty turns MQTT off.
+    pub host: String,
+    /// Broker port: usually 1883, or 8883 with TLS.
+    pub port: u16,
+    pub username: String,
+    pub password: Secret,
+    /// Connect with TLS.
+    pub tls: bool,
+    /// With TLS: a PEM file with the CA certificate(s) to check the broker's
+    /// certificate against, for a broker with a private CA. Without it the
+    /// public web roots are used.
+    pub ca_file: Option<PathBuf>,
+    /// MQTT client ID; must differ between lanlord instances on one broker.
+    pub client_id: String,
+    /// First level of lanlord's own topics: `<topic_prefix>/status`,
+    /// `<topic_prefix>/device/<id>/state`, ...
+    pub topic_prefix: String,
+    /// Announce published devices to Home Assistant (MQTT discovery).
+    pub discovery: bool,
+    /// Home Assistant's discovery prefix.
+    pub discovery_prefix: String,
+    /// lanlord's address as people open it, e.g. `http://lanlord.lan:8686`
+    /// (with the base path, if any). When set, published devices link to
+    /// their page in lanlord.
+    pub public_url: String,
+}
+
+impl Default for MqttConfig {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: 1883,
+            username: String::new(),
+            password: Secret::default(),
+            tls: false,
+            ca_file: None,
+            client_id: "lanlord".into(),
+            topic_prefix: "lanlord".into(),
+            discovery: true,
+            discovery_prefix: "homeassistant".into(),
+            public_url: String::new(),
+        }
+    }
+}
+
+impl MqttConfig {
+    pub fn enabled(&self) -> bool {
+        !self.host.trim().is_empty()
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if !self.enabled() {
+            return Ok(());
+        }
+        anyhow::ensure!(self.port != 0, "mqtt.port must not be 0");
+        anyhow::ensure!(
+            !self.client_id.trim().is_empty(),
+            "mqtt.client_id must not be empty"
+        );
+        for (key, prefix) in [
+            ("mqtt.topic_prefix", &self.topic_prefix),
+            ("mqtt.discovery_prefix", &self.discovery_prefix),
+        ] {
+            anyhow::ensure!(
+                !prefix.is_empty()
+                    && !prefix.starts_with('/')
+                    && !prefix.ends_with('/')
+                    && !prefix.contains(['+', '#', '\0']),
+                "{key} must be a topic without wildcards or leading/trailing slashes, e.g. \"lanlord\""
+            );
+        }
+        if !self.public_url.is_empty() {
+            let url =
+                url::Url::parse(&self.public_url).context("mqtt.public_url is not a valid URL")?;
+            anyhow::ensure!(
+                matches!(url.scheme(), "http" | "https"),
+                "mqtt.public_url must be an http:// or https:// URL"
+            );
+        }
+        if let Some(ca) = &self.ca_file {
+            anyhow::ensure!(ca.exists(), "mqtt.ca_file {} not found", ca.display());
+        }
+        Ok(())
     }
 }
 
@@ -492,6 +586,7 @@ impl Default for Config {
             router: RouterConfig::default(),
             snmp: SnmpConfig::default(),
             nmap: NmapConfig::default(),
+            mqtt: MqttConfig::default(),
             #[cfg(feature = "fake-network")]
             fake_network: Default::default(),
         }
@@ -533,6 +628,7 @@ impl Config {
             config.auth.proxy.validate()?;
         }
         config.router.validate()?;
+        config.mqtt.validate()?;
         Ok(config)
     }
 
@@ -673,6 +769,35 @@ mod tests {
             jail.set_env("LANLORD_AUTH__PROXY__USER_HEADER", "X-Forwarded-User");
             jail.set_env("LANLORD_AUTH__PROXY__LOGOUT_URL", "/logout");
             assert!(Config::load(None).is_err(), "relative logout URL");
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn mqtt_config() {
+        figment::Jail::expect_with(|jail| {
+            let cfg = Config::load(None).unwrap();
+            assert!(!cfg.mqtt.enabled());
+            assert_eq!(cfg.mqtt.port, 1883);
+            assert!(cfg.mqtt.discovery);
+
+            jail.set_env("LANLORD_MQTT__HOST", "mqtt.lan");
+            jail.set_env("LANLORD_MQTT__USERNAME", "lanlord");
+            jail.set_env("LANLORD_MQTT__PASSWORD", "hunter2");
+            jail.set_env("LANLORD_MQTT__DISCOVERY", "false");
+            let cfg = Config::load(None).unwrap();
+            assert!(cfg.mqtt.enabled());
+            assert_eq!(cfg.mqtt.password.expose(), "hunter2");
+            assert!(!cfg.mqtt.discovery);
+            assert!(!format!("{cfg:?}").contains("hunter2"));
+
+            jail.set_env("LANLORD_MQTT__TOPIC_PREFIX", "home/#");
+            assert!(Config::load(None).is_err(), "wildcard in the prefix");
+            jail.set_env("LANLORD_MQTT__TOPIC_PREFIX", "home/lanlord");
+            jail.set_env("LANLORD_MQTT__PUBLIC_URL", "lanlord.lan");
+            assert!(Config::load(None).is_err(), "not a URL");
+            jail.set_env("LANLORD_MQTT__PUBLIC_URL", "http://lanlord.lan:8686");
+            assert!(Config::load(None).is_ok());
             Ok(())
         });
     }

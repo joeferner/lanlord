@@ -1738,6 +1738,27 @@
         }
       }
     },
+    "/api/v1/mqtt": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "MQTT status",
+        "description": "Whether a broker is configured (`mqtt.host` in the configuration) and\nconnected, and how many devices are published. Devices are published when\ntheir `mqtt_publish` is set: `<topic_prefix>/device/<id>/state` (`online`\n/ `offline`) and `.../attributes` (JSON), plus a Home Assistant discovery\nconfig when `discovery` is on.",
+        "operationId": "get_mqtt",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MqttStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/scan": {
       "get": {
         "tags": [
@@ -2518,6 +2539,10 @@
               "aa:bb:cc:dd:ee:ff"
             ]
           },
+          "mqtt_publish": {
+            "type": "boolean",
+            "description": "Publish its presence over MQTT (see `GET /mqtt`)."
+          },
           "name": {
             "type": [
               "string",
@@ -2584,6 +2609,7 @@
           "ips",
           "static_ip",
           "watched",
+          "mqtt_publish",
           "known",
           "ignored",
           "online",
@@ -2751,6 +2777,10 @@
               "null"
             ],
             "description": "Model the device reports over UPnP (model name and number) or mDNS,\nor an active probe found (e.g. over SNMP)."
+          },
+          "mqtt_publish": {
+            "type": "boolean",
+            "description": "Its presence is published over MQTT (and announced to Home Assistant\nthrough MQTT discovery), for presence detection elsewhere."
           },
           "name": {
             "type": [
@@ -3615,6 +3645,65 @@
             "type": "integer",
             "format": "int64",
             "description": "The offline device to merge it into."
+          }
+        }
+      },
+      "MqttStatus": {
+        "type": "object",
+        "description": "What `GET /api/v1/mqtt` shows.",
+        "required": [
+          "configured",
+          "tls",
+          "connected",
+          "topic_prefix",
+          "discovery",
+          "discovery_prefix",
+          "published"
+        ],
+        "properties": {
+          "broker": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`host:port`; `null` when not configured.",
+            "example": "mqtt.lan:1883"
+          },
+          "configured": {
+            "type": "boolean",
+            "description": "A broker is configured (`mqtt.host`)."
+          },
+          "connected": {
+            "type": "boolean"
+          },
+          "discovery": {
+            "type": "boolean",
+            "description": "Devices are announced to Home Assistant (MQTT discovery)."
+          },
+          "discovery_prefix": {
+            "type": "string",
+            "example": "homeassistant"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the last connection attempt failed; `null` once connected."
+          },
+          "published": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Devices published now.",
+            "minimum": 0
+          },
+          "tls": {
+            "type": "boolean"
+          },
+          "topic_prefix": {
+            "type": "string",
+            "description": "lanlord's topics start with this.",
+            "example": "lanlord"
           }
         }
       },
@@ -4692,6 +4781,13 @@
               "null"
             ],
             "format": "int64"
+          },
+          "mqtt_publish": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Publish its presence over MQTT, for presence detection elsewhere\n(Home Assistant and others; see `GET /mqtt`)."
           },
           "name": {
             "type": [

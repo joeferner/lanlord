@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from "react";
 import type { Check, Settings } from "@/api/client";
-import { useProbes, useScanStatus, useSettings, useSystemChecks, useUpdateSettings, handled } from "@/api/hooks";
+import { useMqttStatus, useProbes, useScanStatus, useSettings, useSystemChecks, useUpdateSettings, handled } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
+import { MqttHelp } from "@/components/MqttHelp";
+import { mqttStatusText } from "@/lib/mqtt";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -77,6 +79,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   return (
     <form onSubmit={submit} className="space-y-4">
       <SystemStatus />
+      <MqttSection />
       <div className="space-y-1.5">
         <Label htmlFor="interval">Scan every (minutes)</Label>
         <Input id="interval" type="number" min={minMinutes} max={1440} step={0.5} required value={minutes} onChange={(e) => setMinutes(e.target.value)} />
@@ -234,6 +237,22 @@ const stateText: Record<Check["state"], string> = {
   failed: "Not working",
   off: "Off",
 };
+
+/** Whether devices can be published over MQTT; the broker is set in the configuration file. */
+function MqttSection() {
+  const { data } = useMqttStatus();
+  return (
+    <section className="space-y-1 rounded-md border p-3" aria-label="MQTT">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-medium">MQTT</h3>
+        <MqttHelp />
+      </div>
+      <p className={cn("text-xs text-muted-foreground", data?.configured && !data.connected && "text-destructive")}>
+        {mqttStatusText(data)}
+      </p>
+    </section>
+  );
+}
 
 /** What works on this server and what does not; probes are listed with their switches below. */
 function SystemStatus() {

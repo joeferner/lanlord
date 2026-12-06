@@ -755,6 +755,7 @@ async fn apply(db: &Db, plan: &mut Plan) -> ApiResult<()> {
                     static_ip,
                     static_ip_source: static_ip.then(|| "user".into()),
                     watched: e.watched.unwrap_or(false),
+                    mqtt_publish: false,
                     alert_grace_minutes: None,
                     known: e.known.unwrap_or(true),
                     device_type: e.device_type,
