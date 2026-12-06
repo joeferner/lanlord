@@ -873,6 +873,62 @@ async fn vendor_overrides() {
 }
 
 #[tokio::test]
+async fn merge_suggestions_api() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let (s, list) = call(&app, "GET", "/api/v1/merge-suggestions", None).await;
+    assert_eq!((s, list), (StatusCode::OK, json!([])));
+
+    let (_, a) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:01"]})),
+    )
+    .await;
+    let (_, b) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["02:00:00:00:00:02"]})),
+    )
+    .await;
+    let (a, b) = (a["id"].as_i64().unwrap(), b["id"].as_i64().unwrap());
+    for name_mac in ["02:00:00:00:00:01", "02:00:00:00:00:02"] {
+        db.record_mdns_host(name_mac, "Sams-iPhone", chrono::Utc::now())
+            .await
+            .unwrap();
+    }
+    // Both devices are offline (never seen) with all-random MACs: each may be the other.
+    let (_, list) = call(&app, "GET", "/api/v1/merge-suggestions", None).await;
+    assert_eq!(
+        list,
+        json!([
+            {"device_id": a, "target_id": b, "matches": [{"signal": "mdns", "name": "Sams-iPhone"}]},
+            {"device_id": b, "target_id": a, "matches": [{"signal": "mdns", "name": "Sams-iPhone"}]},
+        ])
+    );
+
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/merge-suggestions/dismiss",
+        Some(json!({"device_id": b, "target_id": a})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let (_, list) = call(&app, "GET", "/api/v1/merge-suggestions", None).await;
+    assert_eq!(list, json!([]), "the pair is turned down both ways");
+
+    for bad in [
+        json!({"device_id": a, "target_id": a}),
+        json!({"device_id": a, "target_id": 9999}),
+    ] {
+        let (s, _) = call(&app, "POST", "/api/v1/merge-suggestions/dismiss", Some(bad)).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST);
+    }
+}
+
+#[tokio::test]
 async fn device_types() {
     let app = app().await;
     // Brother makes printers; the name is more specific than the vendor.

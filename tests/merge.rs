@@ -287,3 +287,124 @@ async fn missing_devices() {
     assert!(db.merge_devices(999, a.id).await.unwrap().is_none());
     assert!(db.get_device(a.id).await.unwrap().is_some());
 }
+
+fn dhcp(mac: &str, hostname: &str, vendor_class: &str) -> lanlord::dhcp::packet::ClientMessage {
+    lanlord::dhcp::packet::ClientMessage {
+        mac: mac.into(),
+        message_type: 3,
+        hostname: Some(hostname.into()),
+        vendor_class: Some(vendor_class.into()),
+        parameter_list: Some(vec![1, 121, 3, 6, 15, 108, 114, 119, 252]),
+        option_codes: vec![53, 55, 57, 61, 50, 51, 12],
+        ..Default::default()
+    }
+}
+
+#[tokio::test]
+async fn suggests_merging_a_phone_seen_under_a_new_mac() {
+    use lanlord::merge_suggest::{Match, Signal};
+    let db = db().await;
+    let t0 = Utc::now() - Duration::hours(3);
+    let (t1, t2) = (t0 + Duration::hours(1), t0 + Duration::hours(2));
+    let old = db
+        .apply_sweep(&[host(OLD_MAC, "10.0.0.10")], t0, 1)
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.record_dhcp(&dhcp(OLD_MAC, "Sams-iPhone", ""), t0)
+        .await
+        .unwrap();
+    db.record_mdns_host(OLD_MAC, "Sams-iPhone", t0)
+        .await
+        .unwrap();
+    // A guest's phone with the generic name, offline too.
+    let guest = db
+        .apply_sweep(&[host("02:00:00:00:00:99", "10.0.0.99")], t0, 1)
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.record_dhcp(&dhcp("02:00:00:00:00:99", "iPhone", ""), t0)
+        .await
+        .unwrap();
+
+    // Back under a new private MAC while the old one is still online: no
+    // suggestion (two devices using the name at once).
+    let new = db
+        .apply_sweep(
+            &[host(OLD_MAC, "10.0.0.10"), host(NEW_MAC, "10.0.0.11")],
+            t1,
+            1,
+        )
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.record_dhcp(&dhcp(NEW_MAC, "Sams-iPhone", ""), t1)
+        .await
+        .unwrap();
+    db.record_mdns_host(NEW_MAC, "Sams-iPhone", t1)
+        .await
+        .unwrap();
+    assert_eq!(db.merge_suggestions().await.unwrap(), []);
+
+    // The old MAC is gone: suggested, on both names.
+    db.apply_sweep(&[host(NEW_MAC, "10.0.0.11")], t2, 1)
+        .await
+        .unwrap();
+    let got = db.merge_suggestions().await.unwrap();
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!((got[0].device_id, got[0].target_id), (new, old));
+    assert_eq!(
+        got[0].matches,
+        [
+            Match {
+                signal: Signal::Dhcp,
+                name: "Sams-iPhone".into()
+            },
+            Match {
+                signal: Signal::Mdns,
+                name: "Sams-iPhone".into()
+            }
+        ]
+    );
+    assert_ne!(got[0].target_id, guest);
+
+    // Turned down: gone for good.
+    assert!(db.dismiss_merge_suggestion(new, old).await.unwrap());
+    assert!(
+        db.dismiss_merge_suggestion(new, old).await.unwrap(),
+        "again is fine"
+    );
+    assert_eq!(db.merge_suggestions().await.unwrap(), []);
+    assert!(!db.dismiss_merge_suggestion(new, 9999).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_different_dhcp_fingerprint_is_another_device() {
+    let db = db().await;
+    let t0 = Utc::now() - Duration::hours(2);
+    let t1 = t0 + Duration::hours(1);
+    db.apply_sweep(&[host(OLD_MAC, "10.0.0.10")], t0, 1)
+        .await
+        .unwrap();
+    db.record_dhcp(&dhcp(OLD_MAC, "kitchen-tablet", "android-dhcp-14"), t0)
+        .await
+        .unwrap();
+    let new = db
+        .apply_sweep(&[host(NEW_MAC, "10.0.0.11")], t1, 1)
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.record_dhcp(&dhcp(NEW_MAC, "kitchen-tablet", "MSFT 5.0"), t1)
+        .await
+        .unwrap();
+    assert_eq!(db.merge_suggestions().await.unwrap(), []);
+
+    // The same fingerprint: suggested; merging ends the suggestion.
+    db.record_dhcp(&dhcp(NEW_MAC, "kitchen-tablet", "android-dhcp-14"), t1)
+        .await
+        .unwrap();
+    let got = db.merge_suggestions().await.unwrap();
+    assert_eq!(got.len(), 1);
+    db.merge_devices(got[0].target_id, new).await.unwrap();
+    assert_eq!(db.merge_suggestions().await.unwrap(), []);
+}

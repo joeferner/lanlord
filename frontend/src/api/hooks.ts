@@ -351,6 +351,26 @@ export function useMergeDevice() {
   });
 }
 
+/** Devices with random MACs that may be an offline device under a new MAC (refetched with the devices). */
+export function useMergeSuggestions() {
+  const poll = usePollInterval(30_000);
+  return useQuery({
+    queryKey: [...keys.devices, "merge-suggestions"],
+    queryFn: () => unwrap(api.GET("/api/v1/merge-suggestions")),
+    refetchInterval: poll,
+  });
+}
+
+/** "Not the same device": the suggestion is not made again. */
+export function useDismissMergeSuggestion() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (body: { device_id: number; target_id: number }) =>
+      unwrap(api.POST("/api/v1/merge-suggestions/dismiss", { body })),
+    onSuccess: invalidate,
+  });
+}
+
 export function useDeleteDevice() {
   const invalidate = useInvalidateAll();
   return useMutation({

@@ -533,6 +533,51 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/merge-suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List merge suggestions
+         * @description Devices whose MACs are all random (private) that may be an offline device
+         *     under a new MAC: both sent the same specific DHCP host name (with the same
+         *     fingerprint), mDNS host name or router name. Generic names such as
+         *     `iPhone` never count. Accept one with `POST /devices/{target_id}/merge`
+         *     (`source_id` = `device_id`), or turn it down with
+         *     `POST /merge-suggestions/dismiss`.
+         */
+        get: operations["list_merge_suggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/merge-suggestions/dismiss": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Turn down a merge suggestion
+         * @description The two devices are not the same: the suggestion is not made again.
+         */
+        post: operations["dismiss_merge_suggestion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan": {
         parameters: {
             query?: never;
@@ -1163,6 +1208,18 @@ export interface components {
              */
             trusted?: string | null;
         };
+        DismissSuggestion: {
+            /**
+             * Format: int64
+             * @description The device that would have been merged.
+             */
+            device_id: number;
+            /**
+             * Format: int64
+             * @description The device it would have been merged into.
+             */
+            target_id: number;
+        };
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
             /**
@@ -1340,6 +1397,35 @@ export interface components {
              *     seen again under a new private MAC.
              */
             source_id: number;
+        };
+        /** @description One name both devices sent. */
+        MergeMatch: {
+            /**
+             * @description As the device to merge sent it.
+             * @example Sams-iPhone
+             */
+            name: string;
+            signal: components["schemas"]["MergeSignal"];
+        };
+        /**
+         * @description Where an identity was seen.
+         * @enum {string}
+         */
+        MergeSignal: "dhcp" | "mdns" | "router";
+        /** @description `device_id` (all random MACs) may be `target_id` under a new MAC. */
+        MergeSuggestion: {
+            /**
+             * Format: int64
+             * @description The device to merge: all its MACs are random.
+             */
+            device_id: number;
+            /** @description What they have in common. */
+            matches: components["schemas"]["MergeMatch"][];
+            /**
+             * Format: int64
+             * @description The offline device to merge it into.
+             */
+            target_id: number;
         };
         /** @description An open port a probe found. */
         OpenPort: {
@@ -3078,6 +3164,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Me"];
+                };
+            };
+        };
+    };
+    list_merge_suggestions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeSuggestion"][];
+                };
+            };
+        };
+    };
+    dismiss_merge_suggestion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DismissSuggestion"];
+            };
+        };
+        responses: {
+            /** @description Turned down */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A device does not exist */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
                 };
             };
         };

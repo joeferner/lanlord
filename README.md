@@ -597,6 +597,14 @@ one you set up. The new device's MACs, history and tags move over and it is dele
 its name, location, comments, type and alert settings. A down alert sent for either device is followed by a "back
 up" alert once the merged device is online. Merging is never automatic and cannot be undone.
 
+lanlord suggests such merges itself. A device whose MACs are all random gets a banner on its page (and a merge icon in
+the devices list) when an offline device went by the same **specific** name: the same DHCP host name with the same
+DHCP fingerprint, the same mDNS host name, or the same name in the router's client list. Generic names that many
+devices send (`iPhone`, `iPhone-15-Pro`, `Galaxy-S23`, `MacBook-Pro`, `android-…`) never count, so give phones a name
+of their own (on an iPhone: Settings → General → About → Name) for this to work. **Merge into…** in the banner opens
+the merge with that device picked; **Not the same** turns the suggestion down for good. Through the API:
+`GET /api/v1/merge-suggestions`.
+
 ### Ignoring devices
 
 List MACs (any notation), IPv4 addresses and subnets (`172.17.0.0/16`) that lanlord should not track under **Ignore**

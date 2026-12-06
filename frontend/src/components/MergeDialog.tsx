@@ -28,15 +28,18 @@ export function MergeDialog({
   device,
   open,
   onOpenChange,
+  initialTargetId,
 }: {
   device: Device;
+  /** Picked when the dialog opens (a merge suggestion's device). */
+  initialTargetId?: number;
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
   const navigate = useNavigate();
   const { data: devices = [] } = useDevices();
   const merge = useMergeDevice();
-  const [targetId, setTargetId] = useState<string | null>(null);
+  const [targetId, setTargetId] = useState<string | null>(initialTargetId != null ? String(initialTargetId) : null);
   const [query, setQuery] = useState("");
 
   const byId = new Map(devices.filter((d) => d.id !== device.id).map((d) => [String(d.id), d]));

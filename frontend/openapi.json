@@ -1577,6 +1577,65 @@
         }
       }
     },
+    "/api/v1/merge-suggestions": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "List merge suggestions",
+        "description": "Devices whose MACs are all random (private) that may be an offline device\nunder a new MAC: both sent the same specific DHCP host name (with the same\nfingerprint), mDNS host name or router name. Generic names such as\n`iPhone` never count. Accept one with `POST /devices/{target_id}/merge`\n(`source_id` = `device_id`), or turn it down with\n`POST /merge-suggestions/dismiss`.",
+        "operationId": "list_merge_suggestions",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MergeSuggestion"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/merge-suggestions/dismiss": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Turn down a merge suggestion",
+        "description": "The two devices are not the same: the suggestion is not made again.",
+        "operationId": "dismiss_merge_suggestion",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DismissSuggestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Turned down"
+          },
+          "400": {
+            "description": "A device does not exist",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/scan": {
       "get": {
         "tags": [
@@ -2920,6 +2979,26 @@
           }
         }
       },
+      "DismissSuggestion": {
+        "type": "object",
+        "required": [
+          "device_id",
+          "target_id"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The device that would have been merged."
+          },
+          "target_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The device it would have been merged into."
+          }
+        },
+        "additionalProperties": false
+      },
       "ErrorBody": {
         "type": "object",
         "description": "Error body returned by every endpoint.",
@@ -3337,6 +3416,61 @@
           }
         },
         "additionalProperties": false
+      },
+      "MergeMatch": {
+        "type": "object",
+        "description": "One name both devices sent.",
+        "required": [
+          "signal",
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "As the device to merge sent it.",
+            "example": "Sams-iPhone"
+          },
+          "signal": {
+            "$ref": "#/components/schemas/MergeSignal"
+          }
+        }
+      },
+      "MergeSignal": {
+        "type": "string",
+        "description": "Where an identity was seen.",
+        "enum": [
+          "dhcp",
+          "mdns",
+          "router"
+        ]
+      },
+      "MergeSuggestion": {
+        "type": "object",
+        "description": "`device_id` (all random MACs) may be `target_id` under a new MAC.",
+        "required": [
+          "device_id",
+          "target_id",
+          "matches"
+        ],
+        "properties": {
+          "device_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The device to merge: all its MACs are random."
+          },
+          "matches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MergeMatch"
+            },
+            "description": "What they have in common."
+          },
+          "target_id": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The offline device to merge it into."
+          }
+        }
       },
       "OpenPort": {
         "type": "object",

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Plus, Search, Upload } from "lucide-react";
 import type { Device } from "@/api/client";
 import { useNavigate, useSearchParams } from "react-router";
-import { useCanEdit, useDevices, useLocations, useTags } from "@/api/hooks";
+import { useCanEdit, useDevices, useLocations, useMergeSuggestions, useTags } from "@/api/hooks";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTable } from "@/components/DeviceTable";
 import { ImportDialog } from "@/components/ImportDialog";
@@ -21,6 +21,8 @@ type SheetTarget = { kind: "new" } | { kind: "edit"; device: Device };
 
 export function DevicesPage() {
   const devices = useDevices();
+  const { data: suggestions } = useMergeSuggestions();
+  const suggested = useMemo(() => new Set(suggestions?.map((s) => s.device_id)), [suggestions]);
   const { data: locations = [] } = useLocations();
   const { data: tags = [] } = useTags();
   const canEdit = useCanEdit();
@@ -222,6 +224,7 @@ export function DevicesPage() {
           <DeviceTable
             devices={visible}
             selectedId={sheetOpen && sheetDevice ? sheetDevice.id : null}
+            suggested={suggested}
             // Viewers cannot edit: show the device's page instead.
             onSelect={(d) => (canEdit ? openSheet({ kind: "edit", device: d }) : void navigate(`/devices/${d.id}`))}
           />
