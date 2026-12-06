@@ -38,6 +38,7 @@ import { deviceTypes } from "@/deviceTypes";
 import { EventList } from "@/components/EventList";
 import { MergeDialog } from "@/components/MergeDialog";
 import { PhoneNamingHelp } from "@/components/PhoneNamingHelp";
+import { ScrollFade } from "@/components/ScrollFade";
 import { PresenceBar } from "@/components/PresenceBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -154,23 +155,24 @@ function DeviceDetail({ device }: { device: Device }) {
 
       {noMac ? (
         // Nothing was ever seen of it: only what the user set, and what is connected to it.
-        <div className="grid items-start gap-4 lg:grid-cols-3">
+        <div className="space-y-4">
           <DetailsCard device={device} />
-          <ConnectedDevicesCard device={device} className="lg:col-span-2" />
+          <ConnectedDevicesCard device={device} />
         </div>
       ) : (
-        <div className="grid items-start gap-4 lg:grid-cols-3">
+        // One card per row; long lists (IP history, timeline) scroll inside their card.
+        <div className="space-y-4">
           <DetailsCard device={device} />
-          <PresenceCard device={device} className="lg:col-span-2" />
+          <PresenceCard device={device} />
+          <TimelineCard device={device} />
           <IpHistoryCard device={device} />
-          <TimelineCard device={device} className="lg:col-span-2" />
-          <MergeRulesCard device={device} className="lg:col-span-3" />
-          <ConnectedDevicesCard device={device} className="lg:col-span-3" />
-          <RouterCard device={device} className="lg:col-span-3" />
-          <DhcpCard device={device} className="lg:col-span-3" />
-          <UpnpCard device={device} className="lg:col-span-3" />
-          <MdnsCard device={device} className="lg:col-span-3" />
-          <ProbesCard device={device} className="lg:col-span-3" />
+          <MergeRulesCard device={device} />
+          <ConnectedDevicesCard device={device} />
+          <RouterCard device={device} />
+          <DhcpCard device={device} />
+          <UpnpCard device={device} />
+          <MdnsCard device={device} />
+          <ProbesCard device={device} />
         </div>
       )}
 
@@ -444,8 +446,8 @@ function DetailsCard({ device }: { device: Device }) {
         <CardTitle>Details</CardTitle>
       </CardHeader>
       <CardContent>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
-          <Item label={device.ips.length > 1 ? "IP addresses" : "IP address"}>
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm lg:grid-cols-3 xl:grid-cols-4">
+          <Field label={device.ips.length > 1 ? "IP addresses" : "IP address"}>
             <div className="flex flex-col items-start">
               <span className="inline-flex items-center gap-1">
                 <span className="font-mono">{device.ip ?? "—"}</span>
@@ -460,8 +462,8 @@ function DetailsCard({ device }: { device: Device }) {
                   </div>
                 ))}
             </div>
-          </Item>
-          <Item label={device.macs.length > 1 ? "MACs" : "MAC"}>
+          </Field>
+          <Field label={device.macs.length > 1 ? "MACs" : "MAC"} className="col-span-2 sm:col-span-1">
             {device.macs.length === 0 && "—"}
             {device.macs.map((m) => (
               <div key={m} className="flex flex-wrap items-center gap-x-2">
@@ -481,22 +483,22 @@ function DetailsCard({ device }: { device: Device }) {
                 Phones and laptops change random MACs for privacy, so this device may show up again as a new one.
               </p>
             )}
-          </Item>
-          <Item label="Type">
+          </Field>
+          <Field label="Type">
             {device.device_type ? deviceTypes[device.device_type].label : "Unknown"}
             {device.device_type && !device.device_type_user && (
               <span className="text-muted-foreground"> (detected)</span>
             )}
-          </Item>
-          <Item label="Vendor">{device.vendor ?? device.manufacturer ?? "—"}</Item>
-          {device.model && <Item label="Model">{device.model}</Item>}
-          {device.os && <Item label="OS">{device.os}</Item>}
-          <Item label="Location">{device.location_name ?? "—"}</Item>
-          <Item label="Connected to">
+          </Field>
+          <Field label="Vendor">{device.vendor ?? device.manufacturer ?? "—"}</Field>
+          {device.model && <Field label="Model">{device.model}</Field>}
+          {device.os && <Field label="OS">{device.os}</Field>}
+          <Field label="Location">{device.location_name ?? "—"}</Field>
+          <Field label="Connected to">
             <ConnectedTo device={device} />
-          </Item>
+          </Field>
           {device.tags.length > 0 && (
-            <Item label="Tags">
+            <Field label="Tags">
               <div className="flex flex-wrap gap-1">
                 {device.tags.map((t) => (
                   <Badge key={t} variant="secondary">
@@ -504,21 +506,21 @@ function DetailsCard({ device }: { device: Device }) {
                   </Badge>
                 ))}
               </div>
-            </Item>
+            </Field>
           )}
           {device.macs.length > 0 && (
             <>
-              <Item label="First seen">
+              <Field label="First seen">
                 <span title={fullDate(device.first_seen)}>{timeAgo(device.first_seen)}</span>
-              </Item>
-              <Item label="Last seen">
+              </Field>
+              <Field label="Last seen">
                 <span title={fullDate(device.last_seen)}>{timeAgo(device.last_seen)}</span>
-              </Item>
+              </Field>
             </>
           )}
-          {device.name && device.name_source && device.name_source !== "user" && <Item label="Name from">{device.name_source}</Item>}
+          {device.name && device.name_source && device.name_source !== "user" && <Field label="Name from">{device.name_source}</Field>}
           {flags.length > 0 && (
-            <Item label="Flags">
+            <Field label="Flags">
               <div className="flex flex-wrap gap-x-3 gap-y-1">
                 {flags.map(({ icon: Icon, label }) => (
                   <span key={label} className="inline-flex items-center gap-1">
@@ -526,7 +528,7 @@ function DetailsCard({ device }: { device: Device }) {
                   </span>
                 ))}
               </div>
-            </Item>
+            </Field>
           )}
         </dl>
         {device.comments && <p className="mt-4 text-sm whitespace-pre-wrap text-muted-foreground">{device.comments}</p>}
@@ -605,6 +607,16 @@ function ConnectedDevicesCard({ device, className }: { device: Device; className
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** A label above its value, for the multi-column details grid. */
+function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="mt-0.5 break-words">{children}</dd>
+    </div>
   );
 }
 
@@ -709,34 +721,36 @@ function IpHistoryCard({ device }: { device: Device }) {
         </CardDescription>
       </CardHeader>
       <CardContent>
-        {changes.error && <p className="text-sm text-destructive">{changes.error.message}</p>}
-        {rows && rows.length > 0 && (
-          <Table>
-            <TableHeader>
-              <TableRow className="text-xs hover:bg-transparent">
-                <TableHead className="pl-0">Address</TableHead>
-                <TableHead>From</TableHead>
-                <TableHead className="pr-0 text-right">For</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {rows.map((r, i) => (
-                <TableRow key={i} className="hover:bg-transparent">
-                  <TableCell className="pl-0 font-mono text-xs">
-                    {r.ip ?? "?"}
-                    {r.until === null && <span className="ml-2 font-sans text-primary">current</span>}
-                  </TableCell>
-                  <TableCell className="text-muted-foreground" title={fullDate(r.from)}>
-                    {r.from ? timeAgo(r.from) : "earlier"}
-                  </TableCell>
-                  <TableCell className="pr-0 text-right text-muted-foreground tabular-nums">
-                    {r.from ? duration((r.until ? new Date(r.until).getTime() : now) - new Date(r.from).getTime()) : "—"}
-                  </TableCell>
+        <ScrollFade className="max-h-72">
+          {changes.error && <p className="text-sm text-destructive">{changes.error.message}</p>}
+          {rows && rows.length > 0 && (
+            <Table className="max-w-2xl">
+              <TableHeader>
+                <TableRow className="text-xs hover:bg-transparent">
+                  <TableHead className="pl-0">Address</TableHead>
+                  <TableHead>From</TableHead>
+                  <TableHead className="pr-0 text-right">For</TableHead>
                 </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
+              </TableHeader>
+              <TableBody>
+                {rows.map((r, i) => (
+                  <TableRow key={i} className="hover:bg-transparent">
+                    <TableCell className="pl-0 font-mono text-xs">
+                      {r.ip ?? "?"}
+                      {r.until === null && <span className="ml-2 font-sans text-primary">current</span>}
+                    </TableCell>
+                    <TableCell className="text-muted-foreground" title={fullDate(r.from)}>
+                      {r.from ? timeAgo(r.from) : "earlier"}
+                    </TableCell>
+                    <TableCell className="pr-0 text-right text-muted-foreground tabular-nums">
+                      {r.from ? duration((r.until ? new Date(r.until).getTime() : now) - new Date(r.from).getTime()) : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </ScrollFade>
       </CardContent>
     </Card>
   );
@@ -752,23 +766,25 @@ function TimelineCard({ device, className }: { device: Device; className?: strin
         <CardDescription>Presence and address changes, newest first</CardDescription>
       </CardHeader>
       <CardContent>
-        {history.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
-        {history.error && <p className="text-sm text-destructive">{history.error.message}</p>}
-        {history.data && events.length === 0 && (
-          <p className="text-sm text-muted-foreground">No events yet. They are recorded from the next scan on.</p>
-        )}
-        <EventList events={events} />
-        {history.hasNextPage && (
-          <Button
-            variant="outline"
-            size="sm"
-            className="mt-4"
-            disabled={history.isFetchingNextPage}
-            onClick={() => void history.fetchNextPage()}
-          >
-            {history.isFetchingNextPage ? "Loading…" : "Load older events"}
-          </Button>
-        )}
+        <ScrollFade className="max-h-96">
+          {history.isPending && <p className="text-sm text-muted-foreground">Loading…</p>}
+          {history.error && <p className="text-sm text-destructive">{history.error.message}</p>}
+          {history.data && events.length === 0 && (
+            <p className="text-sm text-muted-foreground">No events yet. They are recorded from the next scan on.</p>
+          )}
+          <EventList events={events} />
+          {history.hasNextPage && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="mt-4"
+              disabled={history.isFetchingNextPage}
+              onClick={() => void history.fetchNextPage()}
+            >
+              {history.isFetchingNextPage ? "Loading…" : "Load older events"}
+            </Button>
+          )}
+        </ScrollFade>
       </CardContent>
     </Card>
   );
