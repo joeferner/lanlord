@@ -6,6 +6,7 @@ import {
   useConnectedDevices,
   useCreateDevice,
   useDeleteDevice,
+  useMqttStatus,
   useScanStatus,
   useSettings,
   useUpdateDevice,
@@ -19,6 +20,7 @@ import { ConnectedToSelect } from "@/components/ConnectedToSelect";
 import { TagInput } from "@/components/TagInput";
 import { DeviceTypeSelect } from "@/components/DeviceTypeSelect";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { MqttHelp } from "@/components/MqttHelp";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -84,6 +86,8 @@ function DeviceForm({
   const { data: scanStatus } = useScanStatus();
   const router = scanStatus?.router ?? null;
   const [watched, setWatched] = useState(device?.watched ?? false);
+  const [mqttPublish, setMqttPublish] = useState(device?.mqtt_publish ?? false);
+  const { data: mqtt } = useMqttStatus();
   // Empty: the global grace period.
   const [grace, setGrace] = useState(device?.alert_grace_minutes != null ? String(device.alert_grace_minutes) : "");
   const { data: settings } = useSettings();
@@ -112,6 +116,7 @@ function DeviceForm({
       location_id: locationId,
       comments: comments.trim() || null,
       watched: watched && !noMac,
+      mqtt_publish: mqttPublish && !noMac,
       alert_grace_minutes: grace.trim() === "" ? null : Number(grace),
       known,
       tags,
@@ -326,6 +331,21 @@ function DeviceForm({
           />
           {!noMac && (
             <CheckboxField checked={watched} onChange={setWatched} label="Watched" hint="Send alerts when this device goes down or comes back." />
+          )}
+          {!noMac && (
+            <div className="flex items-start justify-between gap-2">
+              <CheckboxField
+                checked={mqttPublish}
+                onChange={setMqttPublish}
+                label="Publish to MQTT"
+                hint={
+                  mqtt && !mqtt.configured
+                    ? "Publish whether it is home, e.g. for Home Assistant. lanlord has no MQTT broker set up yet: see ⓘ."
+                    : "Publish whether it is home, e.g. for Home Assistant to see who is home. Sends no alerts."
+                }
+              />
+              <MqttHelp />
+            </div>
           )}
           {watched && !noMac && (
             <div className="space-y-1.5 pl-6.5">

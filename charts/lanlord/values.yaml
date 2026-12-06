@@ -101,6 +101,25 @@ config:
     existingSecretKey: router-password
     # Check the router's TLS certificate (routers usually serve self-signed ones).
     tlsVerify: false
+  # Publish the presence of chosen devices over MQTT, e.g. for Home Assistant
+  # (see the README). Off while host is empty.
+  mqtt:
+    host: ""
+    port: 1883
+    username: ""
+    # Broker password. Prefer existingSecret.
+    password: ""
+    # Name of an existing Secret holding the password; overrides password.
+    existingSecret: ""
+    existingSecretKey: mqtt-password
+    tls: false
+    # Path (in the pod) to a PEM CA file for a broker with a private CA.
+    caFile: ""
+    # Announce devices to Home Assistant (MQTT discovery).
+    discovery: true
+    topicPrefix: lanlord
+    # lanlord's address as people open it; published devices link to it.
+    publicUrl: ""
   # The SNMP probe (active probing; see the README).
   snmp:
     enabled: true

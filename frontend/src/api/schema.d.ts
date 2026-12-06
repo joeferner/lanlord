@@ -606,6 +606,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/mqtt": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * MQTT status
+         * @description Whether a broker is configured (`mqtt.host` in the configuration) and
+         *     connected, and how many devices are published. Devices are published when
+         *     their `mqtt_publish` is set: `<topic_prefix>/device/<id>/state` (`online`
+         *     / `offline`) and `.../attributes` (JSON), plus a Home Assistant discovery
+         *     config when `discovery` is on.
+         */
+        get: operations["get_mqtt"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan": {
         parameters: {
             query?: never;
@@ -986,6 +1010,8 @@ export interface components {
              *     ]
              */
             macs?: string[];
+            /** @description Publish its presence over MQTT (see `GET /mqtt`). */
+            mqtt_publish?: boolean;
             /** @example Living room speaker */
             name?: string | null;
             /**
@@ -1087,6 +1113,11 @@ export interface components {
              *     or an active probe found (e.g. over SNMP).
              */
             model?: string | null;
+            /**
+             * @description Its presence is published over MQTT (and announced to Home Assistant
+             *     through MQTT discovery), for presence detection elsewhere.
+             */
+            mqtt_publish: boolean;
             /** @description Display name; `null` if no name is known. */
             name?: string | null;
             /** @description Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ... */
@@ -1477,6 +1508,34 @@ export interface components {
              * @description The offline device to merge it into.
              */
             target_id: number;
+        };
+        /** @description What `GET /api/v1/mqtt` shows. */
+        MqttStatus: {
+            /**
+             * @description `host:port`; `null` when not configured.
+             * @example mqtt.lan:1883
+             */
+            broker?: string | null;
+            /** @description A broker is configured (`mqtt.host`). */
+            configured: boolean;
+            connected: boolean;
+            /** @description Devices are announced to Home Assistant (MQTT discovery). */
+            discovery: boolean;
+            /** @example homeassistant */
+            discovery_prefix: string;
+            /** @description Why the last connection attempt failed; `null` once connected. */
+            error?: string | null;
+            /**
+             * Format: int32
+             * @description Devices published now.
+             */
+            published: number;
+            tls: boolean;
+            /**
+             * @description lanlord's topics start with this.
+             * @example lanlord
+             */
+            topic_prefix: string;
         };
         /** @description An open port a probe found. */
         OpenPort: {
@@ -1997,6 +2056,11 @@ export interface components {
             known?: boolean | null;
             /** Format: int64 */
             location_id?: number | null;
+            /**
+             * @description Publish its presence over MQTT, for presence detection elsewhere
+             *     (Home Assistant and others; see `GET /mqtt`).
+             */
+            mqtt_publish?: boolean | null;
             /**
              * @description Setting a name marks it as user-set, so automatic sources never
              *     overwrite it. `null` or `""` clears it and lets automatic names fill in again.
@@ -3353,6 +3417,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_mqtt: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MqttStatus"];
                 };
             };
         };

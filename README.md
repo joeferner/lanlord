@@ -624,6 +624,48 @@ already exists and matches (by any of its MACs or addresses) is hidden: left out
 events and metrics, never marked offline and never alerted on. Its history is kept, and removing the entry brings it
 back. `GET /api/v1/devices?ignored=true` lists the hidden devices.
 
+### MQTT and Home Assistant
+
+lanlord can publish whether chosen devices are on the network over MQTT, for presence detection: Home Assistant turns
+it into a home/away tracker per device, so a phone tells it who is home. Tick **Publish to MQTT** when editing a
+device. It is separate from **Watched**, which sends alerts; publishing does not. The ⓘ next to the switch (and next
+to MQTT in Settings, which shows whether lanlord is connected) explains the Home Assistant setup.
+
+Configure the broker in the configuration file or environment (`LANLORD_MQTT__<NAME>`):
+
+| Setting            | Default         | Meaning                                                                 |
+| ------------------ | --------------- | ----------------------------------------------------------------------- |
+| `host`             | empty (off)     | broker host name or address                                             |
+| `port`             | `1883`          | usually 8883 with TLS                                                   |
+| `username`         | empty           |                                                                         |
+| `password`         | empty           | e.g. `LANLORD_MQTT__PASSWORD` from a Secret                             |
+| `tls`              | `false`         | connect with TLS                                                        |
+| `ca_file`          | none            | PEM CA file for a broker with a private CA; public web roots otherwise  |
+| `client_id`        | `lanlord`       | must differ between lanlord instances on one broker                     |
+| `topic_prefix`     | `lanlord`       | first level of lanlord's topics                                         |
+| `discovery`        | `true`          | announce devices to Home Assistant (MQTT discovery)                     |
+| `discovery_prefix` | `homeassistant` | Home Assistant's discovery prefix                                       |
+| `public_url`       | empty           | lanlord's address as people open it; devices then link to their page    |
+
+Topics, all retained:
+
+- `lanlord/status`: `online`, or `offline` while lanlord is not running (its last will).
+- `lanlord/device/<id>/state`: `online` or `offline`.
+- `lanlord/device/<id>/attributes`: JSON with the name, IPs, MACs, vendor, model, first and last seen, and the link.
+- With discovery, `homeassistant/device_tracker/lanlord/device_<id>/config`: a `device_tracker` (`online` is home)
+  whose unique ID is lanlord's device ID, with every MAC as a device connection, so Home Assistant merges it with the
+  same device from other integrations. A device keeps its ID when another one is merged into it, so a phone that came
+  back under a new private MAC keeps its entity once merged (see [Random (private) MACs](#random-private-macs)).
+
+A device that stops being published (unticked, ignored, deleted or merged into another) has its topics cleared, which
+removes it from Home Assistant; lanlord also clears what an earlier run left behind when it connects. A phone shows
+as home within seconds of joining Wi-Fi (passive presence), and as away once it is offline: with the default
+settings about 15 minutes after it leaves (three missed scans, five minutes apart).
+
+In Home Assistant: run a broker (the Mosquitto broker add-on), make a user for lanlord, add the MQTT integration, and
+point lanlord at the broker. Published devices then appear under the MQTT integration; add a phone's tracker to a
+person under Settings → People → **Track devices**.
+
 ### Health and metrics
 
 - `/healthz`: the process is up and, with scanning on, sweeps still finish (liveness). It fails if no sweep has
@@ -811,6 +853,7 @@ environment variables. Nested keys use `__` in variable names.
 | `snmp.community`    | `LANLORD_SNMP__COMMUNITY`   | `public`                                                     |
 | `nmap.enabled`      | `LANLORD_NMAP__ENABLED`     | `true` (see [nmap](#nmap))                                   |
 | `nmap.path`         | `LANLORD_NMAP__PATH`        | `nmap` (looked up on the `PATH`)                             |
+| `mqtt.host`         | `LANLORD_MQTT__HOST`        | empty (MQTT off); see [MQTT and Home Assistant](#mqtt-and-home-assistant) |
 
 `database_password` needs no URL escaping, so it can hold `@`, `/`, `:` or `%`. It is ignored (with a warning) for
 SQLite.
@@ -894,6 +937,7 @@ src/
   dhcp/         DHCP request capture (raw socket + BPF filter), OS fingerprints
   probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe; nmap/: nmap probe
   wake.rs       Wake-on-LAN magic packets
+  mqtt.rs       publishes device presence over MQTT, with Home Assistant discovery
   retention.rs  hourly pruning of old history, stale mDNS/UPnP records and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)

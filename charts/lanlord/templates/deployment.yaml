@@ -152,6 +152,42 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.config.mqtt }}
+            {{- if .host }}
+            - name: LANLORD_MQTT__HOST
+              value: {{ .host | quote }}
+            - name: LANLORD_MQTT__PORT
+              value: {{ .port | default 1883 | quote }}
+            - name: LANLORD_MQTT__TLS
+              value: {{ .tls | quote }}
+            - name: LANLORD_MQTT__DISCOVERY
+              value: {{ .discovery | quote }}
+            - name: LANLORD_MQTT__TOPIC_PREFIX
+              value: {{ .topicPrefix | default "lanlord" | quote }}
+            {{- with .username }}
+            - name: LANLORD_MQTT__USERNAME
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .caFile }}
+            - name: LANLORD_MQTT__CA_FILE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .publicUrl }}
+            - name: LANLORD_MQTT__PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .existingSecret }}
+            - name: LANLORD_MQTT__PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .existingSecret }}
+                  key: {{ .existingSecretKey }}
+            {{- else if .password }}
+            - name: LANLORD_MQTT__PASSWORD
+              value: {{ .password | quote }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.config.snmp }}
             - name: LANLORD_SNMP__ENABLED
               value: {{ .enabled | quote }}

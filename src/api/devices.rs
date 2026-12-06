@@ -573,6 +573,9 @@ pub struct CreateDevice {
     static_ip: bool,
     #[serde(default)]
     watched: bool,
+    /// Publish its presence over MQTT (see `GET /mqtt`).
+    #[serde(default)]
+    mqtt_publish: bool,
     /// Minutes the device may be offline before a down alert (watched
     /// devices); omit or `null` to use the `alert_down_grace_minutes` setting.
     #[schema(minimum = 0, maximum = 10080)]
@@ -667,6 +670,7 @@ async fn create_device(
             static_ip: req.static_ip,
             static_ip_source: req.static_ip.then(|| "user".into()),
             watched: req.watched,
+            mqtt_publish: req.mqtt_publish,
             alert_grace_minutes: req.alert_grace_minutes,
             known: req.known,
             tags,
@@ -718,6 +722,9 @@ pub struct UpdateDevice {
     #[schema(value_type = Option<bool>)]
     static_ip: Option<Option<bool>>,
     watched: Option<bool>,
+    /// Publish its presence over MQTT, for presence detection elsewhere
+    /// (Home Assistant and others; see `GET /mqtt`).
+    mqtt_publish: Option<bool>,
     /// Minutes the device may be offline before a down alert; `null` uses
     /// the `alert_down_grace_minutes` setting.
     #[serde(default, deserialize_with = "nullable")]
@@ -807,6 +814,9 @@ async fn update_device(
             return Err(ApiError::BadRequest(NO_MAC_WATCH.into()));
         }
         changes.watched = v;
+    }
+    if let Some(v) = req.mqtt_publish {
+        changes.mqtt_publish = v;
     }
     if let Some(v) = req.alert_grace_minutes {
         check_grace(v)?;

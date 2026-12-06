@@ -707,6 +707,7 @@ async fn app_with_health(db: &Db, prober: Prober, health: Health) -> Router {
         prober,
         health,
         waker: lanlord::wake::Waker::to("127.0.0.1:9".parse().unwrap()),
+        mqtt: lanlord::mqtt::Mqtt::disabled(),
     })
 }
 
