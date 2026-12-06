@@ -37,6 +37,7 @@ import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { deviceTypes } from "@/deviceTypes";
 import { EventList } from "@/components/EventList";
 import { MergeDialog } from "@/components/MergeDialog";
+import { PhoneNamingHelp } from "@/components/PhoneNamingHelp";
 import { PresenceBar } from "@/components/PresenceBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -297,6 +298,9 @@ function MergeRulesCard({ device, className }: { device: Device; className?: str
     <Card className={className}>
       <CardHeader>
         <CardTitle>Auto-merge</CardTitle>
+        <CardAction>
+          <PhoneNamingHelp />
+        </CardAction>
         <CardDescription>
           A private MAC can change, for example when a phone forgets the network or has its network settings reset. When a new
           device sends one of these names, lanlord merges it into this one automatically.
@@ -306,8 +310,7 @@ function MergeRulesCard({ device, className }: { device: Device; className?: str
         {options.length === 0 ? (
           <p className="text-muted-foreground">
             It has not sent a name of its own yet. Generic names such as <em>iPhone</em> cannot be used. Give the phone a
-            name of its own (on an iPhone: Settings → General → About → Name), which it sends at its next lease renewal, or
-            type the name it sends below.
+            name of its own (the ⓘ above shows how), or type the name it sends below.
           </p>
         ) : (
           <ul className="space-y-2">

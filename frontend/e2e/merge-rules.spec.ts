@@ -24,6 +24,15 @@ test("a rule merges a phone that comes back under a new MAC", async ({ page, net
   await expect(card).toContainText("generic name");
   await page.screenshot({ path: test.info().outputPath("rules.png") });
 
+  // How to give a phone a name of its own.
+  await card.getByRole("button", { name: "How to name phones and tablets" }).click();
+  const help = page.getByRole("dialog", { name: "Naming phones and tablets" });
+  await expect(help).toContainText("Settings → General → About → Name");
+  await expect(help).toContainText("Send device name");
+  await page.screenshot({ path: test.info().outputPath("help.png") });
+  await page.keyboard.press("Escape");
+  await expect(help).toHaveCount(0);
+
   // The phone goes away (offline after 3 missed sweeps), then comes back under a new MAC.
   await network.set({ hosts: [ROUTER] });
   for (let i = 0; i < 3; i++) await network.sweep();
