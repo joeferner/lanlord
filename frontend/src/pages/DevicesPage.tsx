@@ -189,13 +189,20 @@ export function DevicesPage() {
             download
             className={buttonVariants({ variant: "outline" })}
             title="Download the devices shown as CSV"
+            aria-label="Export CSV"
           >
-            <Download /> Export CSV
+            {/* Icons only on phones, so the buttons fit beside each other. */}
+            <Download /> <span className="hidden sm:inline">Export CSV</span>
           </a>
           {canEdit && (
             <>
-              <Button variant="outline" onClick={() => setImporting(true)} title="Add or update devices from a CSV file">
-                <Upload /> Import CSV
+              <Button
+                variant="outline"
+                onClick={() => setImporting(true)}
+                title="Add or update devices from a CSV file"
+                aria-label="Import CSV"
+              >
+                <Upload /> <span className="hidden sm:inline">Import CSV</span>
               </Button>
               <Button onClick={() => openSheet({ kind: "new" })}>
                 <Plus /> Add device

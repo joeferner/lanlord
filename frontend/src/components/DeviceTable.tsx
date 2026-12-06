@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Activity, ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Merge, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
@@ -6,11 +6,26 @@ import { displayName, flappingHint, fullDate, ipSortKey, randomMacHint, timeAgo 
 import { cn } from "@/lib/utils";
 import { CopyButton } from "@/components/CopyButton";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useNow } from "@/hooks/useNow";
 import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type SortKey = "status" | "name" | "ip" | "where" | "last_seen";
+
+/** The compact list's sort menu. */
+const sortLabels: Record<SortKey, string> = {
+  ip: "Address",
+  name: "Name",
+  status: "Status",
+  where: "Location",
+  last_seen: "Last seen",
+};
+
+/** Below this width the table becomes a list of two-line entries. */
+const COMPACT_QUERY = "(max-width: 899px)";
 
 /** Missing values sort last. */
 const last = "￿";
@@ -59,6 +74,51 @@ function UnknownMarker({ d, now }: { d: Device; now: number }) {
 function statusRank(d: Device): number {
   if (d.macs.length === 0) return 2;
   return d.online ? 0 : 1;
+}
+
+/** Online/offline dot, and the flapping mark; a dash for a device without a MAC. */
+function StatusDot({ d }: { d: Device }) {
+  if (d.macs.length === 0) {
+    // Added by hand without a MAC (e.g. an unmanaged switch): never online or offline.
+    return (
+      <span title="No MAC address: never seen on the network" className="text-muted-foreground">
+        —
+      </span>
+    );
+  }
+  return (
+    <span className="flex items-center gap-1.5">
+      <span
+        title={d.online ? "Online" : "Offline"}
+        className={cn(
+          "block size-2.5 rounded-full",
+          d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
+        )}
+      />
+      <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
+      {d.flapping && (
+        <Activity className="size-3 text-amber-600 dark:text-amber-400" aria-label="Flapping">
+          <title>{flappingHint}</title>
+        </Activity>
+      )}
+    </span>
+  );
+}
+
+/** The name and its marks: watched, not known, maybe another device. */
+function NameWithMarkers({ d, now, suggested }: { d: Device; now: number; suggested: boolean }) {
+  return (
+    <>
+      <span className={d.name ? "truncate font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
+      {d.watched && <Eye className="size-3.5 shrink-0 text-primary" aria-label="Watched" />}
+      <UnknownMarker d={d} now={now} />
+      {suggested && (
+        <Merge className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="Maybe another device">
+          <title>Maybe another device under a new private MAC: see its page</title>
+        </Merge>
+      )}
+    </>
+  );
 }
 
 /** Each cell is two lines: the main value, and a smaller muted one under it. */
@@ -119,7 +179,8 @@ export function DeviceTable({
   }, [devices, sort]);
 
   // The page scrolls, not the table: the virtualizer needs where the rows start on the page.
-  const body = useRef<HTMLTableSectionElement>(null);
+  const compact = useMediaQuery(COMPACT_QUERY);
+  const body = useRef<HTMLElement>(null);
   const [scrollMargin, setScrollMargin] = useState(0);
   useLayoutEffect(() => {
     const el = body.current;
@@ -130,7 +191,7 @@ export function DeviceTable({
     const observer = new ResizeObserver(update);
     observer.observe(document.body);
     return () => observer.disconnect();
-  }, []);
+  }, [compact]);
   const virtual = rows.length > VIRTUALIZE_ABOVE;
   const virtualizer = useWindowVirtualizer({
     count: rows.length,
@@ -162,6 +223,97 @@ export function DeviceTable({
     </TableHead>
   );
 
+  const select = (d: Device) => ({
+    tabIndex: 0,
+    onClick: () => onSelect(d),
+    onKeyDown: (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        onSelect(d);
+      }
+    },
+  });
+
+  if (compact) {
+    return (
+      <div className="rounded-xl border bg-card shadow-xs">
+        <div className="flex items-center gap-2 border-b px-4 py-2 text-xs text-muted-foreground">
+          <span>Sort by</span>
+          <Select items={sortLabels} value={sort.key} onValueChange={(v) => v && setSort({ key: v as SortKey, desc: false })}>
+            <SelectTrigger aria-label="Sort by" size="sm" className="min-w-32">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {(Object.keys(sortLabels) as SortKey[]).map((k) => (
+                <SelectItem key={k} value={k}>
+                  {sortLabels[k]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            aria-label={sort.desc ? "Sorted descending; sort ascending" : "Sorted ascending; sort descending"}
+            onClick={() => setSort((s) => ({ ...s, desc: !s.desc }))}
+          >
+            {sort.desc ? <ArrowUp /> : <ArrowDown />}
+          </Button>
+        </div>
+        <ul ref={body as RefObject<HTMLUListElement>} aria-label="Devices" className="divide-y">
+          {padTop > 0 && <li aria-hidden="true" style={{ height: padTop }} />}
+          {shown.map(({ d, index }) => {
+            const vendor = d.vendor ?? d.manufacturer ?? (d.random_mac ? "Random MAC" : null);
+            const second = [vendor, d.location_name].filter(Boolean).join(" · ");
+            return (
+              <li key={d.id} data-index={index} ref={virtual ? virtualizer.measureElement : undefined}>
+                <div
+                  role="button"
+                  {...select(d)}
+                aria-selected={selectedId === d.id}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-3 px-4 py-2.5 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none",
+                    selectedId === d.id && "bg-primary/5",
+                  )}
+                >
+                  <span className="mt-1.5 w-2.5 shrink-0">
+                    <StatusDot d={d} />
+                  </span>
+                  <DeviceTypeIcon type={d.device_type} />
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <NameWithMarkers d={d} now={now} suggested={!!suggested?.has(d.id)} />
+                      <span className="ml-auto shrink-0 pl-2 font-mono text-xs">
+                        {d.ip ?? <span className="text-muted-foreground">—</span>}
+                        {d.ips.length > 1 && <span className="text-muted-foreground"> +{d.ips.length - 1}</span>}
+                      </span>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+                      <span className="truncate">{second || "—"}</span>
+                      <span className="ml-auto shrink-0" title={fullDate(d.last_seen)}>
+                        {d.last_seen ? timeAgo(d.last_seen) : "never seen"}
+                      </span>
+                    </div>
+                    {d.tags.length > 0 && (
+                      <div className="flex flex-wrap gap-1 pt-1">
+                        {d.tags.map((t) => (
+                          <Badge key={t} variant="secondary">
+                            {t}
+                          </Badge>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </li>
+            );
+          })}
+          {padBottom > 0 && <li aria-hidden="true" style={{ height: padBottom }} />}
+        </ul>
+      </div>
+    );
+  }
+
   return (
     <div className="rounded-xl border bg-card shadow-xs">
       <Table>
@@ -175,7 +327,7 @@ export function DeviceTable({
             {header("last_seen", "Seen", "pr-4")}
           </TableRow>
         </TableHeader>
-        <TableBody ref={body}>
+        <TableBody ref={body as RefObject<HTMLTableSectionElement>}>
           {padTop > 0 && <Spacer height={padTop} />}
           {shown.map(({ d, index }) => {
             const vendor = d.vendor ?? d.manufacturer;
@@ -185,61 +337,21 @@ export function DeviceTable({
                 key={d.id}
                 data-index={index}
                 ref={virtual ? virtualizer.measureElement : undefined}
-                tabIndex={0}
-                aria-selected={selectedId === d.id}
-                onClick={() => onSelect(d)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelect(d);
-                  }
-                }}
+                {...select(d)}
                 className={cn(
                   "group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
                   selectedId === d.id && "bg-primary/5 hover:bg-primary/10",
                 )}
               >
                 <TableCell className="pl-4">
-                  {d.macs.length === 0 ? (
-                    // Added by hand without a MAC (e.g. an unmanaged switch): never online or offline.
-                    <span title="No MAC address: never seen on the network" className="text-muted-foreground">
-                      —
-                    </span>
-                  ) : (
-                    <span className="flex items-center gap-1.5">
-                      <span
-                        title={d.online ? "Online" : "Offline"}
-                        className={cn(
-                          "block size-2.5 rounded-full",
-                          d.online ? "bg-emerald-500 shadow-[0_0_0_3px] shadow-emerald-500/20" : "bg-muted-foreground/30",
-                        )}
-                      />
-                      <span className="sr-only">{d.online ? "Online" : "Offline"}</span>
-                      {d.flapping && (
-                        <Activity className="size-3 text-amber-600 dark:text-amber-400" aria-label="Flapping">
-                          <title>{flappingHint}</title>
-                        </Activity>
-                      )}
-                    </span>
-                  )}
+                  <StatusDot d={d} />
                 </TableCell>
 
                 <TableCell>
                   <div className="flex items-center gap-2.5">
                     <DeviceTypeIcon type={d.device_type} />
                     <TwoLines
-                      top={
-                        <>
-                          <span className={d.name ? "truncate font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
-                          {d.watched && <Eye className="size-3.5 shrink-0 text-primary" aria-label="Watched" />}
-                          <UnknownMarker d={d} now={now} />
-                          {suggested?.has(d.id) && (
-                            <Merge className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="Maybe another device">
-                              <title>Maybe another device under a new private MAC: see its page</title>
-                            </Merge>
-                          )}
-                        </>
-                      }
+                      top={<NameWithMarkers d={d} now={now} suggested={!!suggested?.has(d.id)} />}
                       bottom={
                         <span className="max-w-72 truncate" title={subtitle || undefined}>
                           {subtitle || "—"}
