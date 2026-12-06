@@ -408,3 +408,178 @@ async fn a_different_dhcp_fingerprint_is_another_device() {
     db.merge_devices(got[0].target_id, new).await.unwrap();
     assert_eq!(db.merge_suggestions().await.unwrap(), []);
 }
+
+const ROUTER_MAC: &str = "a0:00:00:00:00:01";
+
+/// A phone known for days, with the rule `Sam's iPhone`, offline now.
+async fn phone_with_rule(db: &Db) -> i64 {
+    let t0 = Utc::now() - Duration::days(2);
+    let old = db
+        .apply_sweep(&[host(OLD_MAC, "10.0.0.10")], t0, 1)
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.record_dhcp(&dhcp(OLD_MAC, "Sams-iPhone", ""), t0)
+        .await
+        .unwrap();
+    db.record_mdns_host(OLD_MAC, "Sams-iPhone.local", t0)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.merge_rule_names_seen(old).await.unwrap(),
+        [(lanlord::merge_suggest::Signal::Dhcp, "Sams-iPhone".into())]
+    );
+    assert!(
+        db.set_merge_rules(old, &["Sam's iPhone".into()])
+            .await
+            .unwrap()
+    );
+    db.apply_sweep(&[host(ROUTER_MAC, "10.0.0.1")], t0 + Duration::hours(1), 1)
+        .await
+        .unwrap();
+    old
+}
+
+/// A new device under `mac` that lanlord first saw `ago` before now and
+/// that sends `hostname` with this DHCP vendor class.
+async fn newcomer(db: &Db, mac: &str, ago: Duration, hostname: &str, vendor_class: &str) -> i64 {
+    let at = Utc::now() - ago;
+    let id = db
+        .apply_sweep(
+            &[host(ROUTER_MAC, "10.0.0.1"), host(mac, "10.0.0.11")],
+            at,
+            1,
+        )
+        .await
+        .unwrap()
+        .new_device_ids[0];
+    db.record_dhcp(&dhcp(mac, hostname, vendor_class), at)
+        .await
+        .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_merge_rule_merges_a_new_phone() {
+    let db = db().await;
+    let old = phone_with_rule(&db).await;
+    let new = newcomer(&db, NEW_MAC, Duration::minutes(1), "Sams-iPhone", "").await;
+
+    assert_eq!(db.apply_merge_rules(Utc::now()).await.unwrap(), 1);
+    assert!(db.get_device(new).await.unwrap().is_none());
+    let phone = db.get_device(old).await.unwrap().unwrap();
+    assert_eq!(phone.macs, [OLD_MAC, NEW_MAC]);
+    assert!(phone.online);
+    let events = db
+        .list_events(&EventFilter {
+            device_id: Some(old),
+            kind: Some(EventKind::Merged),
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let detail = events[0].detail.as_deref().unwrap();
+    assert!(detail.contains(NEW_MAC), "{detail}");
+    assert!(
+        detail.contains(
+            "merged automatically by the rule \"Sam's iPhone\": it sent the DHCP host name Sams-iPhone"
+        ),
+        "{detail}"
+    );
+    // Nothing left to do.
+    assert_eq!(db.apply_merge_rules(Utc::now()).await.unwrap(), 0);
+}
+
+#[tokio::test]
+async fn merge_rule_guards() {
+    let db = db().await;
+    let old = phone_with_rule(&db).await;
+    let now = Utc::now();
+
+    // Known for a while: never merged automatically.
+    let stale = newcomer(&db, NEW_MAC, Duration::minutes(30), "Sams-iPhone", "").await;
+    assert_eq!(db.apply_merge_rules(now).await.unwrap(), 0);
+    db.delete_device(stale).await.unwrap();
+
+    // An Android sending the name: another device.
+    let android = newcomer(
+        &db,
+        "02:00:00:00:00:03",
+        Duration::minutes(1),
+        "Sams-iPhone",
+        "android-dhcp-14",
+    )
+    .await;
+    assert_eq!(
+        db.get_device(android).await.unwrap().unwrap().os.as_deref(),
+        Some("Android 14")
+    );
+    assert_eq!(db.apply_merge_rules(now).await.unwrap(), 0);
+    db.delete_device(android).await.unwrap();
+
+    // Not a random MAC.
+    let wired = newcomer(
+        &db,
+        "a0:00:00:00:00:44",
+        Duration::minutes(1),
+        "Sams-iPhone",
+        "",
+    )
+    .await;
+    assert_eq!(db.apply_merge_rules(now).await.unwrap(), 0);
+    db.delete_device(wired).await.unwrap();
+
+    // Another device has the same rule: neither is merged into.
+    let other = db
+        .create_device(NewDevice {
+            name: Some("Sam's old iPhone".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    db.set_merge_rules(other.id, &["SAMS-IPHONE".into()])
+        .await
+        .unwrap();
+    let shared = db.merge_rules_shared(old).await.unwrap();
+    assert_eq!(shared.len(), 1);
+    assert_eq!(shared[0].device_id, other.id);
+    let new = newcomer(&db, NEW_MAC, Duration::minutes(1), "Sams-iPhone", "").await;
+    assert_eq!(db.apply_merge_rules(now).await.unwrap(), 0);
+    db.set_merge_rules(other.id, &[]).await.unwrap();
+
+    // The phone is online under its old MAC: two devices use the name.
+    db.apply_sweep(
+        &[host(OLD_MAC, "10.0.0.10"), host(NEW_MAC, "10.0.0.11")],
+        now,
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(db.apply_merge_rules(now).await.unwrap(), 0);
+
+    // Offline again: merged.
+    db.apply_sweep(&[host(NEW_MAC, "10.0.0.11")], now, 1)
+        .await
+        .unwrap();
+    assert_eq!(db.apply_merge_rules(now).await.unwrap(), 1);
+    assert!(db.get_device(new).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn merge_rules_follow_a_manual_merge() {
+    let db = db().await;
+    let a = db.create_device(NewDevice::default()).await.unwrap();
+    let b = db.create_device(NewDevice::default()).await.unwrap();
+    db.set_merge_rules(a.id, &["Sams-iPhone".into(), "Sams-iPad".into()])
+        .await
+        .unwrap();
+    db.set_merge_rules(b.id, &["sams iphone".into(), "Kitchen-Tablet".into()])
+        .await
+        .unwrap();
+    db.merge_devices(a.id, b.id).await.unwrap().unwrap();
+    assert_eq!(
+        db.merge_rules(a.id).await.unwrap(),
+        ["Sams-iPhone", "Sams-iPad", "Kitchen-Tablet"]
+    );
+}

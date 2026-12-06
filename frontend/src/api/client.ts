@@ -8,6 +8,7 @@ import { basePath } from "@/lib/base";
 export type Device = components["schemas"]["Device"];
 export type MergeSuggestion = components["schemas"]["MergeSuggestion"];
 export type MergeMatch = components["schemas"]["MergeMatch"];
+export type MergeRules = components["schemas"]["MergeRules"];
 export type UpnpDevice = components["schemas"]["UpnpDevice"];
 export type MdnsService = components["schemas"]["MdnsService"];
 export type DhcpClient = components["schemas"]["DhcpClient"];

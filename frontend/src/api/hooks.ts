@@ -371,6 +371,24 @@ export function useDismissMergeSuggestion() {
   });
 }
 
+/** A device's auto-merge rules and the specific names it sent. */
+export function useMergeRules(id: number) {
+  return useQuery({
+    queryKey: [...keys.devices, id, "merge-rules"],
+    queryFn: () => unwrap(api.GET("/api/v1/devices/{id}/merge-rules", { params: { path: { id } } })),
+  });
+}
+
+/** Replaces a device's auto-merge rules. */
+export function useSetMergeRules() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: ({ id, names }: { id: number; names: string[] }) =>
+      unwrap(api.PUT("/api/v1/devices/{id}/merge-rules", { params: { path: { id } }, body: { names } })),
+    onSuccess: invalidate,
+  });
+}
+
 export function useDeleteDevice() {
   const invalidate = useInvalidateAll();
   return useMutation({

@@ -595,48 +595,25 @@ any other way. New-device alerts can skip random MACs (`alert_ignore_random_mac`
 When a device you know comes back under a new MAC, open the new device and choose **Merge into…** to fold it into the
 one you set up. The new device's MACs, history and tags move over and it is deleted; the device you merge into keeps
 its name, location, comments, type and alert settings. A down alert sent for either device is followed by a "back
-up" alert once the merged device is online. Merging is never automatic and cannot be undone.
+up" alert once the merged device is online. Merging cannot be undone, and is automatic only with a merge rule (below).
 
 lanlord suggests such merges itself. A device whose MACs are all random gets a banner on its page (and a merge icon in
 the devices list) when an offline device went by the same **specific** name: the same DHCP host name with the same
 DHCP fingerprint, the same mDNS host name, or the same name in the router's client list. Generic names that many
 devices send (`iPhone`, `iPhone-15-Pro`, `Galaxy-S23`, `MacBook-Pro`, `android-…`) never count, so give phones a name
-of their own ([Naming phones and tablets](#naming-phones-and-tablets)) for this to work. **Merge into…** in the
+of their own for this to work (the ⓘ next to **Auto-merge** on a device's page shows how). **Merge into…** in the
 banner opens the merge with that device picked; **Not the same** turns the suggestion down for good. Through the API:
 `GET /api/v1/merge-suggestions`.
 
-### Naming phones and tablets
-
-Phones send their own device name when they join Wi-Fi (as the DHCP host name, and on Apple devices also over
-Bonjour), so a name given on the phone shows up in lanlord, in the router's client list and in merge suggestions.
-Out of the box most phones send a generic name like `iPhone` or `Galaxy-S23`, which lanlord cannot tell apart.
-
-**iPhone and iPad**
-
-1. Open Settings → General → About → Name, type a name (e.g. `Alex iPhone`) and tap Done.
-2. Turn Wi-Fi off and on again (or wait for the next DHCP renewal) so the phone sends the new name. Spaces become
-   dashes and apostrophes are dropped, so `Alex's iPhone` arrives as `Alexs-iPhone`.
-3. Optional: under Settings → Wi-Fi → ⓘ next to your network → Private Wi-Fi Address, choose **Fixed** (iOS 18)
-   rather than **Rotating**, so the phone keeps one MAC on your network instead of showing up as a new device every so
-   often. Turning the setting off uses the phone's real MAC.
-
-**Android**
-
-The menus differ between makers and versions; these are the usual places.
-
-1. Set the device name:
-   - Pixel and most others: Settings → About phone → Device name.
-   - Samsung: Settings → About phone → Edit (next to the name).
-2. Make sure the phone sends it (Android 13 and later): Settings → Network & internet → Internet (Samsung:
-   Settings → Connections → Wi-Fi), tap the gear next to your network, and turn on **Send device name** (under
-   Privacy or View more, where present).
-3. Forget and rejoin the network, or turn Wi-Fi off and on, so the new name is sent.
-4. Optional: on the same network screen, set **Privacy** / **MAC address type** to **Use device MAC** (Samsung:
-   **Phone MAC**) if you want the phone to keep one MAC on your network. Leaving it randomized is fine; lanlord
-   will suggest merges by name.
-
-Older Android versions, and some makers' builds, send `android-…` or no name at all whatever you set. For those, give
-the device a name in lanlord instead; a name you set there always wins over the one the phone sends.
+To have lanlord merge on its own, tick a name under **Auto-merge** on the device's page (the specific names it sent are
+offered) or type one. A new device that sends that name as its DHCP or mDNS host name is then merged into it, but only
+when all of these hold: lanlord first saw the new device in the last 10 minutes and all its MACs are random; nobody
+has named it or marked it known; no other device has a rule for the name; the device with the rule is offline (if it
+is online, two devices use the name at once, and nothing is merged); and when both have a known operating system,
+it is the same kind (so a guest's Android sending the same name is left alone). Router names never count, since
+some routers give a new client the name of the one that had its address before. Generic names are refused. Each
+automatic merge records a `merged` event naming the rule and the name that matched. Through the API:
+`GET` and `PUT /api/v1/devices/{id}/merge-rules`.
 
 ### Ignoring devices
 

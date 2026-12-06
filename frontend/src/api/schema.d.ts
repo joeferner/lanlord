@@ -300,6 +300,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/{id}/merge-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get a device's merge rules
+         * @description Opt-in auto-merge: a new device (first seen in the last few minutes)
+         *     whose MACs are all random and that sends a rule's name is merged into
+         *     this device, unless this device is online, rules on other devices match
+         *     too, or their operating systems differ. Router names never count.
+         */
+        get: operations["get_merge_rules"];
+        /**
+         * Set a device's merge rules
+         * @description Replaces the device's rules. Generic names (`iPhone`, `android-…`,
+         *     `Galaxy-S23`) are refused: many devices send them.
+         */
+        put: operations["set_merge_rules"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}/probes": {
         parameters: {
             query?: never;
@@ -1407,6 +1435,29 @@ export interface components {
             name: string;
             signal: components["schemas"]["MergeSignal"];
         };
+        MergeRule: {
+            /** @example Sams-iPhone */
+            name: string;
+            /**
+             * @description Other devices with a rule for the same name. While there are any,
+             *     none of them is merged into by it.
+             */
+            shared_with: components["schemas"]["RuleOwner"][];
+        };
+        /** @description A device's auto-merge rules, and the names a rule can be made from. */
+        MergeRules: {
+            /**
+             * @description New devices whose MACs are all random and that send one of these
+             *     names (as their DHCP or mDNS host name, ignoring case and punctuation)
+             *     are merged into this device.
+             */
+            rules: components["schemas"]["MergeRule"][];
+            /**
+             * @description Specific names this device sent itself (DHCP and mDNS host names).
+             *     Generic ones such as `iPhone` are left out: they cannot be rules.
+             */
+            seen: components["schemas"]["SeenName"][];
+        };
         /**
          * @description Where an identity was seen.
          * @enum {string}
@@ -1624,6 +1675,11 @@ export interface components {
              */
             reservations?: number | null;
         };
+        RuleOwner: {
+            /** Format: int64 */
+            id: number;
+            name?: string | null;
+        };
         /** @description The state of the scanner, as shown in the UI. */
         ScanStatus: {
             /**
@@ -1672,6 +1728,12 @@ export interface components {
             /** Format: int32 */
             went_offline: number;
         };
+        SeenName: {
+            /** @example Sams-iPhone */
+            name: string;
+            /** @description `dhcp` or `mdns`. */
+            signal: components["schemas"]["MergeSignal"];
+        };
         ServerInfo: {
             /** @description Database backend in use. */
             database: components["schemas"]["DatabaseKind"];
@@ -1680,6 +1742,10 @@ export interface components {
              * @example 0.1.0
              */
             version: string;
+        };
+        SetMergeRules: {
+            /** @description The rule names; replaces the device's rules. Empty removes them. */
+            names: string[];
         };
         /** @description Settings that can be changed while the app runs. */
         Settings: {
@@ -2748,6 +2814,79 @@ export interface operations {
                 };
             };
             /** @description The source is this device or does not exist */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    get_merge_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeRules"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    set_merge_rules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetMergeRules"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeRules"];
+                };
+            };
+            /** @description A name is generic, empty or too long, or too many */
             400: {
                 headers: {
                     [name: string]: unknown;

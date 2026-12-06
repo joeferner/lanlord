@@ -92,6 +92,10 @@ pub struct FakeHost {
     /// to devices that were online and did not answer the broadcasts.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub misses_broadcasts: bool,
+    /// The DHCP host name (option 12) it sends, as if its DHCP request had
+    /// been heard just before the sweep (with an iOS parameter list).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dhcp_hostname: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +171,8 @@ pub struct FakeSweep {
     /// asked again, and how many of them answered.
     pub retried: u32,
     pub recovered: u32,
+    /// The DHCP requests of the hosts that answered and send a host name.
+    pub dhcp: Vec<crate::dhcp::packet::ClientMessage>,
 }
 
 impl FakeNetwork {
@@ -205,6 +211,21 @@ impl FakeNetwork {
             .iter()
             .filter(|(mac, _)| answered.iter().any(|h| h.mac == *mac))
             .count();
+        let dhcp = broadcast
+            .iter()
+            .chain(&answered)
+            .filter_map(|h| {
+                Some(crate::dhcp::packet::ClientMessage {
+                    mac: h.mac.clone(),
+                    message_type: 3,
+                    hostname: Some(h.dhcp_hostname.clone()?),
+                    parameter_list: Some(vec![1, 121, 3, 6, 15, 108, 114, 119, 252]),
+                    option_codes: vec![53, 55, 57, 61, 50, 51, 12],
+                    requested_ip: Some(h.ip),
+                    ..Default::default()
+                })
+            })
+            .collect();
         let hosts = std::iter::once(SeenHost {
             mac: s.own_mac.clone(),
             ip: s.own_ip.to_string(),
@@ -220,6 +241,7 @@ impl FakeNetwork {
             hosts,
             retried: asked.len() as u32,
             recovered: recovered as u32,
+            dhcp,
         }
     }
 

@@ -528,6 +528,9 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
         #[cfg(feature = "fake-network")]
         Source::Fake(fake) => {
             let found = fake.sweep(&db.online_hosts().await?);
+            for m in &found.dhcp {
+                db.record_dhcp(m, Utc::now()).await?;
+            }
             {
                 let mut s = ctx.status.write().unwrap();
                 s.interface = Some("fake0".into());
@@ -646,6 +649,11 @@ async fn sweep_and_record(ctx: &Ctx) -> anyhow::Result<Recorded> {
     // New devices may have sent DHCP messages before the sweep found them.
     if !outcome.new_device_ids.is_empty() {
         db.sync_dhcp_names(None).await?;
+        // A new device a merge rule names joins its device before the
+        // new-device alerts (the sweep's notification shows the merge).
+        if let Err(err) = db.apply_merge_rules(now).await {
+            tracing::warn!("cannot apply merge rules: {err:#}");
+        }
     }
     // After the sweep, so that devices it created get their names too
     // (before new-device alerts go out).
