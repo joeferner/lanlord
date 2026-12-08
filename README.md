@@ -645,6 +645,12 @@ lanlord cannot see the router's DHCP pool, so enter it on the page (`dhcp_pools`
 the router will hand those out sooner or later. Router reservations show only for devices lanlord has seen. Through
 the API: `GET /api/v1/addresses`.
 
+### Subnet calculator (Tools → Subnet calculator)
+
+Enter an address with a prefix or a mask (`192.168.1.10/22`, `10.0.0.0 255.255.255.0`) to get its network,
+broadcast, first and last host, host count, mask and wildcard. It starts at the scanned subnet and lists the tracked
+devices with an address inside the range. It runs in the browser and calls no API.
+
 ### MQTT and Home Assistant
 
 lanlord can publish whether chosen devices are on the network over MQTT, for presence detection: Home Assistant turns
