@@ -25,6 +25,10 @@ config:
   # Path prefix when lanlord is served under a path, starting with a slash,
   # e.g. /lanlord (also set the ingress path to it). Empty: served at the root.
   basePath: ""
+  # lanlord's address as people open it, e.g. https://lanlord.example.com (with
+  # basePath, if any). Alerts and MQTT link to device pages with it. Empty:
+  # built from the first ingress host, or no links without an ingress.
+  publicUrl: ""
   scan:
     enabled: true
     # Interface to sweep, e.g. eth0. Empty: the interface of the default route.
@@ -118,7 +122,7 @@ config:
     # Announce devices to Home Assistant (MQTT discovery).
     discovery: true
     topicPrefix: lanlord
-    # lanlord's address as people open it; published devices link to it.
+    # Deprecated: use config.publicUrl.
     publicUrl: ""
   # The SNMP probe (active probing; see the README).
   snmp:

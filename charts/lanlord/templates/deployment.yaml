@@ -62,6 +62,10 @@ spec:
             - name: LANLORD_BASE_PATH
               value: {{ . | quote }}
             {{- end }}
+            {{- with include "lanlord.publicUrl" . }}
+            - name: LANLORD_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             - name: LANLORD_SCAN__ENABLED
               value: {{ .Values.config.scan.enabled | quote }}
             {{- with .Values.config.scan.interface }}
@@ -170,10 +174,6 @@ spec:
             {{- end }}
             {{- with .caFile }}
             - name: LANLORD_MQTT__CA_FILE
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .publicUrl }}
-            - name: LANLORD_MQTT__PUBLIC_URL
               value: {{ . | quote }}
             {{- end }}
             {{- if .existingSecret }}

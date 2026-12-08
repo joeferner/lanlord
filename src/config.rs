@@ -39,6 +39,11 @@ pub struct Config {
     /// the URL. Ignored with SQLite.
     #[serde(default)]
     pub database_password: Secret,
+    /// lanlord's address as people open it, e.g. `http://lanlord.lan:8686`
+    /// (with the base path, if any). When set, alerts and MQTT link to device
+    /// pages. Empty: no links.
+    #[serde(default)]
+    pub public_url: String,
     pub auth: AuthConfig,
     pub scan: ScanConfig,
     pub oui: OuiConfig,
@@ -127,9 +132,8 @@ pub struct MqttConfig {
     pub discovery: bool,
     /// Home Assistant's discovery prefix.
     pub discovery_prefix: String,
-    /// lanlord's address as people open it, e.g. `http://lanlord.lan:8686`
-    /// (with the base path, if any). When set, published devices link to
-    /// their page in lanlord.
+    /// Deprecated: use the top-level `public_url`, which this is a fallback
+    /// for. After loading it holds the top-level value.
     pub public_url: String,
 }
 
@@ -175,14 +179,6 @@ impl MqttConfig {
                     && !prefix.ends_with('/')
                     && !prefix.contains(['+', '#', '\0']),
                 "{key} must be a topic without wildcards or leading/trailing slashes, e.g. \"lanlord\""
-            );
-        }
-        if !self.public_url.is_empty() {
-            let url =
-                url::Url::parse(&self.public_url).context("mqtt.public_url is not a valid URL")?;
-            anyhow::ensure!(
-                matches!(url.scheme(), "http" | "https"),
-                "mqtt.public_url must be an http:// or https:// URL"
             );
         }
         if let Some(ca) = &self.ca_file {
@@ -572,6 +568,7 @@ impl Default for Config {
             base_path: String::new(),
             database_url: "sqlite://lanlord.db?mode=rwc".into(),
             database_password: Secret::default(),
+            public_url: String::new(),
             auth: AuthConfig {
                 mode: AuthMode::None,
                 oidc: OidcConfig::default(),
@@ -600,7 +597,7 @@ impl Config {
             anyhow::ensure!(file.exists(), "config file {} not found", file.display());
             figment = figment.merge(Toml::file(file));
         }
-        let config: Self = figment
+        let mut config: Self = figment
             // LANLORD_CONFIG names the file; LANLORD_TEST_DATABASE_URL is for the test suite.
             .merge(
                 Env::prefixed("LANLORD_")
@@ -627,9 +624,33 @@ impl Config {
         if config.auth.mode == AuthMode::Proxy {
             config.auth.proxy.validate()?;
         }
+        config.resolve_public_url()?;
         config.router.validate()?;
         config.mqtt.validate()?;
         Ok(config)
+    }
+
+    /// Takes `public_url` from the deprecated `mqtt.public_url` if only that
+    /// is set, checks it and drops a trailing slash. Afterwards both hold it.
+    fn resolve_public_url(&mut self) -> anyhow::Result<()> {
+        let mut key = "public_url";
+        if self.public_url.trim().is_empty() && !self.mqtt.public_url.trim().is_empty() {
+            tracing::warn!("mqtt.public_url is deprecated: set public_url instead");
+            self.public_url = self.mqtt.public_url.clone();
+            key = "mqtt.public_url";
+        }
+        let trimmed = self.public_url.trim().trim_end_matches('/');
+        if !trimmed.is_empty() {
+            let url =
+                url::Url::parse(trimmed).with_context(|| format!("{key} is not a valid URL"))?;
+            anyhow::ensure!(
+                matches!(url.scheme(), "http" | "https"),
+                "{key} must be an http:// or https:// URL"
+            );
+        }
+        self.public_url = trimmed.to_string();
+        self.mqtt.public_url = self.public_url.clone();
+        Ok(())
     }
 
     /// The validated [`Config::base_path`].
@@ -886,6 +907,28 @@ mod tests {
             jail.set_env("LANLORD_SERVICE_PORT_HTTP", "8686");
             let cfg = Config::load(None).unwrap();
             assert_eq!(cfg.listen.port(), 8686);
+            Ok(())
+        });
+    }
+
+    #[test]
+    fn public_url_falls_back_to_mqtt() {
+        figment::Jail::expect_with(|jail| {
+            assert_eq!(Config::load(None).unwrap().public_url, "");
+
+            jail.set_env("LANLORD_MQTT__PUBLIC_URL", "http://old.lan:8686/");
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.public_url, "http://old.lan:8686");
+            assert_eq!(cfg.mqtt.public_url, "http://old.lan:8686");
+
+            jail.set_env("LANLORD_PUBLIC_URL", "https://lanlord.example.com/lan/");
+            let cfg = Config::load(None).unwrap();
+            assert_eq!(cfg.public_url, "https://lanlord.example.com/lan");
+            assert_eq!(cfg.mqtt.public_url, "https://lanlord.example.com/lan");
+
+            jail.set_env("LANLORD_PUBLIC_URL", "ftp://lanlord.lan");
+            let err = Config::load(None).unwrap_err().to_string();
+            assert!(err.contains("public_url must be an http"), "{err}");
             Ok(())
         });
     }

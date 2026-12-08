@@ -121,7 +121,13 @@ async fn serve(config: Config) -> anyhow::Result<()> {
         health.put(c);
     }
     // New-device alerts wait for the device's first probes.
-    let alerter = Alerter::start(db.clone(), oui.clone(), metrics.clone(), prober.clone());
+    let alerter = Alerter::start(
+        db.clone(),
+        oui.clone(),
+        metrics.clone(),
+        prober.clone(),
+        &config.public_url,
+    );
     let presence = if fake {
         Presence::disabled()
     } else {

@@ -666,7 +666,7 @@ Configure the broker in the configuration file or environment (`LANLORD_MQTT__<N
 | `topic_prefix`     | `lanlord`       | first level of lanlord's topics                                         |
 | `discovery`        | `true`          | announce devices to Home Assistant (MQTT discovery)                     |
 | `discovery_prefix` | `homeassistant` | Home Assistant's discovery prefix                                       |
-| `public_url`       | empty           | lanlord's address as people open it; devices then link to their page    |
+| `public_url`       | empty           | deprecated: set the top-level `public_url`, which devices link to       |
 
 Topics, all retained:
 
@@ -826,6 +826,10 @@ When a probe (nmap) finds ports newly open on a device, channels that take "New 
 listing them, such as **NAS: new open port 8080/tcp (http-proxy)**. Closed ports are on the Events page but not alerted
 on. Ports are compared with the device's previous scan, so this needs nmap turned on and `probe_refresh_hours` above 0.
 
+Alerts about a device list what lanlord knows of it: MACs, vendor, type, model, OS, IP, location, what it is connected
+to (and the port) and comments, leaving out what is empty. With `public_url` set, tapping an alert opens lanlord: the
+device's page, or the device list or Events page for a summary. ntfy also shows an **Open in lanlord** button.
+
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>
 - OpenAPI spec: <http://localhost:8686/api/openapi.json>
@@ -901,6 +905,7 @@ environment variables. Nested keys use `__` in variable names.
 | ------------------- | --------------------------- | ------------------------------------------------------------ |
 | `listen`            | `LANLORD_LISTEN`            | `0.0.0.0:8686`                                               |
 | `base_path`         | `LANLORD_BASE_PATH`         | empty; e.g. `/lanlord` (see [Behind a reverse proxy](#behind-a-reverse-proxy)) |
+| `public_url`        | `LANLORD_PUBLIC_URL`        | empty; lanlord's address as people open it, with the base path; alerts and MQTT link to device pages |
 | `database_url`      | `LANLORD_DATABASE_URL`      | `sqlite://lanlord.db?mode=rwc`                               |
 | `database_password` | `LANLORD_DATABASE_PASSWORD` | empty; Postgres password apart from the URL, overrides it    |
 | `auth.mode`         | `LANLORD_AUTH__MODE`        | `none` (no login); `oidc`; `proxy`                           |
