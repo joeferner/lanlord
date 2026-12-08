@@ -651,6 +651,13 @@ Enter an address with a prefix or a mask (`192.168.1.10/22`, `10.0.0.0 255.255.2
 broadcast, first and last host, host count, mask and wildcard. It starts at the scanned subnet and lists the tracked
 devices with an address inside the range. It runs in the browser and calls no API.
 
+### MAC lookup (Tools → MAC lookup)
+
+Paste one or more MACs in any notation (`aa:bb:cc:dd:ee:ff`, `AA-BB-CC-DD-EE-FF`, `aabb.ccdd.eeff`) to get each
+one's vendor, from the bundled IEEE registry or your own vendor names in Settings, whether it is random/private
+(locally administered) or multicast, and the tracked device that has it. Through the API:
+`GET /api/v1/mac-lookup?macs=aa:bb:cc:dd:ee:ff,…` (at most 256 at a time).
+
 ### MQTT and Home Assistant
 
 lanlord can publish whether chosen devices are on the network over MQTT, for presence detection: Home Assistant turns

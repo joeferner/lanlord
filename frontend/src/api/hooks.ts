@@ -50,6 +50,16 @@ export function useAddresses() {
   });
 }
 
+/** Vendor, kind and tracked device of each MAC; under `devices`, so device changes refresh it. */
+export function useMacLookup(macs: string[]) {
+  return useQuery({
+    queryKey: [...keys.devices, "mac-lookup", macs],
+    queryFn: () => unwrap(api.GET("/api/v1/mac-lookup", { params: { query: { macs: macs.join(",") } } })),
+    enabled: macs.length > 0,
+    placeholderData: (prev) => prev,
+  });
+}
+
 /** One device; its key is under `devices`, so list invalidations refresh it too. */
 export function useDevice(id: number) {
   const poll = usePollInterval(30_000);
@@ -544,6 +554,7 @@ export function useUpdateSettings() {
       void qc.invalidateQueries({ queryKey: keys.scan }); // next sweep time changes
       void qc.invalidateQueries({ queryKey: keys.dhcpServers }); // which are trusted
       void qc.invalidateQueries({ queryKey: [...keys.devices, "addresses"] }); // DHCP pools, ignore list
+      void qc.invalidateQueries({ queryKey: [...keys.devices, "mac-lookup"] }); // vendor overrides
     },
   });
 }
