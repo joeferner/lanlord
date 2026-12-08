@@ -13,12 +13,13 @@ use super::{
     nullable,
 };
 use crate::{
-    alerts::{Alerter, ChannelKind},
+    alerts::{Alerter, ChannelHeader, ChannelKind, http_client, parse_ca_cert},
     auth::{Principal, Role},
-    db::{AlertChannelFields, AlertChannelRow, Db},
+    db::{AlertChannelFields, AlertChannelRow, Db, StoredHeaders},
 };
 
 const MAX_NAME_LEN: usize = 100;
+const MAX_CA_CERT_LEN: usize = 64 * 1024;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -28,7 +29,7 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(test_unsaved_channel))
 }
 
-/// Where alerts are sent. The token is never returned.
+/// Where alerts are sent. The token and header values are never returned.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct AlertChannel {
     pub id: i64,
@@ -45,6 +46,13 @@ pub struct AlertChannel {
     pub topic: Option<String>,
     /// Whether a token is stored.
     pub has_token: bool,
+    /// Names of the extra HTTP headers sent; their values are not returned.
+    #[schema(example = json!(["P-Access-Token-Id", "P-Access-Token"]))]
+    pub headers: Vec<String>,
+    /// `false`: any TLS certificate is accepted (self-signed, expired, wrong name).
+    pub tls_verify: bool,
+    /// PEM certificate(s) of a CA trusted besides the system's.
+    pub ca_cert: Option<String>,
     /// Gets new-device alerts.
     pub new_devices: bool,
     /// Gets down/up alerts of watched devices.
@@ -74,6 +82,9 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             url: row.url,
             topic: row.topic,
             has_token: row.token.is_some(),
+            headers: row.headers.0.into_iter().map(|h| h.name).collect(),
+            tls_verify: row.tls_verify,
+            ca_cert: row.ca_cert,
             new_devices: row.new_devices,
             watched_devices: row.watched_devices,
             dhcp_servers: row.dhcp_servers,
@@ -99,6 +110,14 @@ pub struct CreateAlertChannel {
     topic: Option<String>,
     /// ntfy access token (optional) or Gotify application token (required).
     token: Option<String>,
+    /// Extra HTTP headers, e.g. for a reverse proxy in front of the server.
+    #[serde(default)]
+    headers: Vec<HeaderInput>,
+    /// `false`: accept any TLS certificate.
+    #[serde(default = "default_true")]
+    tls_verify: bool,
+    /// PEM certificate(s) of a CA to trust besides the system's.
+    ca_cert: Option<String>,
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default = "default_true")]
@@ -117,6 +136,40 @@ fn default_true() -> bool {
     true
 }
 
+/// An extra HTTP header sent with every request to the server.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeaderInput {
+    #[schema(example = "P-Access-Token")]
+    name: String,
+    /// Omit (or `null`) to keep the value stored for this name.
+    value: Option<String>,
+}
+
+/// The headers to store: values left out are taken from `stored`.
+fn resolve_headers(
+    input: Vec<HeaderInput>,
+    stored: &[ChannelHeader],
+) -> ApiResult<Vec<ChannelHeader>> {
+    input
+        .into_iter()
+        .map(|h| {
+            let name = h.name.trim().to_string();
+            let value = match h.value {
+                Some(v) => v,
+                None => stored
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(&name))
+                    .map(|s| s.value.clone())
+                    .ok_or_else(|| {
+                        ApiError::BadRequest(format!("the {name} header needs a value"))
+                    })?,
+            };
+            Ok(ChannelHeader { name, value })
+        })
+        .collect()
+}
+
 /// Changes to a channel. Omitted fields are left as they are.
 #[derive(Debug, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
@@ -131,6 +184,14 @@ pub struct UpdateAlertChannel {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     token: Option<Option<String>>,
+    /// Omit to keep the headers; a list replaces them (an entry without a
+    /// value keeps that header's stored value).
+    headers: Option<Vec<HeaderInput>>,
+    tls_verify: Option<bool>,
+    /// `null` or `""` removes it.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    ca_cert: Option<Option<String>>,
     enabled: Option<bool>,
     new_devices: Option<bool>,
     watched_devices: Option<bool>,
@@ -157,6 +218,12 @@ pub struct TestAlertChannel {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     token: Option<Option<String>>,
+    /// A header without a value takes the one stored in channel `id`.
+    #[serde(default)]
+    headers: Vec<HeaderInput>,
+    #[serde(default = "default_true")]
+    tls_verify: bool,
+    ca_cert: Option<String>,
 }
 
 /// Channels hold secrets (tokens, and ntfy topics are often secret too), so
@@ -195,6 +262,26 @@ fn validate(mut f: AlertChannelFields) -> ApiResult<AlertChannelFields> {
     }
     kind.validate(f.topic.as_deref(), f.token.as_deref())
         .map_err(ApiError::BadRequest)?;
+    for h in &mut f.headers {
+        h.name = h.name.trim().to_string();
+        h.value = h.value.trim().to_string();
+    }
+    kind.validate_headers(&f.headers)
+        .map_err(ApiError::BadRequest)?;
+    f.ca_cert = clean(f.ca_cert);
+    if let Some(pem) = &f.ca_cert {
+        if pem.len() > MAX_CA_CERT_LEN {
+            return Err(ApiError::BadRequest(format!(
+                "the CA certificate is larger than {} KiB",
+                MAX_CA_CERT_LEN / 1024
+            )));
+        }
+        parse_ca_cert(pem).map_err(|e| ApiError::BadRequest(e.to_string()))?;
+        // Parsing only finds the PEM blocks; building checks the certificates.
+        http_client(f.tls_verify, Some(pem)).map_err(|_| {
+            ApiError::BadRequest("the CA certificate is not a valid X.509 certificate".into())
+        })?;
+    }
     Ok(f)
 }
 
@@ -242,6 +329,9 @@ async fn create_channel(
         url: req.url,
         topic: req.topic,
         token: req.token,
+        headers: resolve_headers(req.headers, &[])?,
+        tls_verify: req.tls_verify,
+        ca_cert: req.ca_cert,
         new_devices: req.new_devices,
         watched_devices: req.watched_devices,
         dhcp_servers: req.dhcp_servers,
@@ -289,6 +379,15 @@ async fn update_channel(
     }
     if let Some(v) = req.token {
         f.token = v;
+    }
+    if let Some(v) = req.headers {
+        f.headers = resolve_headers(v, &current.headers.0)?;
+    }
+    if let Some(v) = req.tls_verify {
+        f.tls_verify = v;
+    }
+    if let Some(v) = req.ca_cert {
+        f.ca_cert = v;
     }
     if let Some(v) = req.enabled {
         f.enabled = v;
@@ -401,6 +500,7 @@ async fn test_unsaved_channel(
         Some(t) => t,
         None => stored.as_ref().and_then(|c| c.token.clone()),
     };
+    let stored_headers = stored.map(|c| c.headers.0).unwrap_or_default();
     let f = validate(AlertChannelFields {
         name: req.name,
         kind: req.kind.as_str().into(),
@@ -408,6 +508,9 @@ async fn test_unsaved_channel(
         url: req.url,
         topic: req.topic,
         token,
+        headers: resolve_headers(req.headers, &stored_headers)?,
+        tls_verify: req.tls_verify,
+        ca_cert: req.ca_cert,
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,
@@ -423,6 +526,9 @@ async fn test_unsaved_channel(
         url: f.url,
         topic: f.topic,
         token: f.token,
+        headers: StoredHeaders(f.headers),
+        tls_verify: f.tls_verify,
+        ca_cert: f.ca_cert,
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,

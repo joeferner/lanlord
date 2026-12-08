@@ -3,6 +3,7 @@
 use chrono::{DateTime, Utc};
 
 use super::{Db, with_pool};
+use crate::alerts::ChannelHeader;
 
 /// An alert channel as stored, including its secret token.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -15,6 +16,13 @@ pub struct AlertChannelRow {
     pub url: String,
     pub topic: Option<String>,
     pub token: Option<String>,
+    /// Extra HTTP headers (secret, like the token).
+    #[sqlx(try_from = "Option<String>")]
+    pub headers: StoredHeaders,
+    /// `false`: any TLS certificate is accepted.
+    pub tls_verify: bool,
+    /// PEM certificate(s) of a CA trusted besides the system's.
+    pub ca_cert: Option<String>,
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
@@ -33,11 +41,34 @@ pub struct AlertChannelFields {
     pub url: String,
     pub topic: Option<String>,
     pub token: Option<String>,
+    pub headers: Vec<ChannelHeader>,
+    pub tls_verify: bool,
+    pub ca_cert: Option<String>,
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
     pub ip_changes: bool,
     pub open_ports: bool,
+}
+
+/// A channel's extra headers as stored (a JSON array; NULL when empty).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredHeaders(pub Vec<ChannelHeader>);
+
+impl TryFrom<Option<String>> for StoredHeaders {
+    type Error = serde_json::Error;
+
+    fn try_from(json: Option<String>) -> Result<Self, Self::Error> {
+        match json {
+            Some(j) => Ok(Self(serde_json::from_str(&j)?)),
+            None => Ok(Self::default()),
+        }
+    }
+}
+
+/// The column value for these headers.
+fn headers_json(headers: &[ChannelHeader]) -> Option<String> {
+    (!headers.is_empty()).then(|| serde_json::to_string(headers).expect("headers serialize"))
 }
 
 impl From<&AlertChannelRow> for AlertChannelFields {
@@ -49,6 +80,9 @@ impl From<&AlertChannelRow> for AlertChannelFields {
             url: c.url.clone(),
             topic: c.topic.clone(),
             token: c.token.clone(),
+            headers: c.headers.0.clone(),
+            tls_verify: c.tls_verify,
+            ca_cert: c.ca_cert.clone(),
             new_devices: c.new_devices,
             watched_devices: c.watched_devices,
             dhcp_servers: c.dhcp_servers,
@@ -76,7 +110,8 @@ macro_rules! select_channels {
     ($rest:literal) => {
         concat!(
             "SELECT id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-             dhcp_servers, ip_changes, open_ports, created_at, updated_at FROM alert_channels ",
+             dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
+             ca_cert FROM alert_channels ",
             $rest
         )
     };
@@ -106,10 +141,12 @@ impl Db {
         with_pool!(self, p => {
             sqlx::query_as(
                 "INSERT INTO alert_channels (name, kind, enabled, url, topic, token, new_devices, \
-                 watched_devices, created_at, updated_at, dhcp_servers, ip_changes, open_ports) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12) \
+                 watched_devices, created_at, updated_at, dhcp_servers, ip_changes, open_ports, headers, \
+                 tls_verify, ca_cert) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15) \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-                 dhcp_servers, ip_changes, open_ports, created_at, updated_at",
+                 dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
+                 ca_cert",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -123,6 +160,9 @@ impl Db {
             .bind(f.dhcp_servers)
             .bind(f.ip_changes)
             .bind(f.open_ports)
+            .bind(headers_json(&f.headers))
+            .bind(f.tls_verify)
+            .bind(&f.ca_cert)
             .fetch_one(p)
             .await
         })
@@ -139,10 +179,11 @@ impl Db {
             sqlx::query_as(
                 "UPDATE alert_channels SET name = $1, kind = $2, enabled = $3, url = $4, topic = $5, \
                  token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11, \
-                 ip_changes = $12, open_ports = $13 \
+                 ip_changes = $12, open_ports = $13, headers = $14, tls_verify = $15, ca_cert = $16 \
                  WHERE id = $10 \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-                 dhcp_servers, ip_changes, open_ports, created_at, updated_at",
+                 dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
+                 ca_cert",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -157,6 +198,9 @@ impl Db {
             .bind(f.dhcp_servers)
             .bind(f.ip_changes)
             .bind(f.open_ports)
+            .bind(headers_json(&f.headers))
+            .bind(f.tls_verify)
+            .bind(&f.ca_cert)
             .fetch_optional(p)
             .await
         })

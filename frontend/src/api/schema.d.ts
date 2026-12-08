@@ -961,8 +961,10 @@ export interface components {
             /** @description The MAC it is reserved for. */
             mac: string;
         };
-        /** @description Where alerts are sent. The token is never returned. */
+        /** @description Where alerts are sent. The token and header values are never returned. */
         AlertChannel: {
+            /** @description PEM certificate(s) of a CA trusted besides the system's. */
+            ca_cert?: string | null;
             /** Format: date-time */
             created_at: string;
             /** @description Gets alerts about DHCP servers that are not trusted. */
@@ -971,6 +973,14 @@ export interface components {
             enabled: boolean;
             /** @description Whether a token is stored. */
             has_token: boolean;
+            /**
+             * @description Names of the extra HTTP headers sent; their values are not returned.
+             * @example [
+             *       "P-Access-Token-Id",
+             *       "P-Access-Token"
+             *     ]
+             */
+            headers: string[];
             /** Format: int64 */
             id: number;
             /** @description Gets alerts when a device with a static IP changes address. */
@@ -982,6 +992,8 @@ export interface components {
             new_devices: boolean;
             /** @description Gets alerts when a probe finds ports newly open on a device. */
             open_ports: boolean;
+            /** @description `false`: any TLS certificate is accepted (self-signed, expired, wrong name). */
+            tls_verify: boolean;
             /**
              * @description ntfy topic; `null` for Gotify.
              * @example lanlord-alerts
@@ -1058,14 +1070,20 @@ export interface components {
         /** @enum {string} */
         CheckState: "pending" | "ok" | "limited" | "failed" | "off";
         CreateAlertChannel: {
+            /** @description PEM certificate(s) of a CA to trust besides the system's. */
+            ca_cert?: string | null;
             dhcp_servers?: boolean;
             enabled?: boolean;
+            /** @description Extra HTTP headers, e.g. for a reverse proxy in front of the server. */
+            headers?: components["schemas"]["HeaderInput"][];
             ip_changes?: boolean;
             kind: components["schemas"]["ChannelKind"];
             /** @example Phone */
             name: string;
             new_devices?: boolean;
             open_ports?: boolean;
+            /** @description `false`: accept any TLS certificate. */
+            tls_verify?: boolean;
             /** @description ntfy access token (optional) or Gotify application token (required). */
             token?: string | null;
             /**
@@ -1440,6 +1458,13 @@ export interface components {
             field: string;
             from?: string | null;
             to?: string | null;
+        };
+        /** @description An extra HTTP header sent with every request to the server. */
+        HeaderInput: {
+            /** @example P-Access-Token */
+            name: string;
+            /** @description Omit (or `null`) to keep the value stored for this name. */
+            value?: string | null;
         };
         /** @enum {string} */
         ImportAction: "create" | "update" | "unchanged" | "error";
@@ -2176,6 +2201,9 @@ export interface components {
         };
         /** @description A channel to try before saving it. */
         TestAlertChannel: {
+            ca_cert?: string | null;
+            /** @description A header without a value takes the one stored in channel `id`. */
+            headers?: components["schemas"]["HeaderInput"][];
             /**
              * Format: int64
              * @description The channel being edited, if any: its stored token is used when
@@ -2185,6 +2213,7 @@ export interface components {
             kind: components["schemas"]["ChannelKind"];
             /** @example Phone */
             name: string;
+            tls_verify?: boolean;
             /** @description Omit to use the stored token of channel `id`; `null` or `""`: none. */
             token?: string | null;
             /** @example lanlord-alerts */
@@ -2199,13 +2228,21 @@ export interface components {
         Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens" | "alerts" | "dhcp_servers";
         /** @description Changes to a channel. Omitted fields are left as they are. */
         UpdateAlertChannel: {
+            /** @description `null` or `""` removes it. */
+            ca_cert?: string | null;
             dhcp_servers?: boolean | null;
             enabled?: boolean | null;
+            /**
+             * @description Omit to keep the headers; a list replaces them (an entry without a
+             *     value keeps that header's stored value).
+             */
+            headers?: components["schemas"]["HeaderInput"][] | null;
             ip_changes?: boolean | null;
             kind?: components["schemas"]["ChannelKind"] | null;
             name?: string | null;
             new_devices?: boolean | null;
             open_ports?: boolean | null;
+            tls_verify?: boolean | null;
             /** @description Omit to keep the stored token; `null` or `""` removes it. */
             token?: string | null;
             topic?: string | null;

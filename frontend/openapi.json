@@ -2502,7 +2502,7 @@
       },
       "AlertChannel": {
         "type": "object",
-        "description": "Where alerts are sent. The token is never returned.",
+        "description": "Where alerts are sent. The token and header values are never returned.",
         "required": [
           "id",
           "name",
@@ -2510,6 +2510,8 @@
           "enabled",
           "url",
           "has_token",
+          "headers",
+          "tls_verify",
           "new_devices",
           "watched_devices",
           "dhcp_servers",
@@ -2519,6 +2521,13 @@
           "updated_at"
         ],
         "properties": {
+          "ca_cert": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM certificate(s) of a CA trusted besides the system's."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -2534,6 +2543,17 @@
           "has_token": {
             "type": "boolean",
             "description": "Whether a token is stored."
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Names of the extra HTTP headers sent; their values are not returned.",
+            "example": [
+              "P-Access-Token-Id",
+              "P-Access-Token"
+            ]
           },
           "id": {
             "type": "integer",
@@ -2557,6 +2577,10 @@
           "open_ports": {
             "type": "boolean",
             "description": "Gets alerts when a probe finds ports newly open on a device."
+          },
+          "tls_verify": {
+            "type": "boolean",
+            "description": "`false`: any TLS certificate is accepted (self-signed, expired, wrong name)."
           },
           "topic": {
             "type": [
@@ -2719,11 +2743,25 @@
           "url"
         ],
         "properties": {
+          "ca_cert": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "PEM certificate(s) of a CA to trust besides the system's."
+          },
           "dhcp_servers": {
             "type": "boolean"
           },
           "enabled": {
             "type": "boolean"
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeaderInput"
+            },
+            "description": "Extra HTTP headers, e.g. for a reverse proxy in front of the server."
           },
           "ip_changes": {
             "type": "boolean"
@@ -2740,6 +2778,10 @@
           },
           "open_ports": {
             "type": "boolean"
+          },
+          "tls_verify": {
+            "type": "boolean",
+            "description": "`false`: accept any TLS certificate."
           },
           "token": {
             "type": [
@@ -3557,6 +3599,27 @@
             ]
           }
         }
+      },
+      "HeaderInput": {
+        "type": "object",
+        "description": "An extra HTTP header sent with every request to the server.",
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "example": "P-Access-Token"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Omit (or `null`) to keep the value stored for this name."
+          }
+        },
+        "additionalProperties": false
       },
       "ImportAction": {
         "type": "string",
@@ -5012,6 +5075,19 @@
           "url"
         ],
         "properties": {
+          "ca_cert": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HeaderInput"
+            },
+            "description": "A header without a value takes the one stored in channel `id`."
+          },
           "id": {
             "type": [
               "integer",
@@ -5026,6 +5102,9 @@
           "name": {
             "type": "string",
             "example": "Phone"
+          },
+          "tls_verify": {
+            "type": "boolean"
           },
           "token": {
             "type": [
@@ -5067,6 +5146,13 @@
         "type": "object",
         "description": "Changes to a channel. Omitted fields are left as they are.",
         "properties": {
+          "ca_cert": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` or `\"\"` removes it."
+          },
           "dhcp_servers": {
             "type": [
               "boolean",
@@ -5078,6 +5164,16 @@
               "boolean",
               "null"
             ]
+          },
+          "headers": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/HeaderInput"
+            },
+            "description": "Omit to keep the headers; a list replaces them (an entry without a\nvalue keeps that header's stored value)."
           },
           "ip_changes": {
             "type": [
@@ -5108,6 +5204,12 @@
             ]
           },
           "open_ports": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "tls_verify": {
             "type": [
               "boolean",
               "null"

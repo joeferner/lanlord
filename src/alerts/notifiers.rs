@@ -2,7 +2,10 @@
 //! implement it, add a [`ChannelKind`] variant and map it in
 //! [`ChannelKind::notifier`].
 
+use std::time::Duration;
+
 use futures_util::future::BoxFuture;
+use reqwest::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
@@ -66,27 +69,129 @@ impl ChannelKind {
         Ok(())
     }
 
-    /// The notifier for a channel of this kind. `validate` must have passed.
+    /// The header the token is sent in.
+    fn token_header(self) -> &'static str {
+        match self {
+            Self::Ntfy => "authorization",
+            Self::Gotify => "x-gotify-key",
+        }
+    }
+
+    /// The notifier for a channel of this kind. `validate` and
+    /// `validate_headers` must have passed.
     pub fn notifier(
         self,
         url: &str,
         topic: Option<&str>,
         token: Option<&str>,
+        headers: &[ChannelHeader],
     ) -> Box<dyn Notifier> {
         let base = url.trim_end_matches('/').to_string();
         let token = token.map(str::to_string);
+        let headers = headers
+            .iter()
+            .filter_map(|h| Some((h.name.parse().ok()?, h.value.parse().ok()?)))
+            .collect();
         match self {
             Self::Ntfy => Box::new(Ntfy {
                 base,
                 topic: topic.unwrap_or_default().to_string(),
                 token,
+                headers,
             }),
             Self::Gotify => Box::new(Gotify {
                 base,
                 token: token.unwrap_or_default(),
+                headers,
             }),
         }
     }
+
+    /// Checks extra headers; returns a message for the user. Headers lanlord
+    /// sets itself (including the one carrying the token) cannot be set.
+    pub fn validate_headers(self, headers: &[ChannelHeader]) -> Result<(), String> {
+        const RESERVED: &[&str] = &[
+            "content-type",
+            "content-length",
+            "host",
+            "connection",
+            "transfer-encoding",
+        ];
+        if headers.len() > MAX_HEADERS {
+            return Err(format!("at most {MAX_HEADERS} extra headers"));
+        }
+        let mut seen = Vec::new();
+        for h in headers {
+            let name = HeaderName::from_bytes(h.name.as_bytes())
+                .map_err(|_| format!("invalid header name {:?}", h.name))?;
+            if RESERVED.contains(&name.as_str()) || name.as_str() == self.token_header() {
+                return Err(format!("the {} header is set by lanlord", h.name));
+            }
+            if seen.contains(&name) {
+                return Err(format!("the {} header is given twice", h.name));
+            }
+            if h.value.is_empty() || h.value.len() > MAX_HEADER_VALUE_LEN {
+                return Err(format!(
+                    "the {} header needs a value of up to {MAX_HEADER_VALUE_LEN} characters",
+                    h.name
+                ));
+            }
+            HeaderValue::from_str(&h.value).map_err(|_| {
+                format!("the {} header has characters a header cannot hold", h.name)
+            })?;
+            seen.push(name);
+        }
+        Ok(())
+    }
+}
+
+const MAX_HEADERS: usize = 10;
+const MAX_HEADER_VALUE_LEN: usize = 4096;
+
+/// An extra HTTP header sent with every request of a channel, e.g. the access
+/// token of a reverse proxy in front of the server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelHeader {
+    pub name: String,
+    pub value: String,
+}
+
+/// How long a notification service gets to answer.
+const TIMEOUT: Duration = Duration::from_secs(15);
+
+/// An HTTP client for notification services. `tls_verify` off accepts any
+/// certificate; `ca_cert` (PEM, one or more certificates) is trusted besides
+/// the system's roots.
+pub fn http_client(tls_verify: bool, ca_cert: Option<&str>) -> anyhow::Result<reqwest::Client> {
+    let mut b = reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .danger_accept_invalid_certs(!tls_verify);
+    if let Some(pem) = ca_cert {
+        for cert in parse_ca_cert(pem)? {
+            b = b.add_root_certificate(cert);
+        }
+    }
+    Ok(b.build()?)
+}
+
+/// Parses PEM certificates; an error says what is wrong for the user.
+pub fn parse_ca_cert(pem: &str) -> anyhow::Result<Vec<reqwest::Certificate>> {
+    let certs = reqwest::Certificate::from_pem_bundle(pem.as_bytes())
+        .map_err(|_| anyhow::anyhow!("the CA certificate is not valid PEM"))?;
+    if certs.is_empty() {
+        anyhow::bail!("the CA certificate holds no -----BEGIN CERTIFICATE----- block");
+    }
+    Ok(certs)
+}
+
+fn add_headers(
+    mut req: reqwest::RequestBuilder,
+    headers: &[(HeaderName, HeaderValue)],
+) -> reqwest::RequestBuilder {
+    for (name, value) in headers {
+        req = req.header(name, value);
+    }
+    req
 }
 
 /// Publishes to an ntfy topic (JSON publishing to the server root).
@@ -94,6 +199,7 @@ struct Ntfy {
     base: String,
     topic: String,
     token: Option<String>,
+    headers: Vec<(HeaderName, HeaderValue)>,
 }
 
 impl Notifier for Ntfy {
@@ -115,8 +221,7 @@ impl Notifier for Ntfy {
                 "priority": priority,
                 "tags": msg.tags,
             });
-            let mut req = http
-                .post(format!("{}/", self.base))
+            let mut req = add_headers(http.post(format!("{}/", self.base)), &self.headers)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body.to_string());
             if let Some(token) = &self.token {
@@ -131,6 +236,7 @@ impl Notifier for Ntfy {
 struct Gotify {
     base: String,
     token: String,
+    headers: Vec<(HeaderName, HeaderValue)>,
 }
 
 impl Notifier for Gotify {
@@ -150,8 +256,7 @@ impl Notifier for Gotify {
                 "message": msg.body,
                 "priority": priority,
             });
-            let res = http
-                .post(format!("{}/message", self.base))
+            let res = add_headers(http.post(format!("{}/message", self.base)), &self.headers)
                 .header("X-Gotify-Key", &self.token)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body.to_string())

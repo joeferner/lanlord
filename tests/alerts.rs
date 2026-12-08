@@ -45,6 +45,7 @@ struct Received {
     path: String,
     auth: Option<String>,
     gotify_key: Option<String>,
+    headers: HeaderMap,
     body: Value,
 }
 
@@ -57,6 +58,48 @@ struct FakeServer {
 
 impl FakeServer {
     async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let (app, received) = Self::app();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { url, received }
+    }
+
+    /// The same server over HTTPS, with a certificate for `localhost` issued
+    /// by a CA of its own. Also returns that CA's certificate (PEM).
+    async fn start_tls() -> (Self, String) {
+        let ca_key = rcgen::KeyPair::generate().unwrap();
+        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = rcgen::CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
+        let key = rcgen::KeyPair::generate().unwrap();
+        let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+            .unwrap()
+            .signed_by(&key, &ca)
+            .unwrap();
+        let config = tokio_rustls::rustls::ServerConfig::builder_with_provider(Arc::new(
+            tokio_rustls::rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![cert.der().clone()],
+            tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap();
+        let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://localhost:{}", tcp.local_addr().unwrap().port());
+        let listener = TlsListener {
+            tcp,
+            acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+        };
+        let (app, received) = Self::app();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (Self { url, received }, ca.pem())
+    }
+
+    fn app() -> (Router, Arc<Mutex<Vec<Received>>>) {
         let received = Arc::new(Mutex::new(Vec::new()));
         let log = received.clone();
         let app = Router::new().fallback(move |uri: Uri, headers: HeaderMap, body: Bytes| {
@@ -72,6 +115,7 @@ impl FakeServer {
                     path: uri.path().to_string(),
                     auth: header("authorization"),
                     gotify_key: header("x-gotify-key"),
+                    headers: headers.clone(),
                     body: serde_json::from_slice(&body).unwrap_or(Value::Null),
                 });
                 if uri.path().contains("fail") {
@@ -81,15 +125,39 @@ impl FakeServer {
                 }
             }
         });
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        Self { url, received }
+        (app, received)
     }
 
     /// The requests received since the last call.
     fn take(&self) -> Vec<Received> {
         std::mem::take(&mut *self.received.lock().unwrap())
+    }
+}
+
+/// Accepts TLS connections; failed handshakes (a client rejecting the
+/// certificate) are skipped.
+struct TlsListener {
+    tcp: tokio::net::TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = tokio_rustls::server::TlsStream<tokio::net::TcpStream>;
+    type Addr = std::net::SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let Ok((tcp, addr)) = self.tcp.accept().await else {
+                continue;
+            };
+            if let Ok(tls) = self.acceptor.accept(tcp).await {
+                return (tls, addr);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.tcp.local_addr()
     }
 }
 
@@ -101,6 +169,9 @@ fn ntfy(url: &str) -> AlertChannelFields {
         url: url.into(),
         topic: Some("lan".into()),
         token: Some("tk_secret".into()),
+        headers: vec![],
+        tls_verify: true,
+        ca_cert: None,
         new_devices: true,
         watched_devices: false,
         dhcp_servers: false,
@@ -117,6 +188,9 @@ fn gotify(url: &str) -> AlertChannelFields {
         url: format!("{url}/gotify/"),
         topic: None,
         token: Some("app-token".into()),
+        headers: vec![],
+        tls_verify: true,
+        ca_cert: None,
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,
@@ -165,6 +239,9 @@ async fn new_device_alerts() {
     assert!(title.starts_with("New device: Apple"), "{title}");
     let message = first.body["message"].as_str().unwrap();
     assert!(message.contains("IP: 10.0.0.2"), "{message}");
+    // Lines arrive as real line breaks, not a literal `\n` (cf. NetAlertX #1878).
+    assert!(message.lines().count() > 1, "{message:?}");
+    assert!(!message.contains("\\n"), "{message:?}");
     assert!(
         got[1].body["message"]
             .as_str()
@@ -900,4 +977,190 @@ async fn flapping_device_down_alert_waits() {
     let got = server.take();
     assert_eq!(got.len(), 1, "{got:?}");
     assert_eq!(got[0].body["title"], "Phone is down");
+}
+
+#[tokio::test]
+async fn extra_headers() {
+    let db = db().await;
+    let app = app(db).await;
+    let server = FakeServer::start().await;
+    let channels = "/api/v1/alerts/channels";
+
+    // Headers lanlord sets, duplicates and invalid ones are refused.
+    for headers in [
+        json!([{"name": "Content-Type", "value": "text/plain"}]),
+        json!([{"name": "Authorization", "value": "Basic x"}]),
+        json!([{"name": "A", "value": "1"}, {"name": "a", "value": "2"}]),
+        json!([{"name": "bad name", "value": "1"}]),
+        json!([{"name": "A", "value": "line\nbreak"}]),
+        json!([{"name": "A", "value": " "}]),
+        json!([{"name": "A"}]),
+    ] {
+        let body = json!({"name": "x", "kind": "ntfy", "url": server.url, "topic": "lan", "headers": headers});
+        let (s, err) = call(&app, "POST", channels, Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body} -> {err}");
+    }
+    // Gotify's own key header is lanlord's; ntfy's Authorization is not
+    // Gotify's.
+    let (s, _) = call(
+        &app,
+        "POST",
+        channels,
+        Some(
+            json!({"name": "x", "kind": "gotify", "url": server.url, "token": "t",
+            "headers": [{"name": "X-Gotify-Key", "value": "other"}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Two headers, as a Pangolin share link needs; values are not returned.
+    let pangolin = json!([
+        {"name": "P-Access-Token-Id", "value": "id1"},
+        {"name": "P-Access-Token", "value": " secret1 "},
+    ]);
+    let (s, ch) = call(
+        &app,
+        "POST",
+        channels,
+        Some(
+            json!({"name": "Phone", "kind": "ntfy", "url": server.url, "topic": "lan",
+            "token": "tk", "headers": pangolin}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(
+        ch["headers"],
+        json!(["P-Access-Token-Id", "P-Access-Token"])
+    );
+    assert!(!ch.to_string().contains("secret1"), "{ch}");
+    let path = format!("{channels}/{}", ch["id"]);
+    let sent = |got: &[Received], name: &str| {
+        got[0]
+            .headers
+            .get(name)
+            .map(|v| v.to_str().unwrap().to_string())
+    };
+
+    let (s, _) = call(&app, "POST", &format!("{path}/test"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT);
+    let got = server.take();
+    assert_eq!(sent(&got, "p-access-token-id").as_deref(), Some("id1"));
+    assert_eq!(sent(&got, "p-access-token").as_deref(), Some("secret1"));
+    assert_eq!(got[0].auth.as_deref(), Some("Bearer tk"));
+
+    // A header without a value keeps its stored one; a new one needs one.
+    let (s, ch) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"headers": [{"name": "P-Access-Token"}, {"name": "X-Extra", "value": "e"}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["headers"], json!(["P-Access-Token", "X-Extra"]));
+    let (s, _) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"headers": [{"name": "X-New"}]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Omitting them keeps them.
+    call(&app, "PATCH", &path, Some(json!({"name": "Mobile"}))).await;
+    call(&app, "POST", &format!("{path}/test"), None).await;
+    let got = server.take();
+    assert_eq!(sent(&got, "p-access-token").as_deref(), Some("secret1"));
+    assert_eq!(sent(&got, "x-extra").as_deref(), Some("e"));
+    assert_eq!(sent(&got, "p-access-token-id"), None);
+
+    // Trying unsaved settings takes stored values from the channel edited.
+    let (s, err) = call(
+        &app,
+        "POST",
+        &format!("{channels}/test"),
+        Some(
+            json!({"id": ch["id"], "name": "Mobile", "kind": "gotify", "url": server.url,
+            "token": "app", "headers": [{"name": "X-Extra"}, {"name": "X-Try", "value": "t"}]}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    let got = server.take();
+    assert_eq!(got[0].path, "/message");
+    assert_eq!(got[0].gotify_key.as_deref(), Some("app"));
+    assert_eq!(sent(&got, "x-extra").as_deref(), Some("e"));
+    assert_eq!(sent(&got, "x-try").as_deref(), Some("t"));
+
+    // An empty list removes them.
+    let (_, ch) = call(&app, "PATCH", &path, Some(json!({"headers": []}))).await;
+    assert_eq!(ch["headers"], json!([]));
+}
+
+#[tokio::test]
+async fn self_signed_tls() {
+    let db = db().await;
+    let app = app(db).await;
+    let (server, ca) = FakeServer::start_tls().await;
+    let channels = "/api/v1/alerts/channels";
+
+    let (s, ch) = call(
+        &app,
+        "POST",
+        channels,
+        Some(json!({"name": "Home", "kind": "ntfy", "url": server.url, "topic": "lan"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(ch["tls_verify"], true);
+    assert_eq!(ch["ca_cert"], Value::Null);
+    let path = format!("{channels}/{}", ch["id"]);
+    let test = format!("{path}/test");
+
+    // The server's CA is not trusted.
+    let (s, err) = call(&app, "POST", &test, None).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{err}");
+    assert!(server.take().is_empty());
+
+    // Trusting its CA.
+    let (s, ch) = call(&app, "PATCH", &path, Some(json!({"ca_cert": ca}))).await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["ca_cert"].as_str(), Some(ca.trim()));
+    let (s, err) = call(&app, "POST", &test, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    assert_eq!(server.take().len(), 1);
+
+    // Or not checking certificates.
+    let (_, ch) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"ca_cert": null, "tls_verify": false})),
+    )
+    .await;
+    assert_eq!(ch["tls_verify"], false);
+    assert_eq!(ch["ca_cert"], Value::Null);
+    let (s, err) = call(&app, "POST", &test, None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    assert_eq!(server.take().len(), 1);
+
+    // Unsaved settings too.
+    let unsaved = json!({"name": "Home", "kind": "gotify", "url": server.url, "token": "t",
+        "ca_cert": ca});
+    let (s, err) = call(&app, "POST", &format!("{channels}/test"), Some(unsaved)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    assert_eq!(server.take()[0].path, "/message");
+
+    // Something that is not a certificate is refused.
+    let garbled = ca.replace("MII", "MIX");
+    for bad in [
+        "not a certificate",
+        "-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n",
+        garbled.as_str(),
+    ] {
+        let (s, err) = call(&app, "PATCH", &path, Some(json!({"ca_cert": bad}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad} -> {err}");
+    }
 }
