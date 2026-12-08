@@ -79,6 +79,9 @@ pub struct Message {
     pub priority: Priority,
     /// ntfy tags; emoji short codes show as icons.
     pub tags: Vec<&'static str>,
+    /// The page in lanlord the alert is about, a path such as `/devices/7`.
+    /// With a public URL set, tapping the notification opens it.
+    pub link: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +118,8 @@ pub struct Dispatcher {
     oui: Arc<Oui>,
     http: reqwest::Client,
     metrics: Metrics,
+    /// lanlord's public address without a trailing slash; empty: no links.
+    public_url: String,
 }
 
 impl Dispatcher {
@@ -125,7 +130,21 @@ impl Dispatcher {
             oui,
             http,
             metrics,
+            public_url: String::new(),
         }
+    }
+
+    /// Links alerts to lanlord at this address (the `public_url` setting);
+    /// empty sends no links.
+    pub fn with_public_url(mut self, public_url: &str) -> Self {
+        self.public_url = public_url.trim().trim_end_matches('/').to_string();
+        self
+    }
+
+    /// The address a message links to, if any.
+    fn link_url(&self, msg: &Message) -> Option<String> {
+        let path = msg.link.as_deref()?;
+        (!self.public_url.is_empty()).then(|| format!("{}{path}", self.public_url))
     }
 
     /// Sends new-device alerts for these devices now, if enabled. Devices
@@ -284,6 +303,7 @@ impl Dispatcher {
             body: format!("Alerts to \"{}\" work.", channel.name),
             priority: Priority::Default,
             tags: vec!["white_check_mark"],
+            link: Some("/".into()),
         };
         self.send(channel, &msg).await
     }
@@ -345,7 +365,11 @@ impl Dispatcher {
             .ok_or_else(|| anyhow::anyhow!("unknown channel kind {:?}", c.kind))?;
         let notifier = kind.notifier(&c.url, c.topic.as_deref(), c.token.as_deref(), &c.headers.0);
         let result = match self.client_for(c) {
-            Ok(http) => notifier.send(&http, msg).await,
+            Ok(http) => {
+                notifier
+                    .send(&http, msg, self.link_url(msg).as_deref())
+                    .await
+            }
             Err(err) => Err(err),
         };
         self.metrics.record_alert(kind.as_str(), result.is_ok());
@@ -477,9 +501,16 @@ pub struct Alerter {
 
 impl Alerter {
     /// Starts the task that sends alerts. New-device alerts wait for
-    /// `prober` to finish with the device.
-    pub fn start(db: Db, oui: Arc<Oui>, metrics: Metrics, prober: Prober) -> Self {
-        let dispatcher = Dispatcher::new(db, oui, metrics);
+    /// `prober` to finish with the device. Alerts link to `public_url` (empty:
+    /// no links).
+    pub fn start(
+        db: Db,
+        oui: Arc<Oui>,
+        metrics: Metrics,
+        prober: Prober,
+        public_url: &str,
+    ) -> Self {
+        let dispatcher = Dispatcher::new(db, oui, metrics).with_public_url(public_url);
         let (tx, rx) = mpsc::unbounded_channel();
         tokio::spawn(run(dispatcher.clone(), prober, rx));
         Self {
@@ -586,7 +617,8 @@ fn label(d: &Device) -> String {
     }
 }
 
-/// MACs, vendor, type, model, OS and IP, one per line, as far as known.
+/// MACs, vendor, type, model, OS, IP, location, what it is connected to and
+/// comments, one per line, as far as known.
 fn details(d: &Device) -> String {
     let mut lines = Vec::new();
     for m in &d.macs {
@@ -618,7 +650,31 @@ fn details(d: &Device) -> String {
     if let Some(ip) = &d.ip {
         lines.push(format!("IP: {ip}"));
     }
+    if let Some(location) = nonblank(&d.location_name) {
+        lines.push(format!("Location: {location}"));
+    }
+    if let Some(to) = nonblank(&d.connected_to_name) {
+        match nonblank(&d.connected_port) {
+            Some(port) => lines.push(format!("Connected to: {to}, port {port}")),
+            None => lines.push(format!("Connected to: {to}")),
+        }
+    }
+    if let Some(comments) = nonblank(&d.comments) {
+        // One line, so that it does not read as more fields.
+        let comments = comments.split_whitespace().collect::<Vec<_>>().join(" ");
+        lines.push(format!("Comments: {comments}"));
+    }
     lines.join("\n")
+}
+
+/// The trimmed text, if there is any.
+fn nonblank(s: &Option<String>) -> Option<&str> {
+    s.as_deref().map(str::trim).filter(|s| !s.is_empty())
+}
+
+/// The device's page in lanlord.
+fn device_link(d: &Device) -> Option<String> {
+    Some(format!("/devices/{}", d.id))
 }
 
 fn dhcp_server_message(
@@ -651,6 +707,9 @@ fn dhcp_server_message(
         body: lines.join("\n"),
         priority: Priority::High,
         tags: vec!["warning"],
+        link: server
+            .and_then(device_link)
+            .or_else(|| Some("/events".into())),
     }
 }
 
@@ -660,6 +719,7 @@ fn new_device_message(d: &Device) -> Message {
         body: details(d),
         priority: Priority::Default,
         tags: vec!["new"],
+        link: device_link(d),
     }
 }
 
@@ -680,6 +740,7 @@ fn new_devices_summary(devices: &[Device]) -> Message {
         body: lines.join("\n"),
         priority: Priority::Default,
         tags: vec!["new"],
+        link: Some("/".into()),
     }
 }
 
@@ -695,6 +756,7 @@ fn down_message(d: &Device, now: DateTime<Utc>) -> Message {
         body,
         priority: Priority::High,
         tags: vec!["warning"],
+        link: device_link(d),
     }
 }
 
@@ -704,6 +766,7 @@ fn up_message(d: &Device) -> Message {
         body: details(d),
         priority: Priority::Default,
         tags: vec!["white_check_mark"],
+        link: device_link(d),
     }
 }
 
@@ -717,6 +780,7 @@ fn ip_change_message(d: &Device, m: &IpMove) -> Message {
         ),
         priority: Priority::Default,
         tags: vec!["warning"],
+        link: device_link(d),
     }
 }
 
@@ -734,6 +798,7 @@ fn ip_changes_summary(moves: &[(Device, IpMove)]) -> Message {
         body: lines.join("\n"),
         priority: Priority::Default,
         tags: vec!["warning"],
+        link: Some("/events".into()),
     }
 }
 
@@ -755,6 +820,7 @@ fn open_ports_message(d: &Device, ports: &[String]) -> Message {
         ),
         priority: Priority::Default,
         tags: vec!["warning"],
+        link: device_link(d),
     }
 }
 
@@ -772,6 +838,7 @@ fn open_ports_summary(opened: &[(Device, Vec<String>)]) -> Message {
         body: lines.join("\n"),
         priority: Priority::Default,
         tags: vec!["warning"],
+        link: Some("/events".into()),
     }
 }
 

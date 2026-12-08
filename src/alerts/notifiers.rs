@@ -14,10 +14,13 @@ use super::{Message, Priority};
 
 /// Sends alert messages somewhere.
 pub trait Notifier: Send + Sync {
+    /// `link` is the full address of the page the message is about, opened
+    /// when the notification is tapped.
     fn send<'a>(
         &'a self,
         http: &'a reqwest::Client,
         msg: &'a Message,
+        link: Option<&'a str>,
     ) -> BoxFuture<'a, anyhow::Result<()>>;
 }
 
@@ -207,6 +210,7 @@ impl Notifier for Ntfy {
         &'a self,
         http: &'a reqwest::Client,
         msg: &'a Message,
+        link: Option<&'a str>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let priority = match msg.priority {
@@ -214,13 +218,18 @@ impl Notifier for Ntfy {
                 Priority::Default => 3,
                 Priority::High => 4,
             };
-            let body = json!({
+            let mut body = json!({
                 "topic": self.topic,
                 "title": msg.title,
                 "message": msg.body,
                 "priority": priority,
                 "tags": msg.tags,
             });
+            if let Some(link) = link {
+                body["click"] = json!(link);
+                body["actions"] =
+                    json!([{ "action": "view", "label": "Open in lanlord", "url": link }]);
+            }
             let mut req = add_headers(http.post(format!("{}/", self.base)), &self.headers)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")
                 .body(body.to_string());
@@ -244,6 +253,7 @@ impl Notifier for Gotify {
         &'a self,
         http: &'a reqwest::Client,
         msg: &'a Message,
+        link: Option<&'a str>,
     ) -> BoxFuture<'a, anyhow::Result<()>> {
         Box::pin(async move {
             let priority = match msg.priority {
@@ -251,11 +261,14 @@ impl Notifier for Gotify {
                 Priority::Default => 5,
                 Priority::High => 8,
             };
-            let body = json!({
+            let mut body = json!({
                 "title": msg.title,
                 "message": msg.body,
                 "priority": priority,
             });
+            if let Some(link) = link {
+                body["extras"] = json!({ "client::notification": { "click": { "url": link } } });
+            }
             let res = add_headers(http.post(format!("{}/message", self.base)), &self.headers)
                 .header("X-Gotify-Key", &self.token)
                 .header(reqwest::header::CONTENT_TYPE, "application/json")

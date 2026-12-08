@@ -301,6 +301,78 @@ async fn new_device_alerts() {
 }
 
 #[tokio::test]
+async fn alerts_link_to_lanlord_and_say_where_the_device_is() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&ntfy(&server.url)).await.unwrap();
+    db.create_alert_channel(&gotify(&server.url)).await.unwrap();
+    let office = db.create_location("Office").await.unwrap();
+    let switch = db
+        .create_device(NewDevice {
+            name: Some("Switch".into()),
+            name_source: Some("user".into()),
+            macs: vec!["aa:00:00:00:00:01".into()],
+            known: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let dev = db
+        .create_device(NewDevice {
+            macs: vec!["00:03:93:00:00:01".into()],
+            location_id: Some(office.id),
+            connected_to_id: Some(switch.id),
+            connected_port: Some("3".into()),
+            comments: Some("Under the desk,\nbehind the printer".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let dhcp = DhcpServerAlert {
+        ip: "10.0.0.250".into(),
+        mac: None,
+        client_mac: "00:03:93:00:00:01".into(),
+        client_ip: Some("10.0.0.9".into()),
+    };
+
+    // Without a public URL: no links.
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    d.new_devices(&[dev.id]).await.unwrap();
+    d.dhcp_server(&dhcp).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 2, "{got:?}");
+    assert!(got[0].body.get("click").is_none(), "{:?}", got[0].body);
+    assert!(got[0].body.get("actions").is_none(), "{:?}", got[0].body);
+    assert!(got[1].body.get("extras").is_none(), "{:?}", got[1].body);
+    let message = got[0].body["message"].as_str().unwrap();
+    assert!(message.contains("\nLocation: Office\n"), "{message}");
+    assert!(
+        message.contains("\nConnected to: Switch, port 3\n"),
+        "{message}"
+    );
+    assert!(
+        message.ends_with("\nComments: Under the desk, behind the printer"),
+        "{message}"
+    );
+
+    // With one (trailing slash and all): ntfy opens the device page, Gotify
+    // the events of an unknown server.
+    let d = d.with_public_url("https://lanlord.example.com/lan/");
+    d.new_devices(&[dev.id]).await.unwrap();
+    d.dhcp_server(&dhcp).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 2, "{got:?}");
+    let page = format!("https://lanlord.example.com/lan/devices/{}", dev.id);
+    assert_eq!(got[0].body["click"], page.as_str());
+    assert_eq!(got[0].body["actions"][0]["action"], "view");
+    assert_eq!(got[0].body["actions"][0]["url"], page.as_str());
+    assert_eq!(
+        got[1].body["extras"]["client::notification"]["click"]["url"],
+        "https://lanlord.example.com/lan/events"
+    );
+}
+
+#[tokio::test]
 async fn unknown_dhcp_server_alert() {
     let db = db().await;
     let server = FakeServer::start().await;
