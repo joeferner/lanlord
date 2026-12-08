@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, Plus, Search, Upload } from "lucide-react";
+import { Download, ListFilter, Plus, Search, Upload, X } from "lucide-react";
 import type { Device } from "@/api/client";
 import { useNavigate, useSearchParams } from "react-router";
 import { useCanEdit, useDevices, useLocations, useMergeSuggestions, useTags } from "@/api/hooks";
+import { DeviceFiltersDialog } from "@/components/DeviceFiltersDialog";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTable } from "@/components/DeviceTable";
 import { ImportDialog } from "@/components/ImportDialog";
@@ -11,6 +12,18 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { deviceTypes } from "@/deviceTypes";
+import {
+  activeFilterCount,
+  filtersFromParams,
+  filtersToApiParams,
+  filtersToParams,
+  matchesFilters,
+  noFilters,
+  type DeviceFilters,
+} from "@/deviceFilters";
+import { displayName } from "@/format";
+import { useNow } from "@/hooks/useNow";
 import { withBase } from "@/lib/base";
 
 /** The status buttons: presence, or devices not yet marked as known. */
@@ -29,13 +42,13 @@ export function DevicesPage() {
   const navigate = useNavigate();
 
   // The filters live in the URL (`?status=unknown&location=3&tag=iot&q=pi`), so a filtered view can
-  // be linked to (the Tags and Locations dialogs do) and bookmarked.
+  // be linked to (the Tags and Locations dialogs do) and bookmarked. Those of the Filters dialog are
+  // in `deviceFilters.ts`.
   const [params, setParams] = useSearchParams();
   const status = params.get("status") as Presence | null;
   const presence: Presence = status && presences.includes(status) ? status : "all";
   // A location id, "none" (no location) or "all".
   const locationFilter = params.get("location") ?? "all";
-  const tagFilter = params.get("tag");
   const search = params.get("q") ?? "";
   const setParam = (key: string, value: string | null) =>
     setParams(
@@ -50,7 +63,7 @@ export function DevicesPage() {
     );
   const setPresence = (p: Presence) => setParam("status", p === "all" ? null : p);
   const setLocationFilter = (v: string) => setParam("location", v === "all" ? null : v);
-  const setTagFilter = (v: string | null) => setParam("tag", v);
+  const setFilters = (f: DeviceFilters) => setParams((p) => filtersToParams(p, f));
   const setSearch = (v: string) => setParam("q", v || null);
   // The search box is uncontrolled: the URL updates a moment after each keystroke, and a controlled
   // input would snap back to the older value in between and drop characters. Copy the URL into it
@@ -62,6 +75,8 @@ export function DevicesPage() {
   }, [search]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const now = useNow();
   const [sheetTarget, setSheetTarget] = useState<SheetTarget>({ kind: "new" });
 
   const all = useMemo(() => devices.data ?? [], [devices.data]);
@@ -73,8 +88,10 @@ export function DevicesPage() {
     unknown: all.filter((d) => !d.known).length,
   };
 
+  const urlFilters = useMemo(() => filtersFromParams(params), [params]);
   // A filter on a tag that was renamed or deleted no longer applies.
-  const activeTag = tagFilter && tags.some((t) => t.name === tagFilter) ? tagFilter : null;
+  const activeTag = urlFilters.tag && tags.some((t) => t.name === urlFilters.tag) ? urlFilters.tag : null;
+  const filters = useMemo(() => ({ ...urlFilters, tag: activeTag }), [urlFilters, activeTag]);
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -83,11 +100,11 @@ export function DevicesPage() {
       if ((presence === "online" || presence === "offline") && (d.macs.length === 0 || d.online !== (presence === "online"))) return false;
       if (locationFilter === "none" && d.location_id !== null) return false;
       if (locationFilter !== "all" && locationFilter !== "none" && d.location_id !== Number(locationFilter)) return false;
-      if (activeTag && !d.tags.some((t) => t.toLowerCase() === activeTag.toLowerCase())) return false;
+      if (!matchesFilters(d, filters, now)) return false;
       if (!q) return true;
       return [d.name, ...d.ips, d.comments, d.location_name, d.vendor, d.manufacturer, d.model, ...d.macs, ...d.tags].some((v) => v?.toLowerCase().includes(q));
     });
-  }, [all, presence, locationFilter, activeTag, search]);
+  }, [all, presence, locationFilter, filters, now, search]);
 
   // Prefer the live copy (refreshed after edits and scans); fall back to the
   // snapshot, e.g. while the sheet closes after a delete.
@@ -105,15 +122,25 @@ export function DevicesPage() {
   else if (presence !== "all") exportParams.set("status", presence);
   if (locationFilter === "none") exportParams.set("has_location", "false");
   else if (locationFilter !== "all") exportParams.set("location_id", locationFilter);
-  if (activeTag) exportParams.set("tag", activeTag);
+  filtersToApiParams(filters, exportParams);
   if (search.trim()) exportParams.set("q", search.trim());
   const exportQuery = exportParams.toString();
   const exportUrl = `${withBase("/api/v1/devices.csv")}${exportQuery ? `?${exportQuery}` : ""}`;
 
   const locationItems: Record<string, string> = { all: "All locations", none: "No location" };
   for (const l of locations) locationItems[String(l.id)] = l.name;
-  const tagItems: Record<string, string> = { all: "All tags" };
-  for (const t of tags) tagItems[t.name] = t.name;
+
+  // The Filters dialog's filters in use, each with a button that removes it.
+  const connectedTo = filters.connectedTo === null ? undefined : all.find((d) => d.id === filters.connectedTo);
+  const chips: { key: keyof DeviceFilters; label: string }[] = [];
+  if (filters.notSeenDays !== null)
+    chips.push({ key: "notSeenDays", label: `Not seen for ${filters.notSeenDays}+ day${filters.notSeenDays === 1 ? "" : "s"}` });
+  if (filters.connectedTo !== null)
+    chips.push({ key: "connectedTo", label: `Connected to ${connectedTo ? displayName(connectedTo) : `device ${filters.connectedTo}`}` });
+  if (filters.vendor !== null) chips.push({ key: "vendor", label: `Vendor: ${filters.vendor}` });
+  if (filters.type !== null) chips.push({ key: "type", label: `Type: ${deviceTypes[filters.type].label}` });
+  if (filters.tag !== null) chips.push({ key: "tag", label: `Tag: ${filters.tag}` });
+  const filterCount = activeFilterCount(filters);
 
   return (
     <>
@@ -166,22 +193,18 @@ export function DevicesPage() {
           </SelectContent>
         </Select>
 
-        {tags.length > 0 && (
-          <Select items={tagItems} value={activeTag ?? "all"} onValueChange={(v) => setTagFilter(v === "all" ? null : v)}>
-            <SelectTrigger aria-label="Filter by tag" className="min-w-32">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All tags</SelectItem>
-              <SelectSeparator />
-              {tags.map((t) => (
-                <SelectItem key={t.id} value={t.name}>
-                  {t.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
+        <Button
+          variant="outline"
+          onClick={() => setFiltersOpen(true)}
+          aria-label={filterCount > 0 ? `Filters, ${filterCount} in use` : "Filters"}
+        >
+          <ListFilter /> Filters
+          {filterCount > 0 && (
+            <span className="rounded-full bg-primary px-1.5 text-xs leading-5 text-primary-foreground tabular-nums">
+              {filterCount}
+            </span>
+          )}
+        </Button>
 
         <div className="ml-auto flex gap-2">
           <a
@@ -212,6 +235,33 @@ export function DevicesPage() {
         </div>
       </div>
 
+      {chips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2" aria-label="Filters in use">
+          {chips.map((c) => (
+            <span
+              key={c.key}
+              className="inline-flex h-7 items-center gap-1 rounded-full border bg-muted/50 pr-1 pl-3 text-xs font-medium"
+            >
+              {c.label}
+              <Button
+                variant="ghost"
+                size="icon-xs"
+                className="rounded-full"
+                onClick={() => setFilters({ ...filters, [c.key]: null })}
+                aria-label={`Remove filter: ${c.label}`}
+              >
+                <X />
+              </Button>
+            </span>
+          ))}
+          {chips.length > 1 && (
+            <Button variant="link" size="sm" onClick={() => setFilters(noFilters)}>
+              Clear filters
+            </Button>
+          )}
+        </div>
+      )}
+
       {devices.isPending && <p className="py-12 text-center text-sm text-muted-foreground">Loading devices…</p>}
       {devices.error && (
         <p className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
@@ -239,6 +289,13 @@ export function DevicesPage() {
           <p className="py-12 text-center text-sm text-muted-foreground">No devices match the filters.</p>
         ))}
       <DeviceSheet open={sheetOpen} onOpenChange={setSheetOpen} device={sheetDevice} />
+      <DeviceFiltersDialog
+        open={filtersOpen}
+        onOpenChange={setFiltersOpen}
+        devices={all}
+        filters={filters}
+        onApply={setFilters}
+      />
       {canEdit && <ImportDialog open={importing} onOpenChange={setImporting} />}
     </>
   );

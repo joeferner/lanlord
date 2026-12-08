@@ -331,6 +331,66 @@
             }
           },
           {
+            "name": "not_seen_days",
+            "in": "query",
+            "description": "Only devices last seen more than this many days ago. Devices never\nseen (added by hand) are left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "connected_to_id",
+            "in": "query",
+            "description": "Only devices connected to this device (a switch, router or access\npoint).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "vendor",
+            "in": "query",
+            "description": "Only devices from this vendor (ignoring case): the MAC vendor, or the\nmanufacturer the device reports when the MAC has none.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "description": "Only devices of this kind (`device_type`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "What kind of device it is; the UI shows a matching icon.",
+              "enum": [
+                "router",
+                "access_point",
+                "switch",
+                "computer",
+                "laptop",
+                "phone",
+                "tablet",
+                "tv",
+                "media_player",
+                "speaker",
+                "smart_home",
+                "camera",
+                "printer",
+                "nas",
+                "server",
+                "game_console",
+                "wearable",
+                "other"
+              ]
+            }
+          },
+          {
             "name": "q",
             "in": "query",
             "description": "Only devices whose name, IP, MAC, vendor, manufacturer, model,\nlocation, tags or comments contain this text (ignoring case). Part of\na MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.",
@@ -487,6 +547,66 @@
             "required": false,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "not_seen_days",
+            "in": "query",
+            "description": "Only devices last seen more than this many days ago. Devices never\nseen (added by hand) are left out.",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "connected_to_id",
+            "in": "query",
+            "description": "Only devices connected to this device (a switch, router or access\npoint).",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "vendor",
+            "in": "query",
+            "description": "Only devices from this vendor (ignoring case): the MAC vendor, or the\nmanufacturer the device reports when the MAC has none.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device_type",
+            "in": "query",
+            "description": "Only devices of this kind (`device_type`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "What kind of device it is; the UI shows a matching icon.",
+              "enum": [
+                "router",
+                "access_point",
+                "switch",
+                "computer",
+                "laptop",
+                "phone",
+                "tablet",
+                "tv",
+                "media_player",
+                "speaker",
+                "smart_home",
+                "camera",
+                "printer",
+                "nas",
+                "server",
+                "game_console",
+                "wearable",
+                "other"
+              ]
             }
           },
           {
