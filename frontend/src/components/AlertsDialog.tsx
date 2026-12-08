@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Check, Pencil, Plus, Send, Trash2 } from "lucide-react";
+import { Check, Pencil, Plus, Send, Trash2, X } from "lucide-react";
 import type { AlertChannel, ChannelKind, DhcpServer, Settings } from "@/api/client";
 import {
   handled,
@@ -22,9 +22,30 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
 import { timeAgo } from "@/format";
 
 const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify" };
+
+/**
+ * An extra header in the form. `stored` is the name it had when loaded: its
+ * value is stored on the server and not shown.
+ */
+type HeaderRow = { key: number; name: string; value: string; stored: string | null };
+
+/**
+ * The headers to send. A stored header left empty (and not renamed) is sent
+ * without a value, which keeps the stored one; blank rows are dropped.
+ */
+function headersBody(rows: HeaderRow[]) {
+  return rows
+    .filter((h) => h.name.trim())
+    .map((h) => {
+      const name = h.name.trim();
+      const keep = !h.value && h.stored !== null && h.stored.toLowerCase() === name.toLowerCase();
+      return { name, value: keep ? null : h.value };
+    });
+}
 
 /** When to alert, and where alerts go (admins only). */
 export function AlertsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -337,6 +358,11 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const [dhcpServers, setDhcpServers] = useState(channel?.dhcp_servers ?? true);
   const [ipChanges, setIpChanges] = useState(channel?.ip_changes ?? true);
   const [openPorts, setOpenPorts] = useState(channel?.open_ports ?? true);
+  const [headers, setHeaders] = useState<HeaderRow[]>(
+    () => channel?.headers.map((name, key) => ({ key, name, value: "", stored: name })) ?? [],
+  );
+  const [tlsVerify, setTlsVerify] = useState(channel?.tls_verify ?? true);
+  const [caCert, setCaCert] = useState(channel?.ca_cert ?? "");
   const error = create.error ?? update.error;
 
   const submit = handled(async (e: FormEvent) => {
@@ -346,6 +372,9 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       name: name.trim(),
       url: url.trim(),
       topic: kind === "ntfy" ? topic.trim() || null : null,
+      headers: headersBody(headers),
+      tls_verify: tlsVerify,
+      ca_cert: caCert.trim() || null,
       enabled,
       new_devices: newDevices,
       watched_devices: watched,
@@ -380,6 +409,9 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       url: url.trim(),
       topic: kind === "ntfy" ? topic.trim() || null : null,
       ...tokenField,
+      headers: headersBody(headers),
+      tls_verify: tlsVerify,
+      ca_cert: caCert.trim() || null,
     });
   };
   // A test result is about the settings it was sent with.
@@ -387,6 +419,13 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
     set(v);
     test.reset();
   };
+
+  const setHeader = (key: number, change: Partial<HeaderRow>) =>
+    edited(setHeaders)(headers.map((h) => (h.key === key ? { ...h, ...change } : h)));
+  const addHeader = () =>
+    edited(setHeaders)([...headers, { key: Math.max(-1, ...headers.map((h) => h.key)) + 1, name: "", value: "", stored: null }]);
+  // Open when something in it is set, so it is not overlooked.
+  const advancedSet = (channel?.headers.length ?? 0) > 0 || !(channel?.tls_verify ?? true) || !!channel?.ca_cert;
 
   const hasStoredToken = channel?.has_token && !removeToken;
   const tokenLabel = kind === "ntfy" ? "Access token (optional)" : "Application token";
@@ -453,6 +492,72 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           <CheckboxField checked={removeToken} onChange={edited(setRemoveToken)} label="Remove the stored token" />
         )}
       </Field>
+      <details open={advancedSet} className="space-y-3">
+        <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
+          Headers and TLS (for servers behind a proxy or with their own certificate)
+        </summary>
+        <div className="mt-3 space-y-3">
+          <div className="space-y-1.5">
+            <Label>Extra HTTP headers</Label>
+            {headers.map((h) => (
+              <div key={h.key} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+                <Input
+                  aria-label="Header name"
+                  required={!!h.value}
+                  value={h.name}
+                  onChange={(e) => setHeader(h.key, { name: e.target.value })}
+                  placeholder="P-Access-Token"
+                />
+                <Input
+                  aria-label={`Value of ${h.name || "the header"}`}
+                  type="password"
+                  autoComplete="off"
+                  required={!!h.name.trim() && h.stored?.toLowerCase() !== h.name.trim().toLowerCase()}
+                  value={h.value}
+                  onChange={(e) => setHeader(h.key, { value: e.target.value })}
+                  placeholder={h.stored !== null ? "Stored; leave empty to keep it" : "Value"}
+                />
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Remove header ${h.name}`}
+                  onClick={() => edited(setHeaders)(headers.filter((x) => x.key !== h.key))}
+                >
+                  <X />
+                </Button>
+              </div>
+            ))}
+            <Button type="button" variant="outline" size="sm" onClick={addHeader} disabled={headers.length >= 10}>
+              <Plus /> Add header
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              Sent with every alert, e.g. the access token of a reverse proxy (Pangolin, Cloudflare Access) in front of
+              the server. Values are stored like the token and not shown again.
+            </p>
+          </div>
+          <CheckboxField
+            checked={tlsVerify}
+            onChange={edited(setTlsVerify)}
+            label="Check the server's TLS certificate"
+            hint="Turn off only if the server has a self-signed certificate you cannot add below: anyone in between could read the alerts."
+          />
+          <Field
+            label="Trusted CA certificate (optional)"
+            htmlFor="channel-ca-cert"
+            hint="PEM, for a server whose certificate was issued by your own CA. Trusted besides the usual public CAs."
+          >
+            <Textarea
+              id="channel-ca-cert"
+              className="max-h-40 font-mono text-xs"
+              spellCheck={false}
+              value={caCert}
+              onChange={(e) => edited(setCaCert)(e.target.value)}
+              placeholder={"-----BEGIN CERTIFICATE-----\n…\n-----END CERTIFICATE-----"}
+            />
+          </Field>
+        </div>
+      </details>
       <div className="space-y-2">
         <CheckboxField checked={newDevices} onChange={setNewDevices} label="New-device alerts" />
         <CheckboxField checked={watched} onChange={setWatched} label="Watched devices down/up" />

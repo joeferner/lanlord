@@ -213,7 +213,8 @@ pub trait Notifier: Send + Sync {
 ```
 
 Add a struct with the channel's settings and implement `send`. Use the `reqwest::Client` you are given rather than
-building one. A `Message` has a `title`, a `body`, a `priority` (`Low`, `Default` or `High`) and `tags` (ntfy emoji
+building one: it carries the channel's TLS settings (`tls_verify`, `ca_cert`). Pass every request through
+`add_headers` so the channel's extra HTTP headers (e.g. a reverse proxy's access token) are sent. A `Message` has a `title`, a `body`, a `priority` (`Low`, `Default` or `High`) and `tags` (ntfy emoji
 short codes; other services can ignore them). Map the priority onto the service's own scale, as ntfy (2/3/4) and
 Gotify (2/5/8) do. Finish with the `check` helper, which turns an error status into an error that includes the start of
 the server's answer. That error is shown to the admin when they send a test message. Build the request body with
@@ -229,10 +230,11 @@ needs. Then extend each `match`:
   is plain text with no constraint, so no migration is needed.
 - `validate`: checks the kind-specific fields and returns a message for the user, such as "a Gotify channel needs an
   application token".
-- `notifier`: builds your struct from the stored `url`, `topic` and `token`.
+- `token_header`: the header your service sends the token in, so `validate_headers` keeps users from overriding it.
+- `notifier`: builds your struct from the stored `url`, `topic`, `token` and extra `headers`.
 
-A channel has one `url`, an optional `topic` and an optional `token` (stored in the database, never returned by the
-API). If your service fits into those, you need no schema change. Note that `validate` in
+A channel has one `url`, an optional `topic`, an optional `token` and extra `headers` (both stored in the database;
+the token and header values are never returned by the API), plus `tls_verify` and `ca_cert`, which every kind gets. If your service fits into those, you need no schema change. Note that `validate` in
 [`src/api/alerts.rs`](src/api/alerts.rs) clears `topic` for every kind except ntfy; change that if your kind uses it.
 A service that needs more fields needs a migration (both databases), changes to the channel types in
 `src/api/alerts.rs` and `src/db/alerts.rs`, and to the form.

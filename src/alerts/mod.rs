@@ -47,7 +47,7 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 
-pub use notifiers::{ChannelKind, Notifier};
+pub use notifiers::{ChannelHeader, ChannelKind, Notifier, http_client, parse_ca_cert};
 
 use crate::{
     db::{AlertChannelRow, Db, Device, PortOpened, StaticIpChange},
@@ -119,10 +119,7 @@ pub struct Dispatcher {
 
 impl Dispatcher {
     pub fn new(db: Db, oui: Arc<Oui>, metrics: Metrics) -> Self {
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
-            .build()
-            .expect("HTTP client");
+        let http = http_client(true, None).expect("HTTP client");
         Self {
             db,
             oui,
@@ -333,11 +330,24 @@ impl Dispatcher {
         Ok(())
     }
 
+    /// The shared client, or one of its own for a channel with its own TLS
+    /// settings. Alerts are rare, so that one is not kept.
+    fn client_for(&self, c: &AlertChannelRow) -> anyhow::Result<reqwest::Client> {
+        if c.tls_verify && c.ca_cert.is_none() {
+            Ok(self.http.clone())
+        } else {
+            http_client(c.tls_verify, c.ca_cert.as_deref())
+        }
+    }
+
     async fn send(&self, c: &AlertChannelRow, msg: &Message) -> anyhow::Result<()> {
         let kind = ChannelKind::parse(&c.kind)
             .ok_or_else(|| anyhow::anyhow!("unknown channel kind {:?}", c.kind))?;
-        let notifier = kind.notifier(&c.url, c.topic.as_deref(), c.token.as_deref());
-        let result = notifier.send(&self.http, msg).await;
+        let notifier = kind.notifier(&c.url, c.topic.as_deref(), c.token.as_deref(), &c.headers.0);
+        let result = match self.client_for(c) {
+            Ok(http) => notifier.send(&http, msg).await,
+            Err(err) => Err(err),
+        };
         self.metrics.record_alert(kind.as_str(), result.is_ok());
         result
     }
