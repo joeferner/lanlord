@@ -2,6 +2,7 @@
 //!
 //! The React app uses this API too; there are no private endpoints.
 
+mod addresses;
 mod alerts;
 mod devices;
 mod dhcp;
@@ -172,6 +173,7 @@ fn api_router() -> OpenApiRouter<AppState> {
     OpenApiRouter::with_openapi(ApiDoc::openapi()).nest(
         "/api/v1",
         OpenApiRouter::new()
+            .merge(addresses::router())
             .merge(alerts::router())
             .merge(devices::router())
             .merge(import::router())

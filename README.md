@@ -283,6 +283,7 @@ assistants can help identify devices and label them. Its tools:
 | `get_device_evidence` | One device with its DHCP, mDNS, UPnP and router details, to work out what it is | viewer |
 | `list_events` | New devices, online/offline and IP changes, for all devices or one | viewer |
 | `list_locations` | Locations and their IDs | viewer |
+| `list_addresses` | The address map: which IPs of the subnet are held, reserved or free, and a suggested free one | viewer |
 | `update_device` | Name, device type, location, comments, known, tags | admin |
 
 It needs an API token (not a login cookie), and the token's role applies: a read-only token is not offered
@@ -623,6 +624,18 @@ when its MAC is not a real one. Sweeps, the router and passive sightings then ad
 already exists and matches (by any of its MACs or addresses) is hidden: left out of the device list, CSV export,
 events and metrics, never marked offline and never alerted on. Its history is kept, and removing the entry brings it
 back. `GET /api/v1/devices?ignored=true` lists the hidden devices.
+
+### Free addresses (Tools → Addresses)
+
+**Tools → Addresses** shows the scanned subnet as a grid, one square per address: in use, offline (seen in the last 7
+days, or longer ago), reserved on the router or marked as a fixed address, the gateway, ignored, and free. It also
+suggests a free address to give a new device by hand. A device keeps the address it was last seen at, even offline,
+until another device shows up there, so an address someone's laptop had yesterday does not show as free.
+
+lanlord cannot see the router's DHCP pool, so enter it on the page (`dhcp_pools` in the settings, e.g.
+`192.168.1.100-192.168.1.199`). The suggested address then lies outside it, and free addresses inside it are marked:
+the router will hand those out sooner or later. Router reservations show only for devices lanlord has seen. Through
+the API: `GET /api/v1/addresses`.
 
 ### MQTT and Home Assistant
 

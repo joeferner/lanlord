@@ -77,6 +77,10 @@ pub struct UpdateSettings {
     /// trusts the default gateway.
     #[schema(example = json!(["192.168.1.1"]))]
     dhcp_trusted_servers: Option<Vec<String>>,
+    /// Replaces the DHCP pools: ranges (`192.168.1.100-192.168.1.199`),
+    /// subnets (`192.168.1.128/25`) or single addresses.
+    #[schema(example = json!(["192.168.1.100-192.168.1.199"]))]
+    dhcp_pools: Option<Vec<String>>,
     /// Replaces the list of probes that are turned off.
     #[schema(example = json!(["nmap"]))]
     disabled_probes: Option<Vec<String>>,
@@ -173,6 +177,17 @@ async fn update_settings(
         v.sort_by_key(|s| s.parse::<std::net::Ipv4Addr>().ok());
         v.dedup();
         settings.dhcp_trusted_servers = v;
+    }
+    if let Some(v) = req.dhcp_pools {
+        // Unreadable entries are kept as typed, so validation names them.
+        let mut v: Vec<String> = v
+            .iter()
+            .filter(|p| !p.trim().is_empty())
+            .map(|p| crate::addresses::normalize_pool(p).unwrap_or_else(|| p.clone()))
+            .collect();
+        v.sort_by_key(|p| crate::addresses::Range::parse(p).map(|r| (r.start, r.end)));
+        v.dedup();
+        settings.dhcp_pools = v;
     }
     if let Some(v) = req.passive_presence_enabled {
         settings.passive_presence_enabled = v;

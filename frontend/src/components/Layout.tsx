@@ -40,7 +40,7 @@ export function Layout() {
   const [showLocations, setShowLocations] = useState(false);
   const { pathname } = useLocation();
   // A device's page belongs to "Devices".
-  const section = pathname.startsWith("/events") ? "events" : "devices";
+  const section = pathname.startsWith("/events") ? "events" : pathname.startsWith("/tools") ? "tools" : "devices";
 
   return (
     <div className="min-h-screen">
@@ -56,6 +56,9 @@ export function Layout() {
             </Link>
             <Link to="/events" className={navLink} aria-current={section === "events" ? "page" : undefined}>
               Events
+            </Link>
+            <Link to="/tools" className={navLink} aria-current={section === "tools" ? "page" : undefined}>
+              Tools
             </Link>
           </nav>
           <HeaderMenu
