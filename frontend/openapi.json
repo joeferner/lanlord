@@ -3138,6 +3138,13 @@
             "type": "boolean",
             "description": "It went offline often lately (see the `flapping_offline_count`\nsetting), like a phone that dozes off: its down alerts wait until it\nstops."
           },
+          "heard_via": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Offline, but heard between sweeps since it went offline (`dhcp`,\n`arp`, `mdns` or `ssdp`, the latest; at `last_seen`): likely asleep,\nwaking now and then. `null` while online."
+          },
           "id": {
             "type": "integer",
             "format": "int64"
@@ -5089,7 +5096,7 @@
           },
           "passive_presence_enabled": {
             "type": "boolean",
-            "description": "Count traffic between sweeps as a sign that a device is there: ARP\npackets, DHCP messages, mDNS and SSDP announcements. A sighting resets\nthe device's missed sweeps and brings it back online at once; ARP also\nadds new devices before the next sweep. DHCP, mDNS and SSDP sightings\nalso need their own setting on."
+            "description": "Count traffic between sweeps as a sign that a device is there: ARP\npackets, DHCP messages, mDNS and SSDP announcements. A sighting resets\nthe device's missed sweeps; an offline device comes back online once\nit is still heard a couple of minutes later (a single sighting may be\na sleeping device waking for a moment). ARP also adds new devices\nbefore the next sweep. DHCP, mDNS and SSDP sightings\nalso need their own setting on."
           },
           "probe_refresh_hours": {
             "type": "integer",

@@ -5,7 +5,14 @@
 //! gateway's MAC (ARP), renew or ask for an address (DHCP) and announce
 //! themselves (mDNS, SSDP). Each of those is a [`Sighting`]. It resets the
 //! device's missed-sweep count and updates `last_seen`, the same as a sweep
-//! finding it, so an offline device comes back online at once.
+//! finding it.
+//!
+//! An offline device is not brought back by a single sighting: a sleeping
+//! laptop or phone wakes for a few seconds on a timer (to renew its DHCP
+//! lease, say) and would come online and go offline again on every wake-up.
+//! It comes online once it is still heard a couple of minutes later, or when
+//! a sweep finds it; until then the sighting only updates `last_seen` and
+//! `heard_via` (see [`crate::db::SightingOutcome::asleep`]).
 //!
 //! - **ARP** (the scanner's listener, see [`crate::scan::arp::Listener`])
 //!   gives a MAC and an address in the subnet. Only ARP may add a new device:
@@ -343,6 +350,7 @@ impl Tracker {
                     ip.map(|ip| ip.to_string()).as_deref(),
                     Utc::now(),
                     create,
+                    s.source.as_str(),
                 )
                 .await?
         };
@@ -357,6 +365,16 @@ impl Tracker {
         let Some(id) = out.device_id else {
             return Ok(Some(out));
         };
+        if out.asleep {
+            tracing::debug!(
+                mac,
+                device_id = id,
+                source = s.source.as_str(),
+                "offline device heard between sweeps; online once heard again"
+            );
+            self.live.notify(&[Topic::Devices]);
+            return Ok(Some(out));
+        }
         self.metrics
             .record_sighting(s.source.as_str(), out.new, out.came_online);
         if out.new {

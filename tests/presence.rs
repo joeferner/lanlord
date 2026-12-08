@@ -383,7 +383,13 @@ mod sightings {
 
         // The Wi-Fi MAC sends ARP with the dock's address: ignored.
         let out = db
-            .apply_sighting(wifi, Some("10.0.0.68"), t0 + Duration::minutes(1), true)
+            .apply_sighting(
+                wifi,
+                Some("10.0.0.68"),
+                t0 + Duration::minutes(1),
+                true,
+                "arp",
+            )
             .await
             .unwrap();
         assert!(out.ip_taken && !out.ip_changed && out.device_id.is_some());
@@ -397,6 +403,7 @@ mod sightings {
                 Some("10.0.0.68"),
                 t0 + Duration::minutes(2),
                 true,
+                "arp",
             )
             .await
             .unwrap();
@@ -405,12 +412,24 @@ mod sightings {
 
         // Its own address, or a free one, still counts.
         let out = db
-            .apply_sighting(eth, Some("10.0.0.68"), t0 + Duration::minutes(3), true)
+            .apply_sighting(
+                eth,
+                Some("10.0.0.68"),
+                t0 + Duration::minutes(3),
+                true,
+                "arp",
+            )
             .await
             .unwrap();
         assert!(!out.ip_taken);
         let out = db
-            .apply_sighting(wifi, Some("10.0.0.70"), t0 + Duration::minutes(4), true)
+            .apply_sighting(
+                wifi,
+                Some("10.0.0.70"),
+                t0 + Duration::minutes(4),
+                true,
+                "arp",
+            )
             .await
             .unwrap();
         assert!(!out.ip_taken && out.ip_changed);
@@ -422,7 +441,13 @@ mod sightings {
                 .unwrap();
         }
         let out = db
-            .apply_sighting(wifi, Some("10.0.0.68"), t0 + Duration::minutes(8), true)
+            .apply_sighting(
+                wifi,
+                Some("10.0.0.68"),
+                t0 + Duration::minutes(8),
+                true,
+                "arp",
+            )
             .await
             .unwrap();
         assert!(!out.ip_taken && out.ip_changed);
@@ -434,19 +459,19 @@ mod sightings {
         let db = db().await;
         let now = Utc::now();
         let out = db
-            .apply_sighting("aa:00:00:00:00:01", Some("10.0.0.5"), now, false)
+            .apply_sighting("aa:00:00:00:00:01", Some("10.0.0.5"), now, false, "arp")
             .await
             .unwrap();
         assert_eq!(out, SightingOutcome::default());
         let out = db
-            .apply_sighting("aa:00:00:00:00:01", None, now, true)
+            .apply_sighting("aa:00:00:00:00:01", None, now, true, "arp")
             .await
             .unwrap();
         assert_eq!(out.device_id, None, "no device without an address");
         assert!(db.list_devices().await.unwrap().is_empty());
 
         let out = db
-            .apply_sighting("aa:00:00:00:00:01", Some("10.0.0.5"), now, true)
+            .apply_sighting("aa:00:00:00:00:01", Some("10.0.0.5"), now, true, "arp")
             .await
             .unwrap();
         assert!(out.new && out.device_id.is_some());
@@ -476,9 +501,27 @@ mod sightings {
         }
         assert!(!db.get_device(id).await.unwrap().unwrap().online);
 
-        // Seen without an address (a DHCP DISCOVER): back online, IP kept.
+        // Seen without an address (a DHCP DISCOVER): noted, still offline.
         let t1 = t0 + Duration::minutes(12);
-        let out = db.apply_sighting(mac, None, t1, false).await.unwrap();
+        let first = t1 - Duration::minutes(3);
+        let out = db
+            .apply_sighting(mac, None, first, false, "dhcp")
+            .await
+            .unwrap();
+        assert_eq!(
+            out,
+            SightingOutcome {
+                device_id: Some(id),
+                asleep: true,
+                ..Default::default()
+            }
+        );
+
+        // Heard again minutes later: back online, IP kept.
+        let out = db
+            .apply_sighting(mac, None, t1, false, "dhcp")
+            .await
+            .unwrap();
         assert_eq!(
             out,
             SightingOutcome {
@@ -487,6 +530,7 @@ mod sightings {
                 came_online: true,
                 ip_changed: false,
                 ip_taken: false,
+                asleep: false,
             }
         );
         let d = db.get_device(id).await.unwrap().unwrap();
@@ -501,7 +545,7 @@ mod sightings {
             .unwrap();
         assert_eq!(out.went_offline, 0);
         let out = db
-            .apply_sighting(mac, None, t1 + Duration::minutes(2), false)
+            .apply_sighting(mac, None, t1 + Duration::minutes(2), false, "arp")
             .await
             .unwrap();
         assert!(!out.came_online);
@@ -513,7 +557,13 @@ mod sightings {
 
         // A new address is recorded.
         let out = db
-            .apply_sighting(mac, Some("10.0.0.9"), t1 + Duration::minutes(4), false)
+            .apply_sighting(
+                mac,
+                Some("10.0.0.9"),
+                t1 + Duration::minutes(4),
+                false,
+                "arp",
+            )
             .await
             .unwrap();
         assert!(out.ip_changed);
@@ -533,6 +583,93 @@ mod sightings {
     }
 
     #[tokio::test]
+    async fn brief_wake_ups_of_a_sleeping_device_record_nothing() {
+        // A Chromebook asleep: it wakes every 30 minutes just long enough to
+        // renew its DHCP lease, and is asleep again by the next sweep.
+        let db = db().await;
+        let mac = "aa:00:00:00:00:0b";
+        let t0 = Utc::now() - Duration::hours(3);
+        db.apply_sweep(&[host(mac, "10.0.0.11")], t0, 1)
+            .await
+            .unwrap();
+        db.apply_sweep(&[], t0 + Duration::minutes(5), 1)
+            .await
+            .unwrap();
+        let id = db.list_devices().await.unwrap()[0].id;
+        let events = kinds(&db).await;
+        assert_eq!(events, [EventKind::Offline, EventKind::New]);
+
+        for wake in 1..=4 {
+            let at = t0 + Duration::minutes(30 * wake);
+            // A burst of messages within a few seconds of each other.
+            for s in 0..3 {
+                let out = db
+                    .apply_sighting(mac, None, at + Duration::seconds(s), false, "dhcp")
+                    .await
+                    .unwrap();
+                assert!(out.asleep && !out.came_online, "wake {wake}");
+            }
+            db.apply_sweep(&[], at + Duration::minutes(5), 1)
+                .await
+                .unwrap();
+            let d = db.get_device(id).await.unwrap().unwrap();
+            assert!(!d.online);
+            assert_eq!(d.heard_via.as_deref(), Some("dhcp"));
+            assert_eq!(
+                d.last_seen.unwrap().timestamp(),
+                (at + Duration::seconds(2)).timestamp()
+            );
+        }
+        assert_eq!(kinds(&db).await, events, "no online/offline pairs");
+
+        // Awake for real: heard again two minutes on, it comes online.
+        let at = t0 + Duration::minutes(150);
+        let out = db
+            .apply_sighting(mac, None, at, false, "arp")
+            .await
+            .unwrap();
+        assert!(out.asleep);
+        let out = db
+            .apply_sighting(mac, None, at + Duration::minutes(1), false, "arp")
+            .await
+            .unwrap();
+        assert!(out.asleep, "too soon to tell");
+        let out = db
+            .apply_sighting(mac, None, at + Duration::minutes(2), false, "arp")
+            .await
+            .unwrap();
+        assert!(out.came_online && !out.asleep);
+        let d = db.get_device(id).await.unwrap().unwrap();
+        assert!(d.online);
+        assert_eq!(d.heard_via, None);
+
+        // Asleep again; a sweep that finds it after one sighting brings it
+        // back at once.
+        db.apply_sweep(&[], at + Duration::minutes(5), 1)
+            .await
+            .unwrap();
+        let at = at + Duration::minutes(40);
+        db.apply_sighting(mac, None, at, false, "mdns")
+            .await
+            .unwrap();
+        assert_eq!(
+            db.get_device(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .heard_via
+                .as_deref(),
+            Some("mdns")
+        );
+        let out = db
+            .apply_sweep(&[host(mac, "10.0.0.11")], at + Duration::seconds(30), 1)
+            .await
+            .unwrap();
+        assert_eq!(out.came_online, 1);
+        assert_eq!(db.get_device(id).await.unwrap().unwrap().heard_via, None);
+    }
+
+    #[tokio::test]
     async fn a_sighting_of_a_manual_device_sets_first_seen() {
         let db = db().await;
         let d = db
@@ -543,10 +680,10 @@ mod sightings {
             .await
             .unwrap();
         let out = db
-            .apply_sighting("aa:00:00:00:00:03", None, Utc::now(), false)
+            .apply_sighting("aa:00:00:00:00:03", None, Utc::now(), false, "arp")
             .await
             .unwrap();
-        assert!(out.came_online);
+        assert!(out.asleep && !out.came_online, "offline until heard again");
         assert!(
             db.get_device(d.id)
                 .await
@@ -691,6 +828,10 @@ mod sightings {
             .unwrap();
         let id = db.list_devices().await.unwrap()[0].id;
         assert!(!db.get_device(id).await.unwrap().unwrap().online);
+        // Heard a few minutes ago, so the next sighting brings it back.
+        db.apply_sighting(mac, None, Utc::now() - Duration::minutes(3), false, "dhcp")
+            .await
+            .unwrap();
 
         // The device now answers for another address than the stored one.
         let now_at = Ipv4Addr::new(10, 0, 0, 20);
@@ -846,6 +987,7 @@ async fn an_address_belongs_only_to_its_latest_holder() {
             Some("10.0.0.63"),
             t0 + Duration::minutes(4),
             true,
+            "arp",
         )
         .await
         .unwrap();
@@ -916,7 +1058,7 @@ async fn one_mac_holding_several_addresses_is_not_an_address_change() {
     // Passive ARP from either address it holds changes nothing.
     for ip in ["10.0.0.41", "10.0.0.40"] {
         let out = db
-            .apply_sighting(mac, Some(ip), t0 + Duration::minutes(5), true)
+            .apply_sighting(mac, Some(ip), t0 + Duration::minutes(5), true, "arp")
             .await
             .unwrap();
         assert!(!out.ip_changed);
@@ -954,7 +1096,13 @@ async fn one_mac_holding_several_addresses_is_not_an_address_change() {
 
     // A passive sighting at a new address is a move too.
     let out = db
-        .apply_sighting(mac, Some("10.0.0.51"), t2 + Duration::minutes(2), true)
+        .apply_sighting(
+            mac,
+            Some("10.0.0.51"),
+            t2 + Duration::minutes(2),
+            true,
+            "arp",
+        )
         .await
         .unwrap();
     assert!(out.ip_changed);
@@ -1072,13 +1220,13 @@ async fn ignore_list() {
 
     // Passive sightings of listed hosts change nothing either.
     let seen = db
-        .apply_sighting("cc:00:00:00:00:01", Some("172.17.0.9"), at(11), true)
+        .apply_sighting("cc:00:00:00:00:01", Some("172.17.0.9"), at(11), true, "arp")
         .await
         .unwrap();
     assert_eq!(seen.device_id, None);
     assert!(by_mac("cc:00:00:00:00:01").await.is_none());
     let seen = db
-        .apply_sighting(gone, Some("10.0.0.7"), at(11), true)
+        .apply_sighting(gone, Some("10.0.0.7"), at(11), true, "arp")
         .await
         .unwrap();
     assert_eq!(seen.device_id, None, "an ignored device stays as it was");
@@ -1086,7 +1234,7 @@ async fn ignore_list() {
 
     // A known device seen at a listed address is hidden at once, rather
     // than going offline.
-    db.apply_sighting(keep, Some("172.17.0.10"), at(12), false)
+    db.apply_sighting(keep, Some("172.17.0.10"), at(12), false, "arp")
         .await
         .unwrap();
     assert!(by_mac(keep).await.unwrap().ignored);

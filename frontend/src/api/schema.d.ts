@@ -1246,6 +1246,12 @@ export interface components {
              *     stops.
              */
             flapping: boolean;
+            /**
+             * @description Offline, but heard between sweeps since it went offline (`dhcp`,
+             *     `arp`, `mdns` or `ssdp`, the latest; at `last_seen`): likely asleep,
+             *     waking now and then. `null` while online.
+             */
+            heard_via?: string | null;
             /** Format: int64 */
             id: number;
             /**
@@ -2157,8 +2163,10 @@ export interface components {
             /**
              * @description Count traffic between sweeps as a sign that a device is there: ARP
              *     packets, DHCP messages, mDNS and SSDP announcements. A sighting resets
-             *     the device's missed sweeps and brings it back online at once; ARP also
-             *     adds new devices before the next sweep. DHCP, mDNS and SSDP sightings
+             *     the device's missed sweeps; an offline device comes back online once
+             *     it is still heard a couple of minutes later (a single sighting may be
+             *     a sleeping device waking for a moment). ARP also adds new devices
+             *     before the next sweep. DHCP, mDNS and SSDP sightings
              *     also need their own setting on.
              */
             passive_presence_enabled: boolean;
