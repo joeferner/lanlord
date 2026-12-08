@@ -3,7 +3,10 @@ import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 /** The tools, one tab each; a tool is a route under `/tools`. */
-const tools = [{ path: "addresses", label: "Addresses" }];
+const tools = [
+  { path: "addresses", label: "Addresses" },
+  { path: "subnets", label: "Subnet calculator" },
+];
 
 const tab = cn(
   buttonVariants({ variant: "outline", size: "sm" }),

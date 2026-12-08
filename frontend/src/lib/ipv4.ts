@@ -52,3 +52,44 @@ export function parseRange(raw: string): Range | null {
   const end = ipToInt(b ?? "");
   return start !== null && end !== null && start <= end ? { start, end } : null;
 }
+
+/** The prefix length of a dotted mask such as `255.255.252.0`; `null` if it is not a run of ones then zeros. */
+export function maskToPrefix(mask: string): number | null {
+  const n = ipToInt(mask);
+  if (n === null) return null;
+  for (let prefix = 0; prefix <= 32; prefix++) {
+    if (prefixToMask(prefix) === n) return prefix;
+  }
+  return null;
+}
+
+/** The mask of a prefix length, as a number: 24 → 255.255.255.0. */
+export function prefixToMask(prefix: number): number {
+  return 2 ** 32 - 2 ** (32 - prefix);
+}
+
+/**
+ * An address with its prefix or mask, as people write them: `192.168.1.10/22`, `10.0.0.0 255.255.255.0`,
+ * `10.0.0.0/255.255.255.0`. A bare address is a /32. The address need not be the network address.
+ */
+export function parseAddressWithMask(raw: string): { ip: number; subnet: Subnet } | { error: string } {
+  const text = raw.trim();
+  if (!text) return { error: "Enter an address with a prefix or mask, such as 192.168.1.10/24." };
+  const [addr, mask, ...rest] = text.split(/\s*\/\s*|\s+/);
+  if (rest.length > 0) return { error: "Expected an address and a prefix or mask." };
+  const ip = ipToInt(addr ?? "");
+  if (ip === null) return { error: `${addr} is not an IPv4 address.` };
+  let prefix = 32;
+  if (mask !== undefined) {
+    if (/^\d{1,2}$/.test(mask)) {
+      prefix = Number(mask);
+      if (prefix > 32) return { error: "A prefix is 0 to 32." };
+    } else {
+      const p = maskToPrefix(mask);
+      if (p === null) return { error: `${mask} is not a subnet mask.` };
+      prefix = p;
+    }
+  }
+  const size = 2 ** (32 - prefix);
+  return { ip, subnet: { network: ip - (ip % size), prefix, size } };
+}
