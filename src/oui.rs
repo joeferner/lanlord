@@ -173,19 +173,27 @@ impl Oui {
     /// The vendor of a MAC address (any common notation): the user's
     /// override, else the registry's ([`Oui::lookup`]).
     pub fn vendor(&self, mac: &str) -> Option<Arc<str>> {
+        self.override_vendor(mac).or_else(|| {
+            let hex: String = mac.chars().filter(char::is_ascii_hexdigit).collect();
+            let value = u64::from_str_radix(&hex, 16).ok()?;
+            (hex.len() == 12).then(|| self.registry(&hex, value).cloned())?
+        })
+    }
+
+    /// The user's vendor override matching a MAC address (any common
+    /// notation), longest prefix first; `None` if none matches.
+    pub fn override_vendor(&self, mac: &str) -> Option<Arc<str>> {
         let hex: String = mac.chars().filter(char::is_ascii_hexdigit).collect();
         if hex.len() != 12 {
             return None;
         }
         let value = u64::from_str_radix(&hex, 16).ok()?;
-        let overridden = self
-            .overrides
+        self.overrides
             .read()
             .expect("not poisoned")
             .iter()
             .find(|o| value >> (4 * (12 - o.digits)) == o.value)
-            .map(|o| o.vendor.clone());
-        overridden.or_else(|| self.registry(&hex, value).cloned())
+            .map(|o| o.vendor.clone())
     }
 
     /// The registry's vendor of a MAC address (any common notation). `None`

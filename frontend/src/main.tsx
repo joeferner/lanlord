@@ -8,6 +8,7 @@ import { DevicePage } from "./pages/DevicePage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { EventsPage } from "./pages/EventsPage";
 import { AddressesPage } from "./pages/AddressesPage";
+import { MacLookupPage } from "./pages/MacLookupPage";
 import { SubnetsPage } from "./pages/SubnetsPage";
 import { ToolsPage } from "./pages/ToolsPage";
 import "./index.css";
@@ -52,6 +53,7 @@ const router = createBrowserRouter(
             { index: true, element: <Navigate to="addresses" replace /> },
             { path: "addresses", element: <AddressesPage /> },
             { path: "subnets", element: <SubnetsPage /> },
+            { path: "mac-lookup", element: <MacLookupPage /> },
           ],
         },
       ],

@@ -6,6 +6,7 @@ import { cn } from "@/lib/utils";
 const tools = [
   { path: "addresses", label: "Addresses" },
   { path: "subnets", label: "Subnet calculator" },
+  { path: "mac-lookup", label: "MAC lookup" },
 ];
 
 const tab = cn(

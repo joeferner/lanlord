@@ -563,6 +563,29 @@ export interface paths {
         patch: operations["update_location"];
         trace?: never;
     };
+    "/api/v1/mac-lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Look up MAC addresses
+         * @description The vendor of each MAC (the user's overrides first, then the IEEE
+         *     registry), whether it is locally administered (random/private) or a
+         *     group address, and the tracked device that has it. Results come in the
+         *     order given.
+         */
+        get: operations["lookup_macs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me": {
         parameters: {
             query?: never;
@@ -1544,6 +1567,56 @@ export interface components {
             /** @example Living room */
             name: string;
         };
+        /** @description A tracked device, as a MAC lookup names it. */
+        MacDevice: {
+            device_type?: components["schemas"]["DeviceType"] | null;
+            /** Format: int64 */
+            id: number;
+            /** @description The device is on the ignore list. */
+            ignored: boolean;
+            /** @description Its last known IPv4 address. */
+            ip?: string | null;
+            /** @description Its name; `null` if none is known. */
+            name?: string | null;
+            online: boolean;
+        };
+        /** @description What lanlord knows about one MAC address. */
+        MacLookup: {
+            device?: components["schemas"]["MacDevice"] | null;
+            /**
+             * @description The MAC as given.
+             * @example 00-A0-DE-12-34-56
+             */
+            input: string;
+            /**
+             * @description Locally administered: a random/private MAC (phones, laptops) or one
+             *     made up for a virtual interface, rather than one burned in by the
+             *     vendor.
+             */
+            locally_administered: boolean;
+            /**
+             * @description Lowercase and colon-separated; `null` if `input` is not a MAC.
+             * @example 00:a0:de:12:34:56
+             */
+            mac?: string | null;
+            /**
+             * @description A group (multicast or broadcast) address, which no device has as its
+             *     own.
+             */
+            multicast: boolean;
+            /**
+             * @description The IEEE registry's vendor, even when an override wins. `null` for
+             *     locally administered MACs, which belong to no vendor.
+             */
+            registry_vendor?: string | null;
+            /**
+             * @description The vendor: the user's override (`vendor_overrides` setting), else
+             *     the IEEE registry's. `null` if unknown.
+             * @example Yamaha Corporation
+             */
+            vendor?: string | null;
+            vendor_source?: components["schemas"]["VendorSource"] | null;
+        };
         /** @description What a device announces over mDNS. */
         MdnsDetails: {
             /** @description Host names, most recently seen first. */
@@ -2430,6 +2503,8 @@ export interface components {
             /** @example Proxmox VM */
             vendor: string;
         };
+        /** @enum {string} */
+        VendorSource: "override" | "registry";
         /** @description Where a Wake-on-LAN packet went. */
         WakeSent: {
             /** @description The MACs a magic packet was sent for: all of the device's. */
@@ -3634,6 +3709,41 @@ export interface operations {
             };
             /** @description A location with this name exists */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    lookup_macs: {
+        parameters: {
+            query: {
+                /**
+                 * @description MAC addresses separated by commas, in any notation:
+                 *     `aa:bb:cc:dd:ee:ff`, `AA-BB-CC-DD-EE-FF`, `aabb.ccdd.eeff`,
+                 *     `aabbccddeeff`. At most 256.
+                 * @example 00:a0:de:12:34:56,da:a1:19:00:00:01
+                 */
+                macs: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MacLookup"][];
+                };
+            };
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

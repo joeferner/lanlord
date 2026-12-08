@@ -1799,6 +1799,51 @@
         }
       }
     },
+    "/api/v1/mac-lookup": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Look up MAC addresses",
+        "description": "The vendor of each MAC (the user's overrides first, then the IEEE\nregistry), whether it is locally administered (random/private) or a\ngroup address, and the tracked device that has it. Results come in the\norder given.",
+        "operationId": "lookup_macs",
+        "parameters": [
+          {
+            "name": "macs",
+            "in": "query",
+            "description": "MAC addresses separated by commas, in any notation:\n`aa:bb:cc:dd:ee:ff`, `AA-BB-CC-DD-EE-FF`, `aabb.ccdd.eeff`,\n`aabbccddeeff`. At most 256.",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "00:a0:de:12:34:56,da:a1:19:00:00:01"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MacLookup"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/me": {
       "get": {
         "tags": [
@@ -3799,6 +3844,121 @@
         },
         "additionalProperties": false
       },
+      "MacDevice": {
+        "type": "object",
+        "description": "A tracked device, as a MAC lookup names it.",
+        "required": [
+          "id",
+          "online",
+          "ignored"
+        ],
+        "properties": {
+          "device_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "ignored": {
+            "type": "boolean",
+            "description": "The device is on the ignore list."
+          },
+          "ip": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its last known IPv4 address."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name; `null` if none is known."
+          },
+          "online": {
+            "type": "boolean"
+          }
+        }
+      },
+      "MacLookup": {
+        "type": "object",
+        "description": "What lanlord knows about one MAC address.",
+        "required": [
+          "input",
+          "locally_administered",
+          "multicast"
+        ],
+        "properties": {
+          "device": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/MacDevice",
+                "description": "The device lanlord tracks with this MAC, if any."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "input": {
+            "type": "string",
+            "description": "The MAC as given.",
+            "example": "00-A0-DE-12-34-56"
+          },
+          "locally_administered": {
+            "type": "boolean",
+            "description": "Locally administered: a random/private MAC (phones, laptops) or one\nmade up for a virtual interface, rather than one burned in by the\nvendor."
+          },
+          "mac": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Lowercase and colon-separated; `null` if `input` is not a MAC.",
+            "example": "00:a0:de:12:34:56"
+          },
+          "multicast": {
+            "type": "boolean",
+            "description": "A group (multicast or broadcast) address, which no device has as its\nown."
+          },
+          "registry_vendor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The IEEE registry's vendor, even when an override wins. `null` for\nlocally administered MACs, which belong to no vendor."
+          },
+          "vendor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The vendor: the user's override (`vendor_overrides` setting), else\nthe IEEE registry's. `null` if unknown.",
+            "example": "Yamaha Corporation"
+          },
+          "vendor_source": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/VendorSource",
+                "description": "Where `vendor` came from."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
       "MdnsDetails": {
         "type": "object",
         "description": "What a device announces over mDNS.",
@@ -5683,6 +5843,13 @@
             "example": "Proxmox VM"
           }
         }
+      },
+      "VendorSource": {
+        "type": "string",
+        "enum": [
+          "override",
+          "registry"
+        ]
       },
       "WakeSent": {
         "type": "object",
