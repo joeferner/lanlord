@@ -197,6 +197,18 @@ fn tools(role: Role) -> Vec<Value> {
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
             "annotations": read_only,
         }),
+        json!({
+            "name": "list_addresses",
+            "title": "List addresses",
+            "description": "The address map of the scanned subnet, to pick an IP for a device set \
+                up by hand: the subnet, gateway and DHCP pools, a suggested free address (outside \
+                the pools, not held, reserved or ignored), and every address lanlord knows \
+                something about, with the device holding it (online or when last seen there), \
+                the router's DHCP reservation for it, and whether it is ignored. Addresses not \
+                listed are free as far as lanlord knows.",
+            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "annotations": read_only,
+        }),
     ];
     if role >= Role::Admin {
         tools.push(json!({
@@ -250,6 +262,7 @@ async fn call_tool(api: &Router, who: &Principal, params: &Value) -> Result<Valu
         "list_locations" => get(api, who, "/api/v1/locations")
             .await
             .map(|locations| json!({ "locations": locations })),
+        "list_addresses" => get(api, who, "/api/v1/addresses").await,
         "update_device" => update_device(api, who, args).await,
         _ => return Err((INVALID_PARAMS, format!("unknown tool {name}"))),
     };

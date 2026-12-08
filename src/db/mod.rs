@@ -6,6 +6,7 @@
 //! query code once per backend so both use their native types (`BOOLEAN`,
 //! `TIMESTAMPTZ` on Postgres).
 
+mod addresses;
 mod alerts;
 mod api_tokens;
 mod devices;
@@ -36,6 +37,7 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+pub use addresses::{AddressHolder, Reservation};
 pub use alerts::{AlertChannelFields, AlertChannelRow, WatchState};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{Device, DeviceChanges, NewDevice};

@@ -40,6 +40,16 @@ export function useDevices() {
   });
 }
 
+/** Which addresses of the subnet are in use, reserved and free; under `devices`, so device changes refresh it. */
+export function useAddresses() {
+  const poll = usePollInterval(30_000);
+  return useQuery({
+    queryKey: [...keys.devices, "addresses"],
+    queryFn: () => unwrap(api.GET("/api/v1/addresses")),
+    refetchInterval: poll,
+  });
+}
+
 /** One device; its key is under `devices`, so list invalidations refresh it too. */
 export function useDevice(id: number) {
   const poll = usePollInterval(30_000);
@@ -533,6 +543,7 @@ export function useUpdateSettings() {
       qc.setQueryData(keys.settings, settings);
       void qc.invalidateQueries({ queryKey: keys.scan }); // next sweep time changes
       void qc.invalidateQueries({ queryKey: keys.dhcpServers }); // which are trusted
+      void qc.invalidateQueries({ queryKey: [...keys.devices, "addresses"] }); // DHCP pools, ignore list
     },
   });
 }

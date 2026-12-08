@@ -1,12 +1,14 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createBrowserRouter, RouterProvider } from "react-router";
+import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 import { ApiError } from "./api/client";
 import { Layout } from "./components/Layout";
 import { DevicePage } from "./pages/DevicePage";
 import { DevicesPage } from "./pages/DevicesPage";
 import { EventsPage } from "./pages/EventsPage";
+import { AddressesPage } from "./pages/AddressesPage";
+import { ToolsPage } from "./pages/ToolsPage";
 import "./index.css";
 import { basePath, withBase } from "./lib/base";
 
@@ -42,6 +44,14 @@ const router = createBrowserRouter(
         { index: true, element: <DevicesPage /> },
         { path: "events", element: <EventsPage /> },
         { path: "devices/:id", element: <DevicePage /> },
+        {
+          path: "tools",
+          element: <ToolsPage />,
+          children: [
+            { index: true, element: <Navigate to="addresses" replace /> },
+            { path: "addresses", element: <AddressesPage /> },
+          ],
+        },
       ],
     },
   ],

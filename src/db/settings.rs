@@ -62,6 +62,12 @@ pub struct Settings {
     /// default gateway is the one trusted server.
     #[schema(example = json!(["192.168.1.1"]))]
     pub dhcp_trusted_servers: Vec<String>,
+    /// The ranges the DHCP server hands out addresses from
+    /// (`192.168.1.100-192.168.1.199`), for the address map: a free address
+    /// inside one will be handed out sooner or later, so it is no good for
+    /// a device set up by hand. Empty: not known.
+    #[schema(example = json!(["192.168.1.100-192.168.1.199"]))]
+    pub dhcp_pools: Vec<String>,
     /// Count traffic between sweeps as a sign that a device is there: ARP
     /// packets, DHCP messages, mDNS and SSDP announcements. A sighting resets
     /// the device's missed sweeps and brings it back online at once; ARP also
@@ -129,6 +135,7 @@ impl Default for Settings {
             mdns_enabled: true,
             dhcp_enabled: true,
             dhcp_trusted_servers: Vec::new(),
+            dhcp_pools: Vec::new(),
             passive_presence_enabled: true,
             router_presence_max_minutes: 60,
             disabled_probes: vec!["nmap".into()],
@@ -281,6 +288,17 @@ impl Settings {
         {
             return Err("dhcp_trusted_servers must be up to 16 IPv4 addresses".into());
         }
+        if self.dhcp_pools.len() > crate::addresses::MAX_POOLS
+            || self
+                .dhcp_pools
+                .iter()
+                .any(|p| crate::addresses::normalize_pool(p).as_ref() != Some(p))
+        {
+            return Err(format!(
+                "dhcp_pools must be up to {} address ranges such as 192.168.1.100-192.168.1.199",
+                crate::addresses::MAX_POOLS
+            ));
+        }
         if self.disabled_probes.len() > 32
             || self
                 .disabled_probes
@@ -342,6 +360,14 @@ impl Settings {
             return Err(format!("vendor_overrides: {} is listed twice", w[0].prefix));
         }
         Ok(())
+    }
+
+    /// The DHCP pools, parsed.
+    pub fn dhcp_pools(&self) -> Vec<crate::addresses::Range> {
+        self.dhcp_pools
+            .iter()
+            .filter_map(|p| crate::addresses::Range::parse(p))
+            .collect()
     }
 
     /// The ignore list, parsed.

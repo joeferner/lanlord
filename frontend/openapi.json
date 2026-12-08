@@ -10,6 +10,27 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/v1/addresses": {
+      "get": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Address map",
+        "description": "The addresses of the scanned subnet that devices hold (online or last\nseen there), that the router reserves, or that are ignored, with the DHCP\npools and a suggested free address: what to look at before giving a new\ndevice a fixed address.",
+        "operationId": "get_addresses",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddressMap"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/alerts/channels": {
       "get": {
         "tags": [
@@ -2309,6 +2330,176 @@
   },
   "components": {
     "schemas": {
+      "AddressDevice": {
+        "type": "object",
+        "required": [
+          "id",
+          "online",
+          "static_ip"
+        ],
+        "properties": {
+          "device_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "mac": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its first MAC."
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Its name; `null` if none is known."
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "static_ip": {
+            "type": "boolean",
+            "description": "The device is marked as having a fixed address (`static_ip`) and this\nis its main address."
+          }
+        }
+      },
+      "AddressEntry": {
+        "type": "object",
+        "description": "One address lanlord knows something about.",
+        "required": [
+          "ip",
+          "ignored"
+        ],
+        "properties": {
+          "device": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddressDevice",
+                "description": "The device holding it: seen there last (it may be offline now), or\ngiven it by hand. `null` if no device holds it."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ignored": {
+            "type": "boolean",
+            "description": "The address is on the ignore list."
+          },
+          "ip": {
+            "type": "string",
+            "example": "192.168.1.20"
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When `device` was last seen at this address; `null` if never (an\naddress entered by hand)."
+          },
+          "reservation": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AddressReservation",
+                "description": "The router has a DHCP reservation for this address."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "AddressMap": {
+        "type": "object",
+        "description": "Which addresses are in use, reserved and free.",
+        "required": [
+          "dhcp_pools",
+          "addresses"
+        ],
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AddressEntry"
+            },
+            "description": "Every address lanlord knows something about, in numeric order. Some\nmay lie outside `cidr` (entered by hand, or from an earlier subnet).\nAddresses not listed are free as far as lanlord knows."
+          },
+          "cidr": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The subnet the last sweep covered; `null` before the first sweep or\nwith scanning turned off.",
+            "example": "192.168.1.0/24"
+          },
+          "dhcp_pools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The `dhcp_pools` setting.",
+            "example": [
+              "192.168.1.100-192.168.1.199"
+            ]
+          },
+          "gateway": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The default gateway of the scanned interface.",
+            "example": "192.168.1.1"
+          },
+          "suggested": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The first address of the subnet that no device holds, is not\nreserved, ignored or the gateway, and lies outside the DHCP pools:\none to give a new device by hand. `null` if there is none (or no\nsubnet yet).",
+            "example": "192.168.1.2"
+          }
+        }
+      },
+      "AddressReservation": {
+        "type": "object",
+        "required": [
+          "mac"
+        ],
+        "properties": {
+          "device_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "The device with that MAC, if lanlord knows it."
+          },
+          "device_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mac": {
+            "type": "string",
+            "description": "The MAC it is reserved for."
+          }
+        }
+      },
       "AlertChannel": {
         "type": "object",
         "description": "Where alerts are sent. The token is never returned.",
@@ -4533,6 +4724,7 @@
           "mdns_enabled",
           "dhcp_enabled",
           "dhcp_trusted_servers",
+          "dhcp_pools",
           "passive_presence_enabled",
           "router_presence_max_minutes",
           "disabled_probes",
@@ -4569,6 +4761,16 @@
           "dhcp_enabled": {
             "type": "boolean",
             "description": "Watch the DHCP messages clients broadcast: host names and operating\nsystems (fingerprints)."
+          },
+          "dhcp_pools": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The ranges the DHCP server hands out addresses from\n(`192.168.1.100-192.168.1.199`), for the address map: a free address\ninside one will be handed out sooner or later, so it is no good for\na device set up by hand. Empty: not known.",
+            "example": [
+              "192.168.1.100-192.168.1.199"
+            ]
           },
           "dhcp_trusted_servers": {
             "type": "array",
@@ -5068,6 +5270,19 @@
             "type": [
               "boolean",
               "null"
+            ]
+          },
+          "dhcp_pools": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Replaces the DHCP pools: ranges (`192.168.1.100-192.168.1.199`),\nsubnets (`192.168.1.128/25`) or single addresses.",
+            "example": [
+              "192.168.1.100-192.168.1.199"
             ]
           },
           "dhcp_trusted_servers": {

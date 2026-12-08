@@ -452,7 +452,7 @@ async fn settings_api() {
                "alert_new_device_wait_minutes": 5,
                "alert_down_grace_minutes": 10, "flapping_offline_count": 4, "flapping_window_hours": 6,
                "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
-               "dhcp_trusted_servers": [],
+               "dhcp_trusted_servers": [], "dhcp_pools": [],
                "passive_presence_enabled": true, "router_presence_max_minutes": 60,
                "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
                "local_domains": [], "ignore_list": [], "vendor_overrides": []})
@@ -468,6 +468,7 @@ async fn settings_api() {
                     "flapping_offline_count": 0, "flapping_window_hours": 12,
                     "alert_new_device_wait_minutes": 0,
                     "dhcp_trusted_servers": ["192.168.1.2", " 192.168.1.1 ", "192.168.1.2"],
+                    "dhcp_pools": ["192.168.1.200 - 192.168.1.250", "192.168.1.130/25", ""],
                     "disabled_probes": ["snmp", "nmap", "snmp"], "probe_refresh_hours": 0,
                     "router_presence_max_minutes": 0,
                     "ignore_list": ["172.17.9.9/16", "AA-BB-CC-DD-EE-FF", " 10.0.0.5 ", "aabb.ccdd.eeff"]}),
@@ -483,6 +484,7 @@ async fn settings_api() {
                "alert_down_grace_minutes": 0, "flapping_offline_count": 0, "flapping_window_hours": 12,
                "ssdp_enabled": true, "mdns_enabled": true, "dhcp_enabled": true,
                "dhcp_trusted_servers": ["192.168.1.1", "192.168.1.2"],
+               "dhcp_pools": ["192.168.1.128-192.168.1.255", "192.168.1.200-192.168.1.250"],
                "passive_presence_enabled": true, "router_presence_max_minutes": 0,
                "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
                "local_domains": [], "ignore_list": ["10.0.0.5", "172.17.0.0/16", "aa:bb:cc:dd:ee:ff"],
@@ -494,6 +496,7 @@ async fn settings_api() {
         json!({"alert_down_grace_minutes": 10081}),
         json!({"alert_new_device_wait_minutes": 61}),
         json!({"dhcp_trusted_servers": ["router"]}),
+        json!({"dhcp_pools": ["192.168.1.9-192.168.1.5"]}),
         json!({"offline_after_sweeps": 0}),
         json!({"retention_days": 0}),
         json!({"nope": 1}),
@@ -951,6 +954,103 @@ async fn mqtt_api() {
     assert_eq!(d["mqtt_publish"], false);
     let (_, d) = call(&app, "PATCH", &path, Some(json!({"name": "Phone"}))).await;
     assert_eq!(d["mqtt_publish"], false, "kept when not given");
+}
+
+#[tokio::test]
+async fn addresses_api() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let (s, map) = call(&app, "GET", "/api/v1/addresses", None).await;
+    assert_eq!(s, StatusCode::OK);
+    // Scanning is off here: no subnet, so nothing to suggest.
+    assert_eq!(
+        map,
+        json!({"cidr": null, "gateway": null, "dhcp_pools": [], "suggested": null, "addresses": []})
+    );
+
+    let host = |mac: &str, ip: &str| SeenHost {
+        mac: mac.into(),
+        ip: ip.into(),
+    };
+    let now = chrono::Utc::now();
+    let out = db
+        .apply_sweep(
+            &[
+                host("aa:00:00:00:0e:01", "192.168.1.20"),
+                host("aa:00:00:00:0e:02", "192.168.1.3"),
+            ],
+            now,
+            3,
+        )
+        .await
+        .unwrap();
+    let (printer, laptop) = (out.new_device_ids[0], out.new_device_ids[1]);
+    call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/devices/{printer}"),
+        Some(json!({"name": "Printer", "static_ip": true})),
+    )
+    .await;
+    // The laptop leaves: offline, and it keeps its address.
+    for i in 1..=3 {
+        db.apply_sweep(
+            &[host("aa:00:00:00:0e:01", "192.168.1.20")],
+            now + chrono::TimeDelta::minutes(i),
+            3,
+        )
+        .await
+        .unwrap();
+    }
+    // The laptop has a reservation it does not use (yet).
+    db.record_router_details(
+        &lanlord::router::RouterSnapshot {
+            reservations: Some(vec![lanlord::router::Reservation {
+                mac: "aa:00:00:00:0e:02".into(),
+                ip: Some("192.168.1.50".parse().unwrap()),
+            }]),
+            ..Default::default()
+        },
+        now,
+    )
+    .await
+    .unwrap();
+    call(
+        &app,
+        "PATCH",
+        &format!("/api/v1/devices/{laptop}"),
+        Some(json!({"name": "Laptop"})),
+    )
+    .await;
+    call(
+        &app,
+        "PATCH",
+        "/api/v1/settings",
+        Some(
+            json!({"ignore_list": ["192.168.1.7"], "dhcp_pools": ["192.168.1.100-192.168.1.199"]}),
+        ),
+    )
+    .await;
+
+    let (_, map) = call(&app, "GET", "/api/v1/addresses", None).await;
+    assert_eq!(map["dhcp_pools"], json!(["192.168.1.100-192.168.1.199"]));
+    let list = map["addresses"].as_array().unwrap();
+    let ips: Vec<&str> = list.iter().map(|e| e["ip"].as_str().unwrap()).collect();
+    // Numeric order. The ignored address is listed only inside the subnet,
+    // which is unknown here.
+    assert_eq!(ips, ["192.168.1.3", "192.168.1.20", "192.168.1.50"]);
+    assert_eq!(list[0]["device"]["id"], laptop);
+    assert_eq!(list[0]["device"]["online"], false);
+    assert_eq!(list[0]["device"]["static_ip"], false);
+    assert!(list[0]["last_seen"].is_string());
+    assert_eq!(list[1]["device"]["name"], "Printer");
+    assert_eq!(list[1]["device"]["mac"], "aa:00:00:00:0e:01");
+    assert_eq!(list[1]["device"]["online"], true);
+    assert_eq!(list[1]["device"]["static_ip"], true);
+    assert_eq!(list[2]["device"], Value::Null);
+    assert_eq!(
+        list[2]["reservation"],
+        json!({"mac": "aa:00:00:00:0e:02", "device_id": laptop, "device_name": "Laptop"})
+    );
 }
 
 #[tokio::test]
@@ -1415,6 +1515,7 @@ async fn mcp_tools() {
             "get_device_evidence",
             "list_events",
             "list_locations",
+            "list_addresses",
             "update_device"
         ]
     );
@@ -1492,6 +1593,11 @@ async fn mcp_tools() {
 
     let (_, locs) = mcp_tool(&app, "list_locations", json!({})).await;
     assert_eq!(locs["locations"][0]["id"], loc["id"]);
+
+    let (err, map) = mcp_tool(&app, "list_addresses", json!({})).await;
+    assert!(!err, "{map}");
+    assert_eq!(map["dhcp_pools"], json!([]));
+    assert!(map["addresses"].is_array(), "{map}");
 
     let (err, dev) = mcp_tool(
         &app,

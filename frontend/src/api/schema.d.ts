@@ -4,6 +4,29 @@
  */
 
 export interface paths {
+    "/api/v1/addresses": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Address map
+         * @description The addresses of the scanned subnet that devices hold (online or last
+         *     seen there), that the router reserves, or that are ignored, with the DHCP
+         *     pools and a suggested free address: what to look at before giving a new
+         *     device a fixed address.
+         */
+        get: operations["get_addresses"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/alerts/channels": {
         parameters: {
             query?: never;
@@ -863,6 +886,81 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        AddressDevice: {
+            device_type?: components["schemas"]["DeviceType"] | null;
+            /** Format: int64 */
+            id: number;
+            /** @description Its first MAC. */
+            mac?: string | null;
+            /** @description Its name; `null` if none is known. */
+            name?: string | null;
+            online: boolean;
+            /**
+             * @description The device is marked as having a fixed address (`static_ip`) and this
+             *     is its main address.
+             */
+            static_ip: boolean;
+        };
+        /** @description One address lanlord knows something about. */
+        AddressEntry: {
+            device?: components["schemas"]["AddressDevice"] | null;
+            /** @description The address is on the ignore list. */
+            ignored: boolean;
+            /** @example 192.168.1.20 */
+            ip: string;
+            /**
+             * Format: date-time
+             * @description When `device` was last seen at this address; `null` if never (an
+             *     address entered by hand).
+             */
+            last_seen?: string | null;
+            reservation?: components["schemas"]["AddressReservation"] | null;
+        };
+        /** @description Which addresses are in use, reserved and free. */
+        AddressMap: {
+            /**
+             * @description Every address lanlord knows something about, in numeric order. Some
+             *     may lie outside `cidr` (entered by hand, or from an earlier subnet).
+             *     Addresses not listed are free as far as lanlord knows.
+             */
+            addresses: components["schemas"]["AddressEntry"][];
+            /**
+             * @description The subnet the last sweep covered; `null` before the first sweep or
+             *     with scanning turned off.
+             * @example 192.168.1.0/24
+             */
+            cidr?: string | null;
+            /**
+             * @description The `dhcp_pools` setting.
+             * @example [
+             *       "192.168.1.100-192.168.1.199"
+             *     ]
+             */
+            dhcp_pools: string[];
+            /**
+             * @description The default gateway of the scanned interface.
+             * @example 192.168.1.1
+             */
+            gateway?: string | null;
+            /**
+             * @description The first address of the subnet that no device holds, is not
+             *     reserved, ignored or the gateway, and lies outside the DHCP pools:
+             *     one to give a new device by hand. `null` if there is none (or no
+             *     subnet yet).
+             * @example 192.168.1.2
+             */
+            suggested?: string | null;
+        };
+        AddressReservation: {
+            /**
+             * Format: int64
+             * @description The device with that MAC, if lanlord knows it.
+             */
+            device_id?: number | null;
+            device_name?: string | null;
+            /** @description The MAC it is reserved for. */
+            mac: string;
+        };
         /** @description Where alerts are sent. The token is never returned. */
         AlertChannel: {
             /** Format: date-time */
@@ -1860,6 +1958,16 @@ export interface components {
              */
             dhcp_enabled: boolean;
             /**
+             * @description The ranges the DHCP server hands out addresses from
+             *     (`192.168.1.100-192.168.1.199`), for the address map: a free address
+             *     inside one will be handed out sooner or later, so it is no good for
+             *     a device set up by hand. Empty: not known.
+             * @example [
+             *       "192.168.1.100-192.168.1.199"
+             *     ]
+             */
+            dhcp_pools: string[];
+            /**
              * @description Addresses of the DHCP servers that belong on the network. Any other
              *     server seen answering clients is alerted on, once. Empty: the
              *     default gateway is the one trusted server.
@@ -2164,6 +2272,14 @@ export interface components {
             alert_new_devices?: boolean | null;
             dhcp_enabled?: boolean | null;
             /**
+             * @description Replaces the DHCP pools: ranges (`192.168.1.100-192.168.1.199`),
+             *     subnets (`192.168.1.128/25`) or single addresses.
+             * @example [
+             *       "192.168.1.100-192.168.1.199"
+             *     ]
+             */
+            dhcp_pools?: string[] | null;
+            /**
              * @description Replaces the list of trusted DHCP servers (IPv4 addresses); empty
              *     trusts the default gateway.
              * @example [
@@ -2281,6 +2397,25 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_addresses: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddressMap"];
+                };
+            };
+        };
+    };
     list_channels: {
         parameters: {
             query?: never;
