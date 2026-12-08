@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Activity, ArrowLeft, Check, Eye, Merge, Pencil, Pin, Power, RadioTower, RefreshCw, Shuffle, X } from "lucide-react";
+import { Activity, ArrowLeft, Check, ExternalLink, Eye, Merge, Pencil, Pin, Power, RadioTower, RefreshCw, Shuffle, X } from "lucide-react";
 import {
   ApiError,
   type Device,
@@ -47,7 +47,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { duration, flappingHint, fullDate, isRandomMac, randomMacHint, timeAgo } from "@/format";
+import { duration, flappingHint, fullDate, isRandomMac, randomMacHint, shortUrl, timeAgo } from "@/format";
 import { useNow } from "@/hooks/useNow";
 import { presenceSegments, uptime } from "@/presence";
 import { cn } from "@/lib/utils";
@@ -464,6 +464,20 @@ function DetailsCard({ device }: { device: Device }) {
                 ))}
             </div>
           </Field>
+          {device.web_url && (
+            <Field label="Web UI">
+              <a
+                href={device.web_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex max-w-full items-center gap-1 text-primary underline-offset-4 hover:underline"
+                title={device.web_url}
+              >
+                <span className="truncate">{shortUrl(device.web_url)}</span>
+                <ExternalLink className="size-3.5 shrink-0" />
+              </a>
+            </Field>
+          )}
           <Field label={device.macs.length > 1 ? "MACs" : "MAC"} className="col-span-2 sm:col-span-1">
             {device.macs.length === 0 && "—"}
             {device.macs.map((m) => (

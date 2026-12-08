@@ -227,6 +227,7 @@ fn tools(role: Role) -> Vec<Value> {
                     "connected_to_id": { "type": ["integer", "null"], "description": "ID of the switch, router or access point (from list_devices) this device is plugged into or connected to over Wi-Fi. Changing it clears the port unless connected_port is given too; null clears the link so the router fills in Wi-Fi again." },
                     "connected_port": { "type": ["string", "null"], "description": "Port on that device, free text, e.g. \"3\"." },
                     "comments": { "type": ["string", "null"] },
+                    "web_url": { "type": ["string", "null"], "description": "The device's own web UI, an http or https URL, e.g. \"https://nas.lan:5001/\"." },
                     "known": { "type": "boolean", "description": "Mark the device as recognized." },
                     "tags": { "type": "array", "items": { "type": "string" }, "description": "Replaces all of the device's tags." },
                 },

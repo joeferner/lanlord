@@ -33,6 +33,8 @@ pub struct Device {
     /// client of a mesh unit); `null`: nothing has set it.
     pub connected_source: Option<String>,
     pub comments: Option<String>,
+    /// The device's own web UI, an `http` or `https` URL set by the user.
+    pub web_url: Option<String>,
     /// MAC addresses, lowercase and colon-separated.
     pub macs: Vec<String>,
     /// Tag names, sorted ignoring case.
@@ -116,6 +118,7 @@ pub struct NewDevice {
     pub connected_port: Option<String>,
     pub connected_source: Option<String>,
     pub comments: Option<String>,
+    pub web_url: Option<String>,
     pub macs: Vec<String>,
     /// Tag names, trimmed and without duplicates (ignoring case).
     pub tags: Vec<String>,
@@ -139,6 +142,7 @@ pub struct DeviceChanges {
     pub connected_port: Option<String>,
     pub connected_source: Option<String>,
     pub comments: Option<String>,
+    pub web_url: Option<String>,
     pub static_ip: bool,
     pub static_ip_source: Option<String>,
     pub watched: bool,
@@ -160,6 +164,7 @@ impl From<&Device> for DeviceChanges {
             connected_port: d.connected_port.clone(),
             connected_source: d.connected_source.clone(),
             comments: d.comments.clone(),
+            web_url: d.web_url.clone(),
             static_ip: d.static_ip,
             static_ip_source: d.static_ip_source.clone(),
             watched: d.watched,
@@ -184,6 +189,7 @@ struct DeviceRow {
     connected_port: Option<String>,
     connected_source: Option<String>,
     comments: Option<String>,
+    web_url: Option<String>,
     ip: Option<String>,
     static_ip: bool,
     static_ip_source: Option<String>,
@@ -214,6 +220,7 @@ impl DeviceRow {
             connected_port: self.connected_port,
             connected_source: self.connected_source,
             comments: self.comments,
+            web_url: self.web_url,
             macs,
             tags,
             vendor: None,
@@ -383,7 +390,7 @@ macro_rules! select_devices {
         concat!(
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
      d.connected_to_id, c.name AS connected_to_name, d.connected_port, d.connected_source, \
-     d.comments, d.ip, d.static_ip, d.static_ip_source, d.watched, d.mqtt_publish, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
+     d.comments, d.web_url, d.ip, d.static_ip, d.static_ip_source, d.watched, d.mqtt_publish, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id \
      LEFT JOIN devices c ON c.id = d.connected_to_id ",
@@ -517,8 +524,8 @@ impl Db {
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
                  known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source, \
-                 connected_to_id, connected_port, connected_source, mqtt_publish) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15, $16) RETURNING id",
+                 connected_to_id, connected_port, connected_source, mqtt_publish, web_url) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -536,6 +543,7 @@ impl Db {
             .bind(&new.connected_port)
             .bind(&new.connected_source)
             .bind(new.mqtt_publish)
+            .bind(&new.web_url)
             .fetch_one(&mut *tx)
             .await?;
             for mac in &new.macs {
@@ -576,8 +584,8 @@ impl Db {
                 "UPDATE devices SET name = $1, name_source = $2, location_id = $3, comments = $4, \
                  static_ip = $5, watched = $6, known = $7, device_type = $8, updated_at = $9, \
                  alert_grace_minutes = $11, down_alerted = (down_alerted AND $6), static_ip_source = $12, \
-                 connected_to_id = $13, connected_port = $14, connected_source = $15, mqtt_publish = $16 \
-                 WHERE id = $10",
+                 connected_to_id = $13, connected_port = $14, connected_source = $15, mqtt_publish = $16, \
+                 web_url = $17 WHERE id = $10",
             )
             .bind(&c.name)
             .bind(&c.name_source)
@@ -595,6 +603,7 @@ impl Db {
             .bind(&c.connected_port)
             .bind(&c.connected_source)
             .bind(c.mqtt_publish)
+            .bind(&c.web_url)
             .execute(&mut *tx)
             .await?
             .rows_affected();
@@ -616,7 +625,7 @@ impl Db {
 
     /// Deletes devices that only ever had random (locally administered)
     /// MACs, are offline, were last seen before `cutoff` and that the user
-    /// never touched: no name, type, location, comments, tags or grace set
+    /// never touched: no name, type, location, comments, web UI link, tags or grace set
     /// by them, and not known, watched or published over MQTT. Phones and laptops leave these
     /// behind when they change MAC. Returns the IDs deleted.
     pub async fn forget_stale_random_mac_devices(
@@ -630,7 +639,7 @@ impl Db {
                  AND NOT d.known AND NOT d.watched AND NOT d.mqtt_publish \
                  AND (d.name_source IS NULL OR d.name_source <> 'user') \
                  AND d.device_type IS NULL AND d.location_id IS NULL \
-                 AND (d.comments IS NULL OR d.comments = '') AND d.alert_grace_minutes IS NULL \
+                 AND (d.comments IS NULL OR d.comments = '') AND d.web_url IS NULL AND d.alert_grace_minutes IS NULL \
                  AND NOT EXISTS (SELECT 1 FROM device_tags t WHERE t.device_id = d.id) \
                  AND NOT EXISTS (SELECT 1 FROM devices c WHERE c.connected_to_id = d.id)",
             )

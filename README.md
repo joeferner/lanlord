@@ -284,7 +284,7 @@ assistants can help identify devices and label them. Its tools:
 | `list_events` | New devices, online/offline and IP changes, for all devices or one | viewer |
 | `list_locations` | Locations and their IDs | viewer |
 | `list_addresses` | The address map: which IPs of the subnet are held, reserved or free, and a suggested free one | viewer |
-| `update_device` | Name, device type, location, comments, known, tags | admin |
+| `update_device` | Name, device type, location, connection, comments, web UI link, known, tags | admin |
 
 It needs an API token (not a login cookie), and the token's role applies: a read-only token is not offered
 `update_device`. For example, with Claude Code:
@@ -300,11 +300,12 @@ claude mcp add --transport http lanlord https://lanlord.example.com/mcp \
 **Import CSV** (admins) reads a file in the same format, to bring devices over from another tool or to edit many at once
 in a spreadsheet (`POST /api/v1/devices/import`). Columns are found by name in any order (`mac` and `tag` work too);
 imported are `name`, `macs`, `ip` (new devices only), `type`, `location` (created if missing), `connected_to` (a device
-name, including devices the file adds), `connected_port`, `tags`, `comments`, `static_ip`, `watched` and `known`, and
-the others are ignored. A row updates the device that has its MACs, or else adds one; a row without a MAC matches a
-device without one by name. An empty cell leaves the field as it is, and a value the device already shows is no change,
-so importing an unedited export changes nothing and automatic names stay automatic. The dialog shows what each row would
-change, and rows it cannot import and why, before anything is written; the API does the same unless given `apply=true`.
+name, including devices the file adds), `connected_port`, `tags`, `comments`, `web_url`, `static_ip`, `watched` and
+`known`, and the others are ignored. A row updates the device that has its MACs, or else adds one; a row without a MAC
+matches a device without one by name. An empty cell leaves the field as it is, and a value the device already shows is
+no change, so importing an unedited export changes nothing and automatic names stay automatic. The dialog shows what
+each row would change, and rows it cannot import and why, before anything is written; the API does the same unless
+given `apply=true`.
 
 ### Device names
 
@@ -567,6 +568,13 @@ out of the Online and Offline filters) and cannot be watched.
 With the [router integration](#router-integration-tp-link-deco), Wi-Fi clients are connected to the Deco unit they are
 on, and follow it as they roam. Wired clients are left to you: the Deco names its own unit even when a switch sits in
 between. A link you choose is never changed by the router; choosing "Not set" hands Wi-Fi back to it.
+
+### Web UI links
+
+A device can have a link to its own web UI, such as `https://192.168.1.20:5001/` for a NAS's admin page. Set it in the
+device's **Web UI** field; it opens in a new tab from the device list (next to the name) and from the device page.
+lanlord does not guess one from the IP, since most devices have no web server and many use another port or HTTPS.
+`http://` is added if the scheme is left out, and only `http` and `https` links are accepted.
 
 ### Vendor names
 

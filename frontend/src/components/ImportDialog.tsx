@@ -68,7 +68,7 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
           <DialogTitle>Import devices</DialogTitle>
           <DialogDescription>
             A CSV file with a header row, like the export: name, macs, type, location, connected_to, connected_port, tags,
-            comments, static_ip, watched and known. Rows match devices by MAC; others are added. Empty cells leave a field
+            comments, web_url, static_ip, watched and known. Rows match devices by MAC; others are added. Empty cells leave a field
             as it is. Nothing changes until you confirm.
           </DialogDescription>
         </DialogHeader>

@@ -303,6 +303,62 @@ async fn device_validation() {
 }
 
 #[tokio::test]
+async fn device_web_url() {
+    let app = app().await;
+    let (s, dev) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"macs": ["aa:bb:cc:00:00:01"], "web_url": " https://nas.lan:5001/ "})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{dev}");
+    assert_eq!(dev["web_url"], "https://nas.lan:5001/", "trimmed");
+    let uri = format!("/api/v1/devices/{}", dev["id"]);
+
+    // No scheme: http:// is added.
+    let (s, dev) = call(
+        &app,
+        "PATCH",
+        &uri,
+        Some(json!({"web_url": "192.168.1.5:8080"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{dev}");
+    assert_eq!(dev["web_url"], "http://192.168.1.5:8080");
+
+    // Only http and https: a link must never run script.
+    for bad in [
+        "javascript:alert(1)",
+        "javascript://x/%0aalert(1)",
+        "ftp://nas.lan/",
+        "http://",
+        "data:text/html,x",
+    ] {
+        let (s, err) = call(&app, "PATCH", &uri, Some(json!({"web_url": bad}))).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}: {err}");
+    }
+    let long = format!("http://nas.lan/{}", "a".repeat(2048));
+    let (s, _) = call(&app, "PATCH", &uri, Some(json!({"web_url": long}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // Left alone by other changes; "" and null clear it.
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"comments": "x"}))).await;
+    assert_eq!(dev["web_url"], "http://192.168.1.5:8080");
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"web_url": ""}))).await;
+    assert_eq!(dev["web_url"], Value::Null);
+    call(
+        &app,
+        "PATCH",
+        &uri,
+        Some(json!({"web_url": "https://a.lan"})),
+    )
+    .await;
+    let (_, dev) = call(&app, "PATCH", &uri, Some(json!({"web_url": null}))).await;
+    assert_eq!(dev["web_url"], Value::Null);
+}
+
+#[tokio::test]
 async fn locations() {
     let app = app().await;
     let (_, a) = call(
@@ -1668,6 +1724,7 @@ async fn export_devices_csv() {
             "location_id": loc["id"],
             "tags": ["b", "a"],
             "comments": "line one\nline two",
+            "web_url": "https://nas.lan:5001/",
             "static_ip": true,
             "watched": true,
         })),
@@ -1714,6 +1771,7 @@ async fn export_devices_csv() {
             "connected_port",
             "tags",
             "comments",
+            "web_url",
             "static_ip",
             "watched",
             "known",
@@ -1734,11 +1792,12 @@ async fn export_devices_csv() {
     assert_eq!((&r[7], &r[8]), ("", ""), "not connected");
     assert_eq!(&r[9], "a; b");
     assert_eq!(&r[10], "line one\nline two");
+    assert_eq!(&r[11], "https://nas.lan:5001/");
     assert_eq!(
-        (&r[11], &r[12], &r[13], &r[14]),
+        (&r[12], &r[13], &r[14], &r[15]),
         ("true", "true", "true", "false")
     );
-    assert_eq!(&r[15], "", "never seen");
+    assert_eq!(&r[16], "", "never seen");
 
     // The list filters apply.
     let (_, csv) = call(&app, "GET", "/api/v1/devices.csv?q=printer", None).await;
@@ -2440,4 +2499,36 @@ async fn device_list_filters() {
     let (_, csv) = call(&app, "GET", "/api/v1/devices.csv?device_type=switch", None).await;
     let csv = csv.as_str().unwrap();
     assert!(csv.contains("Switch") && !csv.contains("Old"), "{csv}");
+}
+
+#[tokio::test]
+async fn import_web_url() {
+    let app = app().await;
+    call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "NAS", "macs": ["aa:00:00:00:0e:01"]})),
+    )
+    .await;
+    let csv = "macs,web_url\n\
+        aa:00:00:00:0e:01,nas.lan:5001\n\
+        aa:00:00:00:0e:02,javascript:alert(1)\n";
+    let (s, r) = import(&app, csv, true).await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(
+        (&r["updated"], &r["failed"]),
+        (&json!(1), &json!(1)),
+        "{r:#}"
+    );
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    assert_eq!(list[0]["web_url"], "http://nas.lan:5001", "http:// added");
+
+    // Exported and imported again: no change.
+    let (_, r) = import(&app, &export(&app).await, false).await;
+    assert_eq!(
+        (&r["updated"], &r["unchanged"]),
+        (&json!(0), &json!(1)),
+        "{r:#}"
+    );
 }

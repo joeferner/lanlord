@@ -6,6 +6,7 @@ import { displayName, flappingHint, fullDate, ipSortKey, randomMacHint, timeAgo 
 import { cn } from "@/lib/utils";
 import { CopyButton } from "@/components/CopyButton";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
+import { WebUiLink } from "@/components/WebUiLink";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useNow } from "@/hooks/useNow";
 import { Badge } from "@/components/ui/badge";
@@ -112,6 +113,7 @@ function NameWithMarkers({ d, now, suggested }: { d: Device; now: number; sugges
       <span className={d.name ? "truncate font-medium" : "text-muted-foreground italic"}>{d.name ?? "Unnamed"}</span>
       {d.watched && <Eye className="size-3.5 shrink-0 text-primary" aria-label="Watched" />}
       <UnknownMarker d={d} now={now} />
+      {d.web_url && <WebUiLink url={d.web_url} className="-my-1 shrink-0" />}
       {suggested && (
         <Merge className="size-3.5 shrink-0 text-sky-600 dark:text-sky-400" aria-label="Maybe another device">
           <title>Maybe another device under a new private MAC: see its page</title>
