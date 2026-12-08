@@ -279,7 +279,7 @@ assistants can help identify devices and label them. Its tools:
 
 | Tool | What it does | Role |
 |---|---|---|
-| `list_devices` | Devices, filtered by status, known, random MAC, tag, location, or `unnamed` (no name set by a person); 200 per page (`limit`, `offset`) | viewer |
+| `list_devices` | Devices, filtered by status, known, random MAC, tag, location, connected-to device, vendor, device type, days not seen, or `unnamed` (no name set by a person); 200 per page (`limit`, `offset`) | viewer |
 | `get_device_evidence` | One device with its DHCP, mDNS, UPnP and router details, to work out what it is | viewer |
 | `list_events` | New devices, online/offline and IP changes, for all devices or one | viewer |
 | `list_locations` | Locations and their IDs | viewer |

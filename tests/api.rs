@@ -2246,3 +2246,92 @@ async fn ignored_devices_are_hidden() {
     let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
     assert_eq!(ips(&list).len(), 2);
 }
+
+#[tokio::test]
+async fn device_list_filters() {
+    let (app, db) = app_and_db(Live::new()).await;
+    let now = chrono::Utc::now();
+    let (_, switch) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "Switch", "device_type": "switch"})),
+    )
+    .await;
+    // YAMAHA from the OUI registry; seen 10 days ago.
+    let (_, old) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(
+            json!({"name": "Old", "macs": ["00:a0:de:00:00:01"], "device_type": "speaker",
+            "connected_to_id": switch["id"]}),
+        ),
+    )
+    .await;
+    // Seen now.
+    let (_, new) = call(
+        &app,
+        "POST",
+        "/api/v1/devices",
+        Some(json!({"name": "New", "macs": ["02:00:00:00:00:02"], "device_type": "phone"})),
+    )
+    .await;
+    db.apply_sweep(
+        &[SeenHost {
+            mac: "00:a0:de:00:00:01".into(),
+            ip: "10.0.0.10".into(),
+        }],
+        now - chrono::Duration::days(10),
+        1,
+    )
+    .await
+    .unwrap();
+    db.apply_sweep(
+        &[SeenHost {
+            mac: "02:00:00:00:00:02".into(),
+            ip: "10.0.0.11".into(),
+        }],
+        now,
+        1,
+    )
+    .await
+    .unwrap();
+
+    let ids = |list: Value| -> Vec<Value> {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .map(|d| d["id"].clone())
+            .collect()
+    };
+    // The switch was never seen: left out of "not seen for".
+    let (_, list) = call(&app, "GET", "/api/v1/devices?not_seen_days=7", None).await;
+    assert_eq!(ids(list), [old["id"].clone()]);
+    let (_, list) = call(&app, "GET", "/api/v1/devices?not_seen_days=30", None).await;
+    assert_eq!(ids(list), Vec::<Value>::new());
+    let (_, list) = call(&app, "GET", "/api/v1/devices?not_seen_days=0", None).await;
+    assert_eq!(ids(list).len(), 2);
+
+    let path = format!("/api/v1/devices?connected_to_id={}", switch["id"]);
+    let (_, list) = call(&app, "GET", &path, None).await;
+    assert_eq!(ids(list), [old["id"].clone()]);
+
+    let (_, list) = call(
+        &app,
+        "GET",
+        "/api/v1/devices?vendor=yamaha%20corporation",
+        None,
+    )
+    .await;
+    assert_eq!(ids(list), [old["id"].clone()]);
+
+    let (_, list) = call(&app, "GET", "/api/v1/devices?device_type=phone", None).await;
+    assert_eq!(ids(list), [new["id"].clone()]);
+    let (s, _) = call(&app, "GET", "/api/v1/devices?device_type=toaster", None).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    let (_, csv) = call(&app, "GET", "/api/v1/devices.csv?device_type=switch", None).await;
+    let csv = csv.as_str().unwrap();
+    assert!(csv.contains("Switch") && !csv.contains("Old"), "{csv}");
+}

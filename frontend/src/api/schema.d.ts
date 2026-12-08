@@ -2507,6 +2507,23 @@ export interface operations {
                 /** @description Only devices with (`true`) or without (`false`) a location. */
                 has_location?: boolean;
                 /**
+                 * @description Only devices last seen more than this many days ago. Devices never
+                 *     seen (added by hand) are left out.
+                 */
+                not_seen_days?: number;
+                /**
+                 * @description Only devices connected to this device (a switch, router or access
+                 *     point).
+                 */
+                connected_to_id?: number;
+                /**
+                 * @description Only devices from this vendor (ignoring case): the MAC vendor, or the
+                 *     manufacturer the device reports when the MAC has none.
+                 */
+                vendor?: string;
+                /** @description Only devices of this kind (`device_type`). */
+                device_type?: "router" | "access_point" | "switch" | "computer" | "laptop" | "phone" | "tablet" | "tv" | "media_player" | "speaker" | "smart_home" | "camera" | "printer" | "nas" | "server" | "game_console" | "wearable" | "other";
+                /**
                  * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
                  *     location, tags or comments contain this text (ignoring case). Part of
                  *     a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
@@ -2601,6 +2618,23 @@ export interface operations {
                 random_mac?: boolean;
                 /** @description Only devices with (`true`) or without (`false`) a location. */
                 has_location?: boolean;
+                /**
+                 * @description Only devices last seen more than this many days ago. Devices never
+                 *     seen (added by hand) are left out.
+                 */
+                not_seen_days?: number;
+                /**
+                 * @description Only devices connected to this device (a switch, router or access
+                 *     point).
+                 */
+                connected_to_id?: number;
+                /**
+                 * @description Only devices from this vendor (ignoring case): the MAC vendor, or the
+                 *     manufacturer the device reports when the MAC has none.
+                 */
+                vendor?: string;
+                /** @description Only devices of this kind (`device_type`). */
+                device_type?: "router" | "access_point" | "switch" | "computer" | "laptop" | "phone" | "tablet" | "tv" | "media_player" | "speaker" | "smart_home" | "camera" | "printer" | "nas" | "server" | "game_console" | "wearable" | "other";
                 /**
                  * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
                  *     location, tags or comments contain this text (ignoring case). Part of

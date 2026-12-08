@@ -77,6 +77,18 @@ pub struct DeviceQuery {
     random_mac: Option<bool>,
     /// Only devices with (`true`) or without (`false`) a location.
     has_location: Option<bool>,
+    /// Only devices last seen more than this many days ago. Devices never
+    /// seen (added by hand) are left out.
+    not_seen_days: Option<u32>,
+    /// Only devices connected to this device (a switch, router or access
+    /// point).
+    connected_to_id: Option<i64>,
+    /// Only devices from this vendor (ignoring case): the MAC vendor, or the
+    /// manufacturer the device reports when the MAC has none.
+    vendor: Option<String>,
+    /// Only devices of this kind (`device_type`).
+    #[param(inline)]
+    device_type: Option<DeviceType>,
     /// Only devices whose name, IP, MAC, vendor, manufacturer, model,
     /// location, tags or comments contain this text (ignoring case). Part of
     /// a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
@@ -87,8 +99,12 @@ pub struct DeviceQuery {
 }
 
 impl DeviceQuery {
-    fn matches(&self, d: &Device) -> bool {
+    fn matches(&self, d: &Device, now: DateTime<Utc>) -> bool {
         let tag = self.tag.as_deref().map(|t| t.trim().to_lowercase());
+        let vendor = self.vendor.as_deref().map(|v| v.trim().to_lowercase());
+        let seen_before = self
+            .not_seen_days
+            .map(|days| now - chrono::Duration::days(days.into()));
         let q = self
             .q
             .as_deref()
@@ -105,6 +121,17 @@ impl DeviceQuery {
             && self.known.is_none_or(|k| d.known == k)
             && self.random_mac.is_none_or(|r| d.random_mac == r)
             && tag.is_none_or(|t| d.tags.iter().any(|dt| dt.to_lowercase() == t))
+            && seen_before.is_none_or(|before| d.last_seen.is_some_and(|seen| seen < before))
+            && self
+                .connected_to_id
+                .is_none_or(|c| d.connected_to_id == Some(c))
+            && vendor.is_none_or(|v| {
+                d.vendor
+                    .as_ref()
+                    .or(d.manufacturer.as_ref())
+                    .is_some_and(|dv| dv.to_lowercase() == v)
+            })
+            && self.device_type.is_none_or(|t| d.device_type == Some(t))
             && q.is_none_or(|q| {
                 [
                     &d.name,
@@ -146,12 +173,13 @@ fn mac_search(q: &str) -> Option<String> {
 
 /// The devices that match `q`, enriched.
 async fn filtered_devices(db: &Db, oui: &Oui, q: &DeviceQuery) -> ApiResult<Vec<Device>> {
+    let now = Utc::now();
     Ok(db
         .list_devices()
         .await?
         .into_iter()
         .map(|d| enrich(oui, d))
-        .filter(|d| q.matches(d))
+        .filter(|d| q.matches(d, now))
         .collect())
 }
 
