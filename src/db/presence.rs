@@ -43,7 +43,20 @@ pub struct SightingOutcome {
     /// either interface's address from either MAC (ARP flux); the next
     /// sweep sorts out which is whose.
     pub ip_taken: bool,
+    /// The device is offline and was not heard in the last
+    /// [`WAKE_WINDOW`], or only within [`WAKE_CONFIRM`]: the sighting was
+    /// noted (`last_seen`, `heard_via`) but the device stays offline, so a
+    /// sleeping device that wakes for a moment on a timer does not come
+    /// online and go offline again each time.
+    pub asleep: bool,
 }
+
+/// An offline device heard passively comes online only once it is heard
+/// again at least this long after the first sighting (or a sweep finds it).
+pub const WAKE_CONFIRM: chrono::TimeDelta = chrono::TimeDelta::minutes(2);
+/// How long after the first sighting of an offline device a later one still
+/// confirms it; after that a sighting starts over.
+pub const WAKE_WINDOW: chrono::TimeDelta = chrono::TimeDelta::minutes(10);
 
 /// What [`see_host!`] did to one host.
 #[derive(Debug, Clone, Copy, Default)]
@@ -256,6 +269,7 @@ macro_rules! see_host {
                     sqlx::query(
                         "UPDATE devices SET ip = $1, online = TRUE, missed_sweeps = 0, \
                          first_seen = COALESCE(first_seen, $2), last_seen = $2, \
+                         heard_since = NULL, heard_via = NULL, \
                          direct_seen = CASE WHEN $4 THEN $2 ELSE direct_seen END WHERE id = $3",
                     )
                     .bind(&main_ip)
@@ -522,9 +536,18 @@ impl Db {
         })
     }
 
-    /// Records a passive sighting of `mac` at `at` (between sweeps): the
-    /// device is online, its missed-sweep count is reset and `last_seen` is
-    /// updated, the same as if a sweep had found it. `ip`, if known and not
+    /// Records a passive sighting of `mac` at `at` (between sweeps) by
+    /// `via` (`arp`, `dhcp`, `mdns` or `ssdp`): the device is online, its
+    /// missed-sweep count is reset and `last_seen` is updated, the same as
+    /// if a sweep had found it.
+    ///
+    /// An offline device comes online only if it was also heard between
+    /// [`WAKE_CONFIRM`] and [`WAKE_WINDOW`] before `at`. Otherwise only
+    /// `last_seen` and `heard_via` change (see [`SightingOutcome::asleep`]);
+    /// `direct_seen` is left alone, so the router's online flag for a
+    /// sleeping device stays stale too.
+    ///
+    /// `ip`, if known and not
     /// one it already holds, becomes its only address (and offline devices
     /// that had it lose it), unless another
     /// online device has it (see [`SightingOutcome::ip_taken`]). An unknown MAC becomes a new device only
@@ -536,6 +559,7 @@ impl Db {
         ip: Option<&str>,
         at: DateTime<Utc>,
         create: bool,
+        via: &str,
     ) -> sqlx::Result<SightingOutcome> {
         let ignore = self.settings().await?.ignore();
         let change = with_pool!(self, p => {
@@ -554,6 +578,42 @@ impl Db {
                 }
                 tx.commit().await?;
                 return Ok(SightingOutcome::default());
+            }
+            let offline: Option<(i64, Option<DateTime<Utc>>)> = sqlx::query_as(
+                "SELECT d.id, d.heard_since FROM device_macs m JOIN devices d ON d.id = m.device_id \
+                 WHERE m.mac = $1 AND NOT d.online",
+            )
+            .bind(mac)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if let Some((id, since)) = offline {
+                let since = since.filter(|s| *s <= at && at - *s <= WAKE_WINDOW);
+                if since.is_none_or(|s| at - s < WAKE_CONFIRM) {
+                    sqlx::query(
+                        "UPDATE device_macs SET first_seen = COALESCE(first_seen, $1), last_seen = $1 \
+                         WHERE mac = $2",
+                    )
+                    .bind(at)
+                    .bind(mac)
+                    .execute(&mut *tx)
+                    .await?;
+                    sqlx::query(
+                        "UPDATE devices SET first_seen = COALESCE(first_seen, $1), last_seen = $1, \
+                         heard_since = $2, heard_via = $3 WHERE id = $4",
+                    )
+                    .bind(at)
+                    .bind(since.unwrap_or(at))
+                    .bind(via)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                    tx.commit().await?;
+                    return Ok(SightingOutcome {
+                        device_id: Some(id),
+                        asleep: true,
+                        ..Default::default()
+                    });
+                }
             }
             let taken = match ip {
                 Some(ip) => sqlx::query_scalar::<_, i64>(
@@ -580,6 +640,7 @@ impl Db {
             came_online: change.came_online,
             ip_changed: change.ip_changed,
             ip_taken,
+            asleep: false,
         })
     }
 }

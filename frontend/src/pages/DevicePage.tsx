@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router";
-import { Activity, ArrowLeft, Check, ExternalLink, Eye, Merge, Pencil, Pin, Power, RadioTower, RefreshCw, Shuffle, X } from "lucide-react";
+import { Activity, ArrowLeft, Check, ExternalLink, Eye, Merge, Moon, Pencil, Pin, Power, RadioTower, RefreshCw, Shuffle, X } from "lucide-react";
 import {
   ApiError,
   type Device,
@@ -47,7 +47,7 @@ import { Input } from "@/components/ui/input";
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { duration, flappingHint, fullDate, isRandomMac, randomMacHint, shortUrl, timeAgo } from "@/format";
+import { asleepHint, duration, flappingHint, fullDate, heardViaLabel, isRandomMac, randomMacHint, shortUrl, timeAgo } from "@/format";
 import { useNow } from "@/hooks/useNow";
 import { presenceSegments, uptime } from "@/presence";
 import { cn } from "@/lib/utils";
@@ -113,6 +113,14 @@ function DeviceDetail({ device }: { device: Device }) {
           </h1>
           <p className="text-sm text-muted-foreground">
             {noMac ? "Not on the network (no MAC)" : device.online ? "Online" : `Offline · last seen ${timeAgo(device.last_seen)}`}
+            {!noMac && !device.online && device.heard_via && (
+              <>
+                {" · "}
+                <span className="inline-flex items-center gap-1" title={asleepHint(device.heard_via, device.last_seen)}>
+                  <Moon className="size-3" /> heard via {heardViaLabel(device.heard_via)}, likely asleep
+                </span>
+              </>
+            )}
             {device.flapping && (
               <>
                 {" · "}

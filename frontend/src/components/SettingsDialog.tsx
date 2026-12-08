@@ -104,7 +104,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
           <span className="block text-sm font-medium">Notice devices between scans</span>
           <span className="block text-xs text-muted-foreground">
             Counts the ARP, DHCP, Bonjour and UPnP traffic devices send as a sighting: a device that sleeps through scans stays
-            online, one that comes back shows up at once, and new devices appear before the next scan.
+            online, one that comes back shows up within a couple of minutes, and new devices appear before the next scan.
           </span>
         </span>
       </label>

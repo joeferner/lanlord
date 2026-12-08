@@ -104,6 +104,10 @@ pub struct Device {
     /// `null` for devices added by hand that the scanner has not seen yet.
     pub first_seen: Option<DateTime<Utc>>,
     pub last_seen: Option<DateTime<Utc>>,
+    /// Offline, but heard between sweeps since it went offline (`dhcp`,
+    /// `arp`, `mdns` or `ssdp`, the latest; at `last_seen`): likely asleep,
+    /// waking now and then. `null` while online.
+    pub heard_via: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -202,6 +206,7 @@ struct DeviceRow {
     online: bool,
     first_seen: Option<DateTime<Utc>>,
     last_seen: Option<DateTime<Utc>>,
+    heard_via: Option<String>,
     created_at: DateTime<Utc>,
     updated_at: DateTime<Utc>,
 }
@@ -248,6 +253,7 @@ impl DeviceRow {
             flapping: false,
             first_seen: self.first_seen,
             last_seen: self.last_seen,
+            heard_via: self.heard_via,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -391,7 +397,7 @@ macro_rules! select_devices {
             "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
      d.connected_to_id, c.name AS connected_to_name, d.connected_port, d.connected_source, \
      d.comments, d.web_url, d.ip, d.static_ip, d.static_ip_source, d.watched, d.mqtt_publish, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
-     d.created_at, d.updated_at \
+     d.heard_via, d.created_at, d.updated_at \
      FROM devices d LEFT JOIN locations l ON l.id = d.location_id \
      LEFT JOIN devices c ON c.id = d.connected_to_id ",
             $rest
@@ -764,7 +770,9 @@ impl Db {
             }
             sqlx::query(
                 "UPDATE devices SET online = $2, ip = $3, missed_sweeps = $4, offline_since = $5, \
-                 down_alerted = $6, first_seen = $7, last_seen = $8, updated_at = $9 WHERE id = $1",
+                 down_alerted = $6, first_seen = $7, last_seen = $8, updated_at = $9, \
+                 heard_since = CASE WHEN $2 THEN NULL ELSE heard_since END, \
+                 heard_via = CASE WHEN $2 THEN NULL ELSE heard_via END WHERE id = $1",
             )
             .bind(target)
             .bind(m.online)

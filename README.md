@@ -390,9 +390,15 @@ listening and counts the traffic devices send anyway as a sighting:
 Senders are only taken from the scanned subnet, and never at its network or broadcast address: some devices answer
 ARP from the broadcast address, and devices from other subnets can share the segment. This applies to sweeps too.
 
-A sighting does what a sweep finding the device does: it resets the missed-sweep count, updates last seen and brings
-an offline device back online at once. New devices and devices coming back are recorded as events and trigger the
-same alerts and probes as a sweep. Repeat sightings of a device that is already online are written at most once a
+A sighting does what a sweep finding the device does: it resets the missed-sweep count and updates last seen. New
+devices and devices coming back are recorded as events and trigger the same alerts and probes as a sweep.
+
+An offline device is not brought back by one sighting. Sleeping laptops and phones wake for a few seconds on a timer
+(a Chromebook renews its DHCP lease about every 30 minutes) and are asleep again before the next sweep; counting each
+wake-up would record an online/offline pair every time, with the MQTT updates and up/down alerts that go with it. So
+the first sighting of an offline device only updates its last seen, and its page says it was heard (via DHCP, say) and
+is likely asleep. It comes back online once it is heard again between 2 and 10 minutes after that first sighting, or
+when a sweep finds it. Repeat sightings of a device that is already online are written at most once a
 minute. A sighting never takes an address that another online device holds: a host with two interfaces on the
 subnet (a laptop on a dock with Wi-Fi on) sends ARP with either address from either interface, and the sweep sorts out
 which is whose. A sighting from an address the device already holds changes nothing; one from a new address means it
@@ -693,7 +699,7 @@ Topics, all retained:
 
 A device that stops being published (unticked, ignored, deleted or merged into another) has its topics cleared, which
 removes it from Home Assistant; lanlord also clears what an earlier run left behind when it connects. A phone shows
-as home within seconds of joining Wi-Fi (passive presence), and as away once it is offline: with the default
+as home a couple of minutes after joining Wi-Fi (passive presence), or at the next scan if that is sooner, and as away once it is offline: with the default
 settings about 15 minutes after it leaves (three missed scans, five minutes apart).
 
 In Home Assistant: run a broker (the Mosquitto broker add-on), make a user for lanlord, add the MQTT integration, and

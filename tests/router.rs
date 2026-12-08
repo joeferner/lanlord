@@ -1052,7 +1052,7 @@ async fn router_online_flag_goes_stale() {
     );
 
     // A is heard directly (a passive sighting).
-    db.apply_sighting(a, Some("192.168.68.10"), at(70), false)
+    db.apply_sighting(a, Some("192.168.68.10"), at(70), false, "arp")
         .await
         .unwrap();
     assert_eq!(

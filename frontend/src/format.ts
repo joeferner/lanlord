@@ -81,6 +81,20 @@ export function isRandomMac(mac: string): boolean {
 export const flappingHint =
   "Flapping: it went offline several times lately, like a phone that dozes off. Down alerts wait until it stops.";
 
+/** What heard an offline device between sweeps (`heard_via`), for people. */
+export function heardViaLabel(via: string): string {
+  return via === "mdns" ? "mDNS" : via.toUpperCase();
+}
+
+/** Tooltip for an offline device heard between sweeps at `at` by `via`. */
+export function asleepHint(via: string, at: string | null | undefined): string {
+  return (
+    `Heard via ${heardViaLabel(via)} at ${fullDate(at)}, but not answering sweeps: probably asleep and waking briefly, ` +
+    "e.g. to renew its DHCP lease. It counts as online again once it is still heard a couple of minutes later, " +
+    "or when a sweep finds it."
+  );
+}
+
 export const randomMacHint =
   "Random/private MAC: phones and laptops change it for privacy, so this device may show up again as a new one.";
 
