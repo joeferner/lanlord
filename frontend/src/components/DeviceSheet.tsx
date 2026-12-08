@@ -80,6 +80,7 @@ function DeviceForm({
   // Untouched: left out of the update, so a link the router set stays the router's.
   const [linkDirty, setLinkDirty] = useState(false);
   const [comments, setComments] = useState(device?.comments ?? "");
+  const [webUrl, setWebUrl] = useState(device?.web_url ?? "");
   const [staticIp, setStaticIp] = useState(device?.static_ip ?? false);
   // Automatic: the router's DHCP reservations decide; any click makes it the user's choice.
   const [staticIpAuto, setStaticIpAuto] = useState(device?.static_ip_source !== "user");
@@ -115,6 +116,7 @@ function DeviceForm({
       name: name.trim() || null,
       location_id: locationId,
       comments: comments.trim() || null,
+      web_url: webUrl.trim() || null,
       watched: watched && !noMac,
       mqtt_publish: mqttPublish && !noMac,
       alert_grace_minutes: grace.trim() === "" ? null : Number(grace),
@@ -290,6 +292,19 @@ function DeviceForm({
 
         <Field label="Tags" htmlFor="tags" hint="Type to pick a tag or add a new one.">
           <TagInput id="tags" value={tags} onChange={setTags} />
+        </Field>
+
+        <Field label="Web UI" htmlFor="web-url" hint="Its admin page, shown as a link. http:// is added if you leave out the scheme.">
+          <Input
+            id="web-url"
+            inputMode="url"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="https://192.168.1.20:8443/"
+            maxLength={2048}
+            value={webUrl}
+            onChange={(e) => setWebUrl(e.target.value)}
+          />
         </Field>
 
         <Field label="Comments" htmlFor="comments">

@@ -164,8 +164,8 @@ export interface paths {
          *     `macs`, `tag` for `tags`); `name` or `macs` is needed. Imported:
          *     `name`, `macs`, `ip` (new devices only), `type`, `location` (by name,
          *     created if missing), `connected_to` (by device name, including devices
-         *     the file adds), `connected_port`, `tags`, `comments`, `static_ip`,
-         *     `watched` and `known`. Lists are split on `;` or `,`; booleans are
+         *     the file adds), `connected_port`, `tags`, `comments`, `web_url`,
+         *     `static_ip`, `watched` and `known`. Lists are split on `;` or `,`; booleans are
          *     `true`/`false`, `yes`/`no` or `1`/`0`.
          *
          *     A row matches the device that has its MACs, or else adds one; a row
@@ -1147,6 +1147,12 @@ export interface components {
              */
             tags?: string[];
             watched?: boolean;
+            /**
+             * @description The device's own web UI, shown as a link. `http://` is added if no
+             *     scheme is given; only `http` and `https` are accepted.
+             * @example https://nas.lan:5001/
+             */
+            web_url?: string | null;
         };
         /** @description A token that was just created, with its secret. */
         CreatedApiToken: components["schemas"]["ApiToken"] & {
@@ -1271,6 +1277,8 @@ export interface components {
             vendor?: string | null;
             /** @description Watched devices get up/down alerts. */
             watched: boolean;
+            /** @description The device's own web UI, an `http` or `https` URL set by the user. */
+            web_url?: string | null;
         };
         /** @description Something that happened to a device. */
         DeviceEvent: {
@@ -2261,6 +2269,13 @@ export interface components {
              */
             tags?: string[] | null;
             watched?: boolean | null;
+            /**
+             * @description The device's own web UI, shown as a link; `null` or `""` clears it.
+             *     `http://` is added if no scheme is given; only `http` and `https`
+             *     are accepted.
+             * @example https://nas.lan:5001/
+             */
+            web_url?: string | null;
         };
         /** @description Changes to the settings; omitted fields are left as they are. */
         UpdateSettings: {

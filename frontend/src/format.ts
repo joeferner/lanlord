@@ -83,3 +83,8 @@ export const flappingHint =
 
 export const randomMacHint =
   "Random/private MAC: phones and laptops change it for privacy, so this device may show up again as a new one.";
+
+/** `nas.lan:5001/admin` for `https://nas.lan:5001/admin/`: the URL without its scheme and trailing slash. */
+export function shortUrl(url: string): string {
+  return url.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+}

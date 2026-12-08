@@ -237,7 +237,7 @@ async fn export_devices_csv(
     ))
 }
 
-const CSV_HEADER: [&str; 17] = [
+const CSV_HEADER: [&str; 18] = [
     "name",
     "macs",
     "ip",
@@ -249,6 +249,7 @@ const CSV_HEADER: [&str; 17] = [
     "connected_port",
     "tags",
     "comments",
+    "web_url",
     "static_ip",
     "watched",
     "known",
@@ -289,6 +290,7 @@ fn devices_csv(devices: &[Device]) -> Result<Vec<u8>, csv::Error> {
             text(d.connected_port.as_deref()),
             text(Some(&d.tags.join("; "))),
             text(d.comments.as_deref()),
+            text(d.web_url.as_deref()),
             d.static_ip.to_string(),
             d.watched.to_string(),
             d.known.to_string(),
@@ -595,6 +597,10 @@ pub struct CreateDevice {
     #[schema(example = "3")]
     connected_port: Option<String>,
     comments: Option<String>,
+    /// The device's own web UI, shown as a link. `http://` is added if no
+    /// scheme is given; only `http` and `https` are accepted.
+    #[schema(example = "https://nas.lan:5001/")]
+    web_url: Option<String>,
     /// The address is reserved for this device. `true` marks it as set by
     /// you; `false` (the default) leaves it to the router integration.
     #[serde(default)]
@@ -683,6 +689,7 @@ async fn create_device(
     }
     let name = clean(req.name);
     let tags = validate_tags(req.tags)?;
+    let web_url = check_web_url(req.web_url)?;
     check_grace(req.alert_grace_minutes)?;
     let device = db
         .create_device(NewDevice {
@@ -693,6 +700,7 @@ async fn create_device(
             connected_port,
             connected_source: req.connected_to_id.map(|_| "user".into()),
             comments: clean(req.comments),
+            web_url,
             macs,
             ip,
             static_ip: req.static_ip,
@@ -743,6 +751,12 @@ pub struct UpdateDevice {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     comments: Option<Option<String>>,
+    /// The device's own web UI, shown as a link; `null` or `""` clears it.
+    /// `http://` is added if no scheme is given; only `http` and `https`
+    /// are accepted.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>, example = "https://nas.lan:5001/")]
+    web_url: Option<Option<String>>,
     /// Setting it marks it as user-set, so the router integration never
     /// changes it. `null` hands it back to the router (DHCP reservations),
     /// which sets it at its next poll.
@@ -832,6 +846,9 @@ async fn update_device(
     }
     if let Some(comments) = req.comments {
         changes.comments = clean(comments);
+    }
+    if let Some(url) = req.web_url {
+        changes.web_url = check_web_url(url)?;
     }
     if let Some(v) = req.static_ip {
         changes.static_ip = v.unwrap_or(false);
@@ -1034,6 +1051,33 @@ const NO_PORT_WITHOUT_LINK: &str = "set connected_to_id to give a port";
 const MAX_PORT_LEN: usize = 50;
 /// How far up the chain of links a loop is looked for.
 const MAX_LINK_DEPTH: usize = 32;
+
+const MAX_WEB_URL_LEN: usize = 2048;
+
+/// A device's web UI link: trimmed, `http://` added when there is no
+/// scheme, and only `http` or `https`, so the link can never run script
+/// (`javascript:`) when clicked. Empty clears it.
+pub(super) fn check_web_url(url: Option<String>) -> ApiResult<Option<String>> {
+    let Some(url) = clean(url) else {
+        return Ok(None);
+    };
+    if url.chars().count() > MAX_WEB_URL_LEN {
+        return Err(ApiError::BadRequest(format!(
+            "web_url is longer than {MAX_WEB_URL_LEN} characters"
+        )));
+    }
+    let url = if url.contains("://") {
+        url
+    } else {
+        format!("http://{url}")
+    };
+    match url::Url::parse(&url) {
+        Ok(u) if matches!(u.scheme(), "http" | "https") && u.host().is_some() => Ok(Some(url)),
+        _ => Err(ApiError::BadRequest(format!(
+            "web_url is not an http or https URL: {url}"
+        ))),
+    }
+}
 
 pub(super) fn check_port(port: Option<String>) -> ApiResult<Option<String>> {
     let port = clean(port);

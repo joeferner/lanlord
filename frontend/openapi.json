@@ -677,7 +677,7 @@
           "devices"
         ],
         "summary": "Import devices from CSV",
-        "description": "Takes a CSV file with a header row, in the format of `GET /devices.csv`.\nColumns are found by name (any order, case ignored; `mac` works for\n`macs`, `tag` for `tags`); `name` or `macs` is needed. Imported:\n`name`, `macs`, `ip` (new devices only), `type`, `location` (by name,\ncreated if missing), `connected_to` (by device name, including devices\nthe file adds), `connected_port`, `tags`, `comments`, `static_ip`,\n`watched` and `known`. Lists are split on `;` or `,`; booleans are\n`true`/`false`, `yes`/`no` or `1`/`0`.\n\nA row matches the device that has its MACs, or else adds one; a row\nwithout a MAC matches a device without one by name. MACs the matched\ndevice does not have are not added (merge devices for that). An empty\ncell leaves the field as it is; tags replace the device's tags.\n\nWithout `apply=true` nothing is written and the answer is a preview.\nWhen applied, rows with errors are skipped and the others imported.",
+        "description": "Takes a CSV file with a header row, in the format of `GET /devices.csv`.\nColumns are found by name (any order, case ignored; `mac` works for\n`macs`, `tag` for `tags`); `name` or `macs` is needed. Imported:\n`name`, `macs`, `ip` (new devices only), `type`, `location` (by name,\ncreated if missing), `connected_to` (by device name, including devices\nthe file adds), `connected_port`, `tags`, `comments`, `web_url`,\n`static_ip`, `watched` and `known`. Lists are split on `;` or `,`; booleans are\n`true`/`false`, `yes`/`no` or `1`/`0`.\n\nA row matches the device that has its MACs, or else adds one; a row\nwithout a MAC matches a device without one by name. MACs the matched\ndevice does not have are not added (merge devices for that). An empty\ncell leaves the field as it is; tags replace the device's tags.\n\nWithout `apply=true` nothing is written and the answer is a preview.\nWhen applied, rows with errors are skipped and the others imported.",
         "operationId": "import_devices",
         "parameters": [
           {
@@ -2898,6 +2898,14 @@
           },
           "watched": {
             "type": "boolean"
+          },
+          "web_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's own web UI, shown as a link. `http://` is added if no\nscheme is given; only `http` and `https` are accepted.",
+            "example": "https://nas.lan:5001/"
           }
         },
         "additionalProperties": false
@@ -3174,6 +3182,13 @@
           "watched": {
             "type": "boolean",
             "description": "Watched devices get up/down alerts."
+          },
+          "web_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's own web UI, an `http` or `https` URL set by the user."
           }
         }
       },
@@ -5228,6 +5243,14 @@
               "boolean",
               "null"
             ]
+          },
+          "web_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The device's own web UI, shown as a link; `null` or `\"\"` clears it.\n`http://` is added if no scheme is given; only `http` and `https`\nare accepted.",
+            "example": "https://nas.lan:5001/"
           }
         },
         "additionalProperties": false

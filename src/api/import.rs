@@ -17,7 +17,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::{
     AppState, ErrorBody,
-    devices::{NO_MAC_WATCH, check_connection, check_port, enrich, validate_tags},
+    devices::{NO_MAC_WATCH, check_connection, check_port, check_web_url, enrich, validate_tags},
     error::{ApiError, ApiResult, Json, Query},
 };
 use crate::{
@@ -109,8 +109,8 @@ pub struct FieldChange {
 /// `macs`, `tag` for `tags`); `name` or `macs` is needed. Imported:
 /// `name`, `macs`, `ip` (new devices only), `type`, `location` (by name,
 /// created if missing), `connected_to` (by device name, including devices
-/// the file adds), `connected_port`, `tags`, `comments`, `static_ip`,
-/// `watched` and `known`. Lists are split on `;` or `,`; booleans are
+/// the file adds), `connected_port`, `tags`, `comments`, `web_url`,
+/// `static_ip`, `watched` and `known`. Lists are split on `;` or `,`; booleans are
 /// `true`/`false`, `yes`/`no` or `1`/`0`.
 ///
 /// A row matches the device that has its MACs, or else adds one; a row
@@ -168,6 +168,7 @@ enum Col {
     ConnectedPort,
     Tags,
     Comments,
+    WebUrl,
     StaticIp,
     Watched,
     Known,
@@ -184,6 +185,7 @@ fn column(header: &str) -> Option<Col> {
         "connected_port" => Col::ConnectedPort,
         "tags" | "tag" => Col::Tags,
         "comments" => Col::Comments,
+        "web_url" => Col::WebUrl,
         "static_ip" => Col::StaticIp,
         "watched" => Col::Watched,
         "known" => Col::Known,
@@ -221,6 +223,7 @@ struct Edit {
     location: Option<LocationRef>,
     tags: Option<Vec<String>>,
     comments: Option<String>,
+    web_url: Option<String>,
     static_ip: Option<bool>,
     watched: Option<bool>,
     known: Option<bool>,
@@ -579,6 +582,17 @@ fn plan_row(
         );
         edit.comments = Some(c.into());
     }
+    if let Some(u) = cell(Col::WebUrl)
+        && let Some(u) = check_web_url(Some(u.into())).map_err(|e| e.to_string())?
+        && current.is_none_or(|d| d.web_url.as_deref() != Some(&u))
+    {
+        change(
+            "web_url",
+            current.and_then(|d| d.web_url.clone()),
+            Some(u.clone()),
+        );
+        edit.web_url = Some(u);
+    }
     for (col, field) in [
         (Col::StaticIp, "static_ip"),
         (Col::Watched, "watched"),
@@ -749,6 +763,7 @@ async fn apply(db: &Db, plan: &mut Plan) -> ApiResult<()> {
                     connected_port: None,
                     connected_source: None,
                     comments: e.comments.clone(),
+                    web_url: e.web_url.clone(),
                     macs: p.row.macs.clone(),
                     tags: e.tags.clone().unwrap_or_default(),
                     ip: e.ip.clone(),
@@ -777,6 +792,9 @@ async fn apply(db: &Db, plan: &mut Plan) -> ApiResult<()> {
                 }
                 if let Some(v) = &e.comments {
                     c.comments = Some(v.clone());
+                }
+                if let Some(v) = &e.web_url {
+                    c.web_url = Some(v.clone());
                 }
                 if let Some(v) = e.static_ip {
                     c.static_ip = v;
