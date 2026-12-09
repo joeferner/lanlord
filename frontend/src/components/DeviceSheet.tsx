@@ -6,6 +6,7 @@ import {
   useConnectedDevices,
   useCreateDevice,
   useDeleteDevice,
+  useDeviceAlertChannels,
   useMqttStatus,
   useScanStatus,
   useSettings,
@@ -92,6 +93,8 @@ function DeviceForm({
   // Empty: the global grace period.
   const [grace, setGrace] = useState(device?.alert_grace_minutes != null ? String(device.alert_grace_minutes) : "");
   const { data: settings } = useSettings();
+  // Where its down/up alerts go, as saved (the sheet is for admins, who may list channels).
+  const { data: alertChannels } = useDeviceAlertChannels(device && device.watched ? device.id : null);
   // Devices added by hand are known; the API defaults to that too.
   const [known, setKnown] = useState(device?.known ?? true);
   const [tags, setTags] = useState<string[]>(device?.tags ?? []);
@@ -377,6 +380,16 @@ function DeviceForm({
                 placeholder={settings ? `Default (${settings.alert_down_grace_minutes})` : "Default"}
               />
               <p className="text-xs text-muted-foreground">Leave empty to use the default from Alerts.</p>
+              {alertChannels &&
+                (alertChannels.length ? (
+                  <p className="text-xs text-muted-foreground" data-testid="alert-channels">
+                    Down/up alerts go to: {alertChannels.map((c) => c.name).join(", ")}.
+                  </p>
+                ) : (
+                  <p className="text-xs text-destructive" data-testid="alert-channels">
+                    No channel gets this device's down/up alerts. Check the channels in Alerts.
+                  </p>
+                ))}
             </div>
           )}
         </div>

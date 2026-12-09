@@ -253,6 +253,27 @@ export interface paths {
         patch: operations["update_device"];
         trace?: never;
     };
+    "/api/v1/devices/{id}/alert-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Channels that get a device's down/up alerts
+         * @description The enabled channels that take watched devices' down/up alerts and whose
+         *     device list includes this device. Needs the admin role.
+         */
+        get: operations["device_channels"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/{id}/connected": {
         parameters: {
             query?: never;
@@ -1042,6 +1063,8 @@ export interface components {
             ca_cert?: string | null;
             /** Format: date-time */
             created_at: string;
+            /** @description Which devices it gets alerts about. */
+            devices: components["schemas"]["ChannelDevices"];
             /** @description Gets alerts about DHCP servers that are not trusted. */
             dhcp_servers: boolean;
             email?: components["schemas"]["EmailSettings"] | null;
@@ -1187,6 +1210,30 @@ export interface components {
             topics: components["schemas"]["Topic"][];
         };
         /**
+         * @description Which devices a channel gets alerts about. It applies to alerts about a
+         *     known device: watched devices going down or up, address changes and
+         *     opened ports. New-device and DHCP-server alerts are not filtered by it.
+         */
+        ChannelDevices: {
+            /**
+             * @description Devices matching one of these get no alerts here, even if `only`
+             *     lists them.
+             */
+            except: components["schemas"]["ScopeItem"][];
+            /**
+             * @description Only devices matching one of these; `null`: every device. An empty
+             *     list matches nothing (e.g. once every tag in it was deleted).
+             */
+            only?: components["schemas"]["ScopeItem"][] | null;
+        };
+        /** @description Which devices a channel gets alerts about; see `ChannelDevices`. */
+        ChannelDevicesInput: {
+            /** @description Devices matching one of these get no alerts here. */
+            except?: components["schemas"]["ScopeRef"][];
+            /** @description Only devices matching one of these; omit or `null` for every device. */
+            only?: components["schemas"]["ScopeRef"][] | null;
+        };
+        /**
          * @description Kinds of alert channels.
          * @enum {string}
          */
@@ -1220,6 +1267,8 @@ export interface components {
             body_template?: string | null;
             /** @description PEM certificate(s) of a CA to trust besides the system's. */
             ca_cert?: string | null;
+            /** @description Which devices it gets alerts about; omit for every device. */
+            devices?: components["schemas"]["ChannelDevicesInput"];
             dhcp_servers?: boolean;
             email?: components["schemas"]["EmailSettings"] | null;
             enabled?: boolean;
@@ -1456,6 +1505,14 @@ export interface components {
             watched: boolean;
             /** @description The device's own web UI, an `http` or `https` URL set by the user. */
             web_url?: string | null;
+        };
+        /** @description A channel that gets a device's alerts. */
+        DeviceChannel: {
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["ChannelKind"];
+            /** @example Phone */
+            name: string;
         };
         /** @description Something that happened to a device. */
         DeviceEvent: {
@@ -2186,6 +2243,28 @@ export interface components {
             /** Format: int32 */
             went_offline: number;
         };
+        /** @description A tag, location or device in a channel's device list. */
+        ScopeItem: {
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["ScopeKind"];
+            /**
+             * @description The tag's or location's name, or the device's name or IP.
+             * @example kids
+             */
+            name?: string | null;
+        };
+        /**
+         * @description What an entry in a channel's device list names.
+         * @enum {string}
+         */
+        ScopeKind: "tag" | "location" | "device";
+        /** @description A tag, location or device, by ID. */
+        ScopeRef: {
+            /** Format: int64 */
+            id: number;
+            kind: components["schemas"]["ScopeKind"];
+        };
         SeenName: {
             /** @example Sams-iPhone */
             name: string;
@@ -2438,7 +2517,8 @@ export interface components {
          * @description A free-form label for devices (e.g. "IoT", "family", "work").
          *
          *     Tags are created by assigning them to a device and disappear when no
-         *     device uses them any more. Names are unique ignoring case.
+         *     device uses them any more (unless an alert channel's device list names
+         *     them). Names are unique ignoring case.
          */
         Tag: {
             /** Format: date-time */
@@ -2487,6 +2567,7 @@ export interface components {
             body_template?: string | null;
             /** @description `null` or `""` removes it. */
             ca_cert?: string | null;
+            devices?: components["schemas"]["ChannelDevicesInput"] | null;
             dhcp_servers?: boolean | null;
             email?: components["schemas"]["EmailSettings"] | null;
             enabled?: boolean | null;
@@ -3316,6 +3397,36 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    device_channels: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Device ID */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceChannel"][];
                 };
             };
             404: {

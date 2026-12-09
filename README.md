@@ -853,6 +853,16 @@ When a probe (nmap) finds ports newly open on a device, channels that take "New 
 listing them, such as **NAS: new open port 8080/tcp (http-proxy)**. Closed ports are on the Events page but not alerted
 on. Ports are compared with the device's previous scan, so this needs nmap turned on and `probe_refresh_hours` above 0.
 
+A channel can take some devices' alerts and not others, for example the kids' devices to one ntfy topic and the
+servers to another. Under **Devices** in the channel's form, **Only these** limits it to the tags, locations and
+devices you list, and **Except** leaves out the ones you list there (that also works with **All devices**: everything
+but the IoT tag, say). This applies to down/up, IP-changed and open-port alerts. New-device and DHCP-server alerts are
+not filtered, because a new device has no tags or location yet. A summary about several devices is split, so each
+channel hears only about its own. A deleted tag, location or device drops off every list, and a tag stays in place
+while a list names it, even when no device has it any more. An **Only these** list left empty sends nothing rather
+than everything, and the channel list flags it. A watched device's edit panel says which channels get its down/up
+alerts, or warns when none do.
+
 Alerts about a device list what lanlord knows of it: MACs, vendor, type, model, OS, IP, location, what it is connected
 to (and the port) and comments, leaving out what is empty. With `public_url` set, tapping an alert opens lanlord: the
 device's page, or the device list or Events page for a summary. ntfy also shows an **Open in lanlord** button.

@@ -1,7 +1,16 @@
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Check, Pencil, Plus, Send, Trash2, X } from "lucide-react";
-import type { AlertChannel, ChannelKind, DhcpServer, Settings, SmtpSecurity } from "@/api/client";
+import type {
+  AlertChannel,
+  ChannelDevices,
+  ChannelKind,
+  DhcpServer,
+  ScopeItem,
+  ScopeRef,
+  Settings,
+  SmtpSecurity,
+} from "@/api/client";
 import {
   handled,
   useAlertChannels,
@@ -15,6 +24,7 @@ import {
   useUpdateSettings,
 } from "@/api/hooks";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
+import { DeviceScopeInput } from "@/components/DeviceScopeInput";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -23,6 +33,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { timeAgo } from "@/format";
 
 const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify", webhook: "Webhook", email: "Email" };
@@ -38,6 +49,17 @@ function recipients(text: string) {
     .map((a) => a.trim())
     .filter(Boolean);
 }
+
+/** A channel's device list in a line, e.g. "Only kids, Upstairs · except iot"; null for every device. */
+function devicesSummary(d: ChannelDevices) {
+  const names = (items: ScopeItem[]) => items.map((i) => i.name ?? `${i.kind} ${i.id}`).join(", ");
+  const parts = [];
+  if (d.only) parts.push(d.only.length ? `Only ${names(d.only)}` : "Only: nothing listed");
+  if (d.except.length) parts.push(`${d.only ? "except" : "All devices except"} ${names(d.except)}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
+const refs = (items: ScopeItem[]): ScopeRef[] => items.map(({ kind, id }) => ({ kind, id }));
 
 /** Placeholders of a webhook's body template (`PLACEHOLDERS` in `src/alerts/webhook.rs`). */
 const placeholders = ["event", "title", "message", "priority", "link", "time", "device_id", "name", "ip", "mac", "vendor"];
@@ -319,6 +341,15 @@ function ChannelRow({ channel: c, onEdit }: { channel: AlertChannel; onEdit?: ()
               .join(", ") ||
               "No alerts routed here"}
           </p>
+          {devicesSummary(c.devices) && (
+            <p
+              className={
+                c.devices.only?.length === 0 ? "text-xs text-destructive" : "truncate text-xs text-muted-foreground"
+              }
+            >
+              {devicesSummary(c.devices)}
+            </p>
+          )}
         </div>
         <Button
           variant="ghost"
@@ -377,6 +408,10 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const [dhcpServers, setDhcpServers] = useState(channel?.dhcp_servers ?? true);
   const [ipChanges, setIpChanges] = useState(channel?.ip_changes ?? true);
   const [openPorts, setOpenPorts] = useState(channel?.open_ports ?? true);
+  const [devicesMode, setDevicesMode] = useState<"all" | "only">(channel?.devices.only ? "only" : "all");
+  const [only, setOnly] = useState<ScopeRef[]>(() => refs(channel?.devices.only ?? []));
+  const [except, setExcept] = useState<ScopeRef[]>(() => refs(channel?.devices.except ?? []));
+  const knownScope = [...(channel?.devices.only ?? []), ...(channel?.devices.except ?? [])];
   const [headers, setHeaders] = useState<HeaderRow[]>(
     () => channel?.headers.map((name, key) => ({ key, name, value: "", stored: name })) ?? [],
   );
@@ -421,6 +456,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       dhcp_servers: dhcpServers,
       ip_changes: ipChanges,
       open_ports: openPorts,
+      devices: { only: devicesMode === "only" ? only : null, except },
     };
     if (channel) {
       // An empty token field keeps the stored token.
@@ -737,6 +773,54 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
         <CheckboxField checked={ipChanges} onChange={setIpChanges} label="Static IP devices changing address" />
         <CheckboxField checked={openPorts} onChange={setOpenPorts} label="New open ports (from probes)" />
         <CheckboxField checked={enabled} onChange={setEnabled} label="Enabled" />
+      </div>
+      <div className="space-y-2">
+        <Label>Devices</Label>
+        <ToggleGroup
+          variant="outline"
+          spacing={0}
+          value={[devicesMode]}
+          onValueChange={(v) => v[0] && setDevicesMode(v[0] as "all" | "only")}
+          aria-label="Which devices"
+        >
+          {(["all", "only"] as const).map((m) => (
+            <ToggleGroupItem
+              key={m}
+              value={m}
+              className="aria-pressed:bg-primary/10 aria-pressed:text-primary aria-pressed:hover:bg-primary/15"
+            >
+              {m === "all" ? "All devices" : "Only these"}
+            </ToggleGroupItem>
+          ))}
+        </ToggleGroup>
+        {devicesMode === "only" && (
+          <>
+            <DeviceScopeInput
+              id="channel-only"
+              aria-label="Only these devices"
+              value={only}
+              onChange={setOnly}
+              known={knownScope}
+              placeholder="Tags, locations or devices…"
+            />
+            {only.length === 0 && (
+              <p className="text-xs text-destructive">Nothing listed: this channel gets no alerts about devices.</p>
+            )}
+          </>
+        )}
+        <Field label="Except" htmlFor="channel-except">
+          <DeviceScopeInput
+            id="channel-except"
+            value={except}
+            onChange={setExcept}
+            known={knownScope}
+            placeholder="None"
+          />
+        </Field>
+        <p className="text-xs text-muted-foreground">
+          Applies to down/up, IP-change and open-port alerts. New-device and DHCP-server alerts are not filtered: a new
+          device has no tags or location yet.
+        </p>
       </div>
       {error && <p className="text-sm text-destructive">{error.message}</p>}
       {test.error && <p className="text-sm text-destructive">{test.error.message}</p>}

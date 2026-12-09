@@ -7,7 +7,8 @@ use super::{BeginWrite, Db, with_pool};
 /// A free-form label for devices (e.g. "IoT", "family", "work").
 ///
 /// Tags are created by assigning them to a device and disappear when no
-/// device uses them any more. Names are unique ignoring case.
+/// device uses them any more (unless an alert channel's device list names
+/// them). Names are unique ignoring case.
 #[derive(Debug, Clone, Serialize, ToSchema, sqlx::FromRow)]
 pub struct Tag {
     pub id: i64,
@@ -30,7 +31,7 @@ macro_rules! select_tags {
 
 /// Replaces the tags of device `$id` with `$names` inside transaction `$tx`,
 /// creating missing tags (an existing tag's spelling wins over `$names`) and
-/// deleting tags no device uses any more.
+/// deleting tags no device or alert channel uses any more.
 ///
 /// A macro rather than a function so it works with either backend's
 /// transaction type inside `with_pool!`.
@@ -71,7 +72,8 @@ macro_rules! set_device_tags {
 macro_rules! prune_unused_tags {
     ($tx:expr) => {
         sqlx::query(
-            "DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM device_tags dt WHERE dt.tag_id = tags.id)",
+            "DELETE FROM tags WHERE NOT EXISTS (SELECT 1 FROM device_tags dt WHERE dt.tag_id = tags.id) \
+             AND NOT EXISTS (SELECT 1 FROM alert_channel_scope s WHERE s.tag_id = tags.id)",
         )
         .execute(&mut *$tx)
         .await?;

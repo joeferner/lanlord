@@ -1,8 +1,12 @@
 //! Alert channels and the alert state of watched devices.
 
-use chrono::{DateTime, Utc};
+use std::collections::HashMap;
 
-use super::{Db, with_pool};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+use super::{BeginWrite, Db, Device, with_pool};
 use crate::alerts::{ChannelHeader, EmailSettings};
 
 /// An alert channel as stored, including its secret token.
@@ -33,8 +37,63 @@ pub struct AlertChannelRow {
     pub dhcp_servers: bool,
     pub ip_changes: bool,
     pub open_ports: bool,
+    /// `true`: only devices that `scope` includes get alerts here; `false`:
+    /// every device. Devices it excludes get none either way.
+    pub devices_only: bool,
+    /// The channel's device list (loaded separately).
+    #[sqlx(skip)]
+    pub scope: Vec<ScopeEntry>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// What an entry in a channel's device list names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ScopeKind {
+    /// Devices with this tag.
+    Tag,
+    /// Devices in this location.
+    Location,
+    /// This device.
+    Device,
+}
+
+/// A tag, location or device in a channel's device list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopeEntry {
+    pub kind: ScopeKind,
+    pub id: i64,
+    /// `true`: devices it matches get no alerts from the channel.
+    pub exclude: bool,
+    /// The tag's or location's name, or the device's name or IP (when
+    /// loaded; `None` when stored or if the device has neither).
+    pub name: Option<String>,
+}
+
+impl ScopeEntry {
+    fn matches(&self, d: &Device) -> bool {
+        match self.kind {
+            ScopeKind::Device => d.id == self.id,
+            ScopeKind::Location => d.location_id == Some(self.id),
+            // Devices carry their tags by name; names are unique ignoring case.
+            ScopeKind::Tag => self
+                .name
+                .as_deref()
+                .is_some_and(|n| d.tags.iter().any(|t| t.eq_ignore_ascii_case(n))),
+        }
+    }
+}
+
+impl AlertChannelRow {
+    /// Whether alerts about `d` go to this channel (by its device list only;
+    /// the caller checks `enabled` and the alert type).
+    pub fn takes_device(&self, d: &Device) -> bool {
+        if self.scope.iter().any(|e| e.exclude && e.matches(d)) {
+            return false;
+        }
+        !self.devices_only || self.scope.iter().any(|e| !e.exclude && e.matches(d))
+    }
 }
 
 /// The fields of a channel that can be set.
@@ -58,6 +117,9 @@ pub struct AlertChannelFields {
     pub dhcp_servers: bool,
     pub ip_changes: bool,
     pub open_ports: bool,
+    pub devices_only: bool,
+    /// The device list; names are ignored.
+    pub scope: Vec<ScopeEntry>,
 }
 
 /// A channel's extra headers as stored (a JSON array; NULL when empty).
@@ -118,6 +180,8 @@ impl From<&AlertChannelRow> for AlertChannelFields {
             dhcp_servers: c.dhcp_servers,
             ip_changes: c.ip_changes,
             open_ports: c.open_ports,
+            devices_only: c.devices_only,
+            scope: c.scope.clone(),
         }
     }
 }
@@ -141,26 +205,116 @@ macro_rules! select_channels {
         concat!(
             "SELECT id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
              dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-             ca_cert, body_template, email FROM alert_channels ",
+             ca_cert, body_template, email, devices_only FROM alert_channels ",
             $rest
         )
     };
 }
 
+/// Writes channel `$id`'s device list inside transaction `$tx`, replacing
+/// what is there. A macro so it works with either backend's transaction.
+macro_rules! set_scope {
+    ($tx:expr, $id:expr, $scope:expr) => {{
+        sqlx::query("DELETE FROM alert_channel_scope WHERE channel_id = $1")
+            .bind($id)
+            .execute(&mut *$tx)
+            .await?;
+        for e in $scope {
+            let id_of = |k| (e.kind == k).then_some(e.id);
+            sqlx::query(
+                "INSERT INTO alert_channel_scope (channel_id, exclude, tag_id, location_id, device_id) \
+                 VALUES ($1, $2, $3, $4, $5)",
+            )
+            .bind($id)
+            .bind(e.exclude)
+            .bind(id_of(ScopeKind::Tag))
+            .bind(id_of(ScopeKind::Location))
+            .bind(id_of(ScopeKind::Device))
+            .execute(&mut *$tx)
+            .await?;
+        }
+    }};
+}
+
+/// A stored row of a device list, with what it names.
+#[derive(sqlx::FromRow)]
+struct ScopeRow {
+    channel_id: i64,
+    exclude: bool,
+    tag_id: Option<i64>,
+    location_id: Option<i64>,
+    device_id: Option<i64>,
+    name: Option<String>,
+}
+
+impl ScopeRow {
+    fn entry(self) -> Option<ScopeEntry> {
+        let (kind, id) = match (self.tag_id, self.location_id, self.device_id) {
+            (Some(id), None, None) => (ScopeKind::Tag, id),
+            (None, Some(id), None) => (ScopeKind::Location, id),
+            (None, None, Some(id)) => (ScopeKind::Device, id),
+            _ => return None, // the CHECK constraint rules this out
+        };
+        Some(ScopeEntry {
+            kind,
+            id,
+            exclude: self.exclude,
+            name: self.name,
+        })
+    }
+}
+
 impl Db {
     pub async fn list_alert_channels(&self) -> sqlx::Result<Vec<AlertChannelRow>> {
-        with_pool!(self, p => {
-            sqlx::query_as(select_channels!("ORDER BY id")).fetch_all(p).await
-        })
+        let mut rows: Vec<AlertChannelRow> = with_pool!(self, p => {
+            sqlx::query_as(select_channels!("ORDER BY id")).fetch_all(p).await?
+        });
+        self.load_scopes(&mut rows).await?;
+        Ok(rows)
     }
 
     pub async fn get_alert_channel(&self, id: i64) -> sqlx::Result<Option<AlertChannelRow>> {
-        with_pool!(self, p => {
+        let row: Option<AlertChannelRow> = with_pool!(self, p => {
             sqlx::query_as(select_channels!("WHERE id = $1"))
                 .bind(id)
                 .fetch_optional(p)
-                .await
-        })
+                .await?
+        });
+        let mut rows: Vec<_> = row.into_iter().collect();
+        self.load_scopes(&mut rows).await?;
+        Ok(rows.pop())
+    }
+
+    /// Fills in the device lists of these channels.
+    async fn load_scopes(&self, rows: &mut [AlertChannelRow]) -> sqlx::Result<()> {
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let scope: Vec<ScopeRow> = with_pool!(self, p => {
+            sqlx::query_as(
+                "SELECT s.channel_id, s.exclude, s.tag_id, s.location_id, s.device_id, \
+                 COALESCE(t.name, l.name, d.name, d.ip) AS name \
+                 FROM alert_channel_scope s \
+                 LEFT JOIN tags t ON t.id = s.tag_id \
+                 LEFT JOIN locations l ON l.id = s.location_id \
+                 LEFT JOIN devices d ON d.id = s.device_id \
+                 ORDER BY s.channel_id, s.exclude, s.tag_id IS NULL, s.location_id IS NULL, \
+                 LOWER(COALESCE(t.name, l.name, d.name, d.ip, ''))",
+            )
+            .fetch_all(p)
+            .await?
+        });
+        let mut by_channel: HashMap<i64, Vec<ScopeEntry>> = HashMap::new();
+        for r in scope {
+            let channel = r.channel_id;
+            if let Some(e) = r.entry() {
+                by_channel.entry(channel).or_default().push(e);
+            }
+        }
+        for row in rows {
+            row.scope = by_channel.remove(&row.id).unwrap_or_default();
+        }
+        Ok(())
     }
 
     pub async fn create_alert_channel(
@@ -168,16 +322,15 @@ impl Db {
         f: &AlertChannelFields,
     ) -> sqlx::Result<AlertChannelRow> {
         let now = Utc::now();
-        with_pool!(self, p => {
-            sqlx::query_as(
+        let id: i64 = with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            let id: i64 = sqlx::query_scalar(
                 "INSERT INTO alert_channels (name, kind, enabled, url, topic, token, new_devices, \
                  watched_devices, created_at, updated_at, dhcp_servers, ip_changes, open_ports, headers, \
-                 tls_verify, ca_cert, body_template, email) \
+                 tls_verify, ca_cert, body_template, email, devices_only) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17) \
-                 RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-                 dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-                 ca_cert, body_template, email",
+                 $17, $18) \
+                 RETURNING id",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -196,9 +349,16 @@ impl Db {
             .bind(&f.ca_cert)
             .bind(&f.body_template)
             .bind(email_json(&f.email))
-            .fetch_one(p)
-            .await
-        })
+            .bind(f.devices_only)
+            .fetch_one(&mut *tx)
+            .await?;
+            set_scope!(tx, id, &f.scope);
+            tx.commit().await?;
+            id
+        });
+        self.get_alert_channel(id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)
     }
 
     /// Returns `None` if the channel does not exist.
@@ -208,16 +368,14 @@ impl Db {
         f: &AlertChannelFields,
     ) -> sqlx::Result<Option<AlertChannelRow>> {
         let now = Utc::now();
-        with_pool!(self, p => {
-            sqlx::query_as(
+        let found = with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            let res = sqlx::query(
                 "UPDATE alert_channels SET name = $1, kind = $2, enabled = $3, url = $4, topic = $5, \
                  token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11, \
                  ip_changes = $12, open_ports = $13, headers = $14, tls_verify = $15, ca_cert = $16, \
-                 body_template = $17, email = $18 \
-                 WHERE id = $10 \
-                 RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
-                 dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-                 ca_cert, body_template, email",
+                 body_template = $17, email = $18, devices_only = $19 \
+                 WHERE id = $10",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -237,9 +395,19 @@ impl Db {
             .bind(&f.ca_cert)
             .bind(&f.body_template)
             .bind(email_json(&f.email))
-            .fetch_optional(p)
-            .await
-        })
+            .bind(f.devices_only)
+            .execute(&mut *tx)
+            .await?;
+            if res.rows_affected() > 0 {
+                set_scope!(tx, id, &f.scope);
+            }
+            tx.commit().await?;
+            res.rows_affected() > 0
+        });
+        if !found {
+            return Ok(None);
+        }
+        self.get_alert_channel(id).await
     }
 
     pub async fn delete_alert_channel(&self, id: i64) -> sqlx::Result<bool> {
