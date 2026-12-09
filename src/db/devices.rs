@@ -839,4 +839,240 @@ impl Db {
             Ok(res.rows_affected() > 0)
         })
     }
+
+    /// Applies the same changes to many devices in one transaction. Devices
+    /// that do not exist are reported as missing; a change that does not
+    /// apply to a device (watching one without a MAC, more than `max_tags`
+    /// tags) is left out for that device and reported, the rest still apply.
+    pub async fn bulk_update_devices(
+        &self,
+        ids: &[i64],
+        c: &BulkDeviceChanges,
+        max_tags: usize,
+    ) -> sqlx::Result<BulkUpdated> {
+        let now = Utc::now();
+        let mut out = BulkUpdated::default();
+        with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            // Tags to add, created once; an existing tag's spelling wins.
+            let mut add_ids: Vec<i64> = Vec::new();
+            for name in &c.add_tags {
+                let existing: Option<i64> =
+                    sqlx::query_scalar("SELECT id FROM tags WHERE LOWER(name) = LOWER($1)")
+                        .bind(name)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                let id = match existing {
+                    Some(id) => id,
+                    None => {
+                        sqlx::query_scalar::<_, i64>(
+                            "INSERT INTO tags (name, created_at) VALUES ($1, $2) RETURNING id",
+                        )
+                        .bind(name)
+                        .bind(now)
+                        .fetch_one(&mut *tx)
+                        .await?
+                    }
+                };
+                add_ids.push(id);
+            }
+            for &id in ids {
+                let has_mac: Option<bool> = sqlx::query_scalar(
+                    "SELECT EXISTS (SELECT 1 FROM device_macs m WHERE m.device_id = d.id) \
+                     FROM devices d WHERE d.id = $1",
+                )
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                let Some(has_mac) = has_mac else {
+                    out.missing.push(id);
+                    continue;
+                };
+                if let Some(location_id) = c.location_id {
+                    sqlx::query("UPDATE devices SET location_id = $1 WHERE id = $2")
+                        .bind(location_id)
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                if let Some(known) = c.known {
+                    sqlx::query("UPDATE devices SET known = $1 WHERE id = $2")
+                        .bind(known)
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                if let Some(watched) = c.watched {
+                    if watched && !has_mac {
+                        out.no_mac.push(id);
+                    } else {
+                        // Unwatching forgets a sent down alert, as in `update_device`.
+                        sqlx::query(
+                            "UPDATE devices SET watched = $1, down_alerted = (down_alerted AND $1) \
+                             WHERE id = $2",
+                        )
+                        .bind(watched)
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                    }
+                }
+                if let Some(kind) = c.device_type {
+                    sqlx::query("UPDATE devices SET device_type = $1 WHERE id = $2")
+                        .bind(kind.map(DeviceType::as_str))
+                        .bind(id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
+                for name in &c.remove_tags {
+                    sqlx::query(
+                        "DELETE FROM device_tags WHERE device_id = $1 AND tag_id IN \
+                         (SELECT id FROM tags WHERE LOWER(name) = LOWER($2))",
+                    )
+                    .bind(id)
+                    .bind(name)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                if !add_ids.is_empty() {
+                    let current: Vec<i64> =
+                        sqlx::query_scalar("SELECT tag_id FROM device_tags WHERE device_id = $1")
+                            .bind(id)
+                            .fetch_all(&mut *tx)
+                            .await?;
+                    let new: Vec<i64> =
+                        add_ids.iter().copied().filter(|t| !current.contains(t)).collect();
+                    if current.len() + new.len() > max_tags {
+                        out.too_many_tags.push(id);
+                    } else {
+                        for tag_id in new {
+                            sqlx::query("INSERT INTO device_tags (device_id, tag_id) VALUES ($1, $2)")
+                                .bind(id)
+                                .bind(tag_id)
+                                .execute(&mut *tx)
+                                .await?;
+                        }
+                    }
+                }
+                sqlx::query("UPDATE devices SET updated_at = $1 WHERE id = $2")
+                    .bind(now)
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+                out.updated.push(id);
+            }
+            prune_unused_tags!(tx);
+            tx.commit().await?;
+        });
+        Ok(out)
+    }
+
+    /// Deletes many devices in one transaction. A device that others are
+    /// connected to is deleted only if those are deleted too; otherwise it
+    /// is kept and reported with the names of the devices connected to it.
+    pub async fn bulk_delete_devices(&self, ids: &[i64]) -> sqlx::Result<BulkDeleted> {
+        let mut out = BulkDeleted::default();
+        with_pool!(self, p => {
+            let mut tx = p.begin_write().await?;
+            // (id, the devices connected to it) for each device that exists.
+            let mut found: Vec<(i64, Vec<NamedId>)> = Vec::new();
+            for &id in ids {
+                if found.iter().any(|(f, _)| *f == id) {
+                    continue;
+                }
+                let exists: Option<i64> = sqlx::query_scalar("SELECT id FROM devices WHERE id = $1")
+                    .bind(id)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+                if exists.is_none() {
+                    out.missing.push(id);
+                    continue;
+                }
+                let children: Vec<NamedId> = sqlx::query_as(
+                    "SELECT id, name FROM devices WHERE connected_to_id = $1 ORDER BY LOWER(name), id",
+                )
+                .bind(id)
+                .fetch_all(&mut *tx)
+                .await?;
+                found.push((id, children));
+            }
+            // Keep a device while anything connected to it stays, until nothing changes:
+            // keeping one can keep the device it is connected to.
+            let mut delete: Vec<i64> = found.iter().map(|(id, _)| *id).collect();
+            loop {
+                let keep: Vec<i64> = found
+                    .iter()
+                    .filter(|(id, children)| {
+                        delete.contains(id) && children.iter().all(|(c, _)| delete.contains(c))
+                    })
+                    .map(|(id, _)| *id)
+                    .collect();
+                if keep.len() == delete.len() {
+                    break;
+                }
+                delete = keep;
+            }
+            for (id, children) in &found {
+                if !delete.contains(id) {
+                    let staying = children
+                        .iter()
+                        .filter(|(c, _)| !delete.contains(c))
+                        .map(|(c, name)| name.clone().unwrap_or_else(|| format!("device {c}")))
+                        .collect();
+                    out.has_connected.push((*id, staying));
+                }
+            }
+            // Unlink first: the devices deleted together may point at each other.
+            for &id in &delete {
+                sqlx::query("UPDATE devices SET connected_to_id = NULL WHERE id = $1")
+                    .bind(id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            for &id in &delete {
+                sqlx::query("DELETE FROM device_macs WHERE device_id = $1").bind(id).execute(&mut *tx).await?;
+                sqlx::query("DELETE FROM devices WHERE id = $1").bind(id).execute(&mut *tx).await?;
+            }
+            prune_unused_tags!(tx);
+            tx.commit().await?;
+            out.deleted = delete;
+        });
+        Ok(out)
+    }
+}
+
+/// A device's id and its name, if it has one.
+type NamedId = (i64, Option<String>);
+
+/// Changes for [`Db::bulk_update_devices`]. `None` leaves a field as it is.
+#[derive(Debug, Default)]
+pub struct BulkDeviceChanges {
+    pub location_id: Option<Option<i64>>,
+    pub known: Option<bool>,
+    pub watched: Option<bool>,
+    pub device_type: Option<Option<DeviceType>>,
+    /// Tag names added to each device; missing tags are created.
+    pub add_tags: Vec<String>,
+    /// Tag names removed from each device, ignoring case.
+    pub remove_tags: Vec<String>,
+}
+
+/// What [`Db::bulk_update_devices`] did.
+#[derive(Debug, Default)]
+pub struct BulkUpdated {
+    pub updated: Vec<i64>,
+    pub missing: Vec<i64>,
+    /// Not watched: the device has no MAC address.
+    pub no_mac: Vec<i64>,
+    /// Tags not added: the device would have too many.
+    pub too_many_tags: Vec<i64>,
+}
+
+/// What [`Db::bulk_delete_devices`] did.
+#[derive(Debug, Default)]
+pub struct BulkDeleted {
+    pub deleted: Vec<i64>,
+    pub missing: Vec<i64>,
+    /// Kept: these devices stay connected to it; (id, their names).
+    pub has_connected: Vec<(i64, Vec<String>)>,
 }

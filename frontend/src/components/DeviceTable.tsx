@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { Activity, ArrowDown, ArrowUp, CircleHelp, CornerDownRight, EthernetPort, Eye, Merge, Pin, Shuffle, Wifi } from "lucide-react";
 import type { Device } from "@/api/client";
@@ -12,6 +12,7 @@ import { useNow } from "@/hooks/useNow";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type SortKey = "status" | "name" | "ip" | "where" | "last_seen";
@@ -164,12 +165,24 @@ export function DeviceTable({
   selectedId,
   onSelect,
   suggested,
+  selection = null,
+  onSelectionChange,
 }: {
   devices: Device[];
   /** Devices with a merge suggestion: maybe another device under a new MAC. */
   suggested?: ReadonlySet<number>;
   selectedId: number | null;
   onSelect: (d: Device) => void;
+  /**
+   * The ticked devices while selecting several, or `null` when not: then
+   * there are no checkboxes and a click opens the device.
+   */
+  selection?: ReadonlySet<number> | null;
+  /**
+   * Called with the new ticked set. Without it devices cannot be selected.
+   * Ctrl/Cmd- or Shift-click calls it while `selection` is `null`, to start selecting.
+   */
+  onSelectionChange?: (ids: Set<number>) => void;
 }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: "ip", desc: false });
   // Ticks so "New" turns into the question mark without a reload.
@@ -225,16 +238,55 @@ export function DeviceTable({
     </TableHead>
   );
 
+  // Where a Shift-click range starts: the last device ticked or unticked.
+  const anchor = useRef<number | null>(null);
+  const selecting = selection !== null;
+  const toggle = (d: Device, range: boolean) => {
+    if (!onSelectionChange) return;
+    const next = new Set(selection ?? []);
+    const from = anchor.current === null ? -1 : rows.findIndex((r) => r.id === anchor.current);
+    if (range && from >= 0) {
+      const to = rows.findIndex((r) => r.id === d.id);
+      // The range takes the state of the device clicked last.
+      const on = !next.has(d.id);
+      for (const r of rows.slice(Math.min(from, to), Math.max(from, to) + 1)) {
+        if (on) next.add(r.id);
+        else next.delete(r.id);
+      }
+    } else if (next.has(d.id)) next.delete(d.id);
+    else next.add(d.id);
+    anchor.current = d.id;
+    onSelectionChange(next);
+  };
+  const allTicked = selecting && rows.length > 0 && rows.every((d) => selection.has(d.id));
+  const someTicked = selecting && !allTicked && rows.some((d) => selection.has(d.id));
+  const tickAll = () => onSelectionChange?.(allTicked ? new Set() : new Set(rows.map((d) => d.id)));
+
   const select = (d: Device) => ({
     tabIndex: 0,
-    onClick: () => onSelect(d),
+    onClick: (e: MouseEvent) => {
+      if (selecting) toggle(d, e.shiftKey);
+      else if (onSelectionChange && (e.ctrlKey || e.metaKey || e.shiftKey)) {
+        anchor.current = null;
+        toggle(d, false);
+      } else onSelect(d);
+    },
+    // Shift-click would also select the text in between.
+    onMouseDown: (e: MouseEvent) => {
+      if (e.shiftKey && onSelectionChange) e.preventDefault();
+    },
     onKeyDown: (e: KeyboardEvent) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        onSelect(d);
+        if (selecting) toggle(d, e.shiftKey);
+        else onSelect(d);
       }
     },
   });
+  // Shows the row's state; the row itself is what is clicked or pressed.
+  const tick = (d: Device) => (
+    <Checkbox checked={selection?.has(d.id) ?? false} tabIndex={-1} aria-hidden className="pointer-events-none" />
+  );
 
   if (compact) {
     return (
@@ -261,6 +313,15 @@ export function DeviceTable({
           >
             {sort.desc ? <ArrowUp /> : <ArrowDown />}
           </Button>
+          {selecting && (
+            <Checkbox
+              className="mr-1 ml-auto"
+              checked={allTicked}
+              indeterminate={someTicked}
+              onCheckedChange={tickAll}
+              aria-label={allTicked ? "Clear selection" : `Select all ${rows.length} devices`}
+            />
+          )}
         </div>
         <ul ref={body as RefObject<HTMLUListElement>} aria-label="Devices" className="divide-y">
           {padTop > 0 && <li aria-hidden="true" style={{ height: padTop }} />}
@@ -272,12 +333,13 @@ export function DeviceTable({
                 <div
                   role="button"
                   {...select(d)}
-                aria-selected={selectedId === d.id}
+                  aria-selected={selecting ? selection.has(d.id) : selectedId === d.id}
                   className={cn(
                     "flex cursor-pointer items-start gap-3 px-4 py-2.5 hover:bg-muted/50 focus-visible:bg-muted/50 focus-visible:outline-none",
-                    selectedId === d.id && "bg-primary/5",
+                    (selecting ? selection.has(d.id) : selectedId === d.id) && "bg-primary/5",
                   )}
                 >
+                  {selecting && <span className="mt-0.5 shrink-0">{tick(d)}</span>}
                   <span className="mt-1.5 w-2.5 shrink-0">
                     <StatusDot d={d} />
                   </span>
@@ -316,12 +378,23 @@ export function DeviceTable({
     );
   }
 
+  const columns = selecting ? 7 : 6;
   return (
     <div className="rounded-xl border bg-card shadow-xs">
       <Table>
         <TableHeader>
           <TableRow className="text-xs hover:bg-transparent">
-            {header("status", "", "w-10 pl-4")}
+            {selecting && (
+              <TableHead className="w-8 pl-4">
+                <Checkbox
+                  checked={allTicked}
+                  indeterminate={someTicked}
+                  onCheckedChange={tickAll}
+                  aria-label={allTicked ? "Clear selection" : `Select all ${rows.length} devices`}
+                />
+              </TableHead>
+            )}
+            {header("status", "", selecting ? "w-10" : "w-10 pl-4")}
             {header("name", "Device")}
             {header("ip", "Address")}
             {header("where", "Where")}
@@ -330,7 +403,7 @@ export function DeviceTable({
           </TableRow>
         </TableHeader>
         <TableBody ref={body as RefObject<HTMLTableSectionElement>}>
-          {padTop > 0 && <Spacer height={padTop} />}
+          {padTop > 0 && <Spacer height={padTop} columns={columns} />}
           {shown.map(({ d, index }) => {
             const vendor = d.vendor ?? d.manufacturer;
             const subtitle = [vendor ?? (d.random_mac ? "Random MAC" : null), d.model, d.comments].filter(Boolean).join(" · ");
@@ -340,12 +413,14 @@ export function DeviceTable({
                 data-index={index}
                 ref={virtual ? virtualizer.measureElement : undefined}
                 {...select(d)}
+                aria-selected={selecting ? selection.has(d.id) : undefined}
                 className={cn(
                   "group cursor-pointer focus-visible:bg-muted/50 focus-visible:outline-none",
-                  selectedId === d.id && "bg-primary/5 hover:bg-primary/10",
+                  (selecting ? selection.has(d.id) : selectedId === d.id) && "bg-primary/5 hover:bg-primary/10",
                 )}
               >
-                <TableCell className="pl-4">
+                {selecting && <TableCell className="pl-4">{tick(d)}</TableCell>}
+                <TableCell className={selecting ? undefined : "pl-4"}>
                   <StatusDot d={d} />
                 </TableCell>
 
@@ -436,7 +511,7 @@ export function DeviceTable({
               </TableRow>
             );
           })}
-          {padBottom > 0 && <Spacer height={padBottom} />}
+          {padBottom > 0 && <Spacer height={padBottom} columns={columns} />}
         </TableBody>
       </Table>
     </div>
@@ -444,10 +519,10 @@ export function DeviceTable({
 }
 
 /** Stands in for the rows above or below the rendered ones. */
-function Spacer({ height }: { height: number }) {
+function Spacer({ height, columns }: { height: number; columns: number }) {
   return (
     <tr aria-hidden="true" style={{ height }}>
-      <td colSpan={6} className="p-0" />
+      <td colSpan={columns} className="p-0" />
     </tr>
   );
 }

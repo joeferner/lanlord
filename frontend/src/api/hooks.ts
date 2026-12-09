@@ -12,6 +12,7 @@ import {
   type TestAlertChannel,
   type UpdateAlertChannel,
   type UpdateDevice,
+  type BulkUpdateDevices,
   type UpdateSettings,
 } from "./client";
 import { useLiveConnected, usePollInterval } from "./live";
@@ -357,6 +358,24 @@ export function useUpdateDevice() {
   return useMutation({
     mutationFn: ({ id, body }: { id: number; body: UpdateDevice }) =>
       unwrap(api.PATCH("/api/v1/devices/{id}", { params: { path: { id } }, body })),
+    onSuccess: invalidate,
+  });
+}
+
+/** Applies the same changes to many devices; resolves to what was done and skipped. */
+export function useBulkUpdateDevices() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (body: BulkUpdateDevices) => unwrap(api.POST("/api/v1/devices/bulk-update", { body })),
+    onSuccess: invalidate,
+  });
+}
+
+/** Deletes many devices; resolves to how many were deleted and which were kept. */
+export function useBulkDeleteDevices() {
+  const invalidate = useInvalidateAll();
+  return useMutation({
+    mutationFn: (ids: number[]) => unwrap(api.POST("/api/v1/devices/bulk-delete", { body: { ids } })),
     onSuccess: invalidate,
   });
 }

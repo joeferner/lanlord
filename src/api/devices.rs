@@ -21,8 +21,8 @@ use super::{
 use crate::{
     alerts::Alerter,
     db::{
-        Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice, ProbeResult, RouterDetails,
-        Settings, UpnpDevice,
+        BulkDeviceChanges, Db, Device, DeviceChanges, DhcpClient, MdnsDetails, NewDevice,
+        ProbeResult, RouterDetails, Settings, UpnpDevice,
     },
     device_type::DeviceType,
     mac,
@@ -40,6 +40,8 @@ pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
         .routes(routes!(list_devices, create_device))
         .routes(routes!(export_devices_csv))
+        .routes(routes!(bulk_update_devices))
+        .routes(routes!(bulk_delete_devices))
         .routes(routes!(get_device, update_device, delete_device))
         .routes(routes!(get_device_upnp))
         .routes(routes!(get_device_mdns))
@@ -922,6 +924,186 @@ async fn delete_device(State(db): State<Db>, Path(id): Path<i64>) -> ApiResult<S
     } else {
         Err(not_found(id))
     }
+}
+
+/// Most devices one bulk request may name.
+const MAX_BULK_IDS: usize = 5000;
+
+fn check_bulk_ids(ids: &[i64]) -> ApiResult<()> {
+    if ids.is_empty() {
+        return Err(ApiError::BadRequest("no devices given".into()));
+    }
+    if ids.len() > MAX_BULK_IDS {
+        return Err(ApiError::BadRequest(format!(
+            "at most {MAX_BULK_IDS} devices at once"
+        )));
+    }
+    Ok(())
+}
+
+/// The same changes for many devices. Omitted fields are left as they are;
+/// `null` clears a field.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkUpdateDevices {
+    /// The devices to change (at most 5000).
+    #[schema(example = json!([12, 15]))]
+    ids: Vec<i64>,
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<i64>)]
+    location_id: Option<Option<i64>>,
+    known: Option<bool>,
+    /// Devices without a MAC cannot be watched: they are skipped.
+    watched: Option<bool>,
+    /// Kind of device; `null` switches back to automatic detection.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<DeviceType>)]
+    device_type: Option<Option<DeviceType>>,
+    /// Tags added to each device, keeping its other tags; unknown tags are created.
+    #[serde(default)]
+    #[schema(example = json!(["IoT"]))]
+    add_tags: Vec<String>,
+    /// Tags removed from each device (ignoring case); tags no device uses
+    /// any more are deleted.
+    #[serde(default)]
+    remove_tags: Vec<String>,
+}
+
+/// A device a bulk request left out, or a change it left out for that device.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BulkSkipped {
+    id: i64,
+    #[schema(example = "no MAC address to watch")]
+    reason: String,
+}
+
+/// Result of a bulk update.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BulkUpdateResult {
+    /// Number of devices changed.
+    updated: usize,
+    /// Devices not found, and changes not made on a device (it is still
+    /// counted in `updated` if other changes were).
+    skipped: Vec<BulkSkipped>,
+}
+
+/// Result of a bulk delete.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct BulkDeleteResult {
+    /// Number of devices deleted.
+    deleted: usize,
+    /// Devices not found or kept.
+    skipped: Vec<BulkSkipped>,
+}
+
+/// Which devices to delete.
+#[derive(Debug, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BulkDeleteDevices {
+    /// The devices to delete (at most 5000).
+    #[schema(example = json!([12, 15]))]
+    ids: Vec<i64>,
+}
+
+/// Update many devices
+///
+/// Sets location, known, watched or type, and adds or removes tags, on
+/// every device given, in one go. Invalid input changes nothing; a device
+/// that does not exist, or a change that does not apply to one device, is
+/// listed in `skipped` and the rest still apply.
+#[utoipa::path(
+    post,
+    path = "/devices/bulk-update",
+    tag = "devices",
+    request_body = BulkUpdateDevices,
+    responses(
+        (status = 200, body = BulkUpdateResult),
+        (status = 400, body = ErrorBody),
+    ),
+)]
+async fn bulk_update_devices(
+    State(db): State<Db>,
+    Json(req): Json<BulkUpdateDevices>,
+) -> ApiResult<Json<BulkUpdateResult>> {
+    check_bulk_ids(&req.ids)?;
+    if let Some(Some(lid)) = req.location_id {
+        check_location(&db, lid).await?;
+    }
+    let changes = BulkDeviceChanges {
+        location_id: req.location_id,
+        known: req.known,
+        watched: req.watched,
+        device_type: req.device_type,
+        add_tags: validate_tags(req.add_tags)?,
+        remove_tags: validate_tags(req.remove_tags)?,
+    };
+    let mut ids = req.ids;
+    ids.sort_unstable();
+    ids.dedup();
+    let out = db.bulk_update_devices(&ids, &changes, MAX_TAGS).await?;
+    let mut skipped: Vec<BulkSkipped> = Vec::new();
+    let mut skip = |list: Vec<i64>, reason: &str| {
+        skipped.extend(list.into_iter().map(|id| BulkSkipped {
+            id,
+            reason: reason.into(),
+        }));
+    };
+    skip(out.missing, "not found");
+    skip(out.no_mac, NO_MAC_WATCH);
+    skip(
+        out.too_many_tags,
+        &format!("tags not added: more than {MAX_TAGS} tags"),
+    );
+    skipped.sort_by_key(|s| s.id);
+    Ok(Json(BulkUpdateResult {
+        updated: out.updated.len(),
+        skipped,
+    }))
+}
+
+/// Delete many devices
+///
+/// Removes the devices, their MACs and their history in one go. Devices
+/// still on the network show up again as new. A device that other devices
+/// are connected to is deleted only if they are deleted too; otherwise it
+/// is listed in `skipped`.
+#[utoipa::path(
+    post,
+    path = "/devices/bulk-delete",
+    tag = "devices",
+    request_body = BulkDeleteDevices,
+    responses(
+        (status = 200, body = BulkDeleteResult),
+        (status = 400, body = ErrorBody),
+    ),
+)]
+async fn bulk_delete_devices(
+    State(db): State<Db>,
+    Json(req): Json<BulkDeleteDevices>,
+) -> ApiResult<Json<BulkDeleteResult>> {
+    check_bulk_ids(&req.ids)?;
+    let out = db.bulk_delete_devices(&req.ids).await?;
+    let mut skipped: Vec<BulkSkipped> = out
+        .missing
+        .into_iter()
+        .map(|id| BulkSkipped {
+            id,
+            reason: "not found".into(),
+        })
+        .collect();
+    skipped.extend(
+        out.has_connected
+            .into_iter()
+            .map(|(id, names)| BulkSkipped {
+                id,
+                reason: format!("devices are connected to it: {}", names.join(", ")),
+            }),
+    );
+    skipped.sort_by_key(|s| s.id);
+    Ok(Json(BulkDeleteResult {
+        deleted: out.deleted.len(),
+        skipped,
+    }))
 }
 
 /// Which device to merge.

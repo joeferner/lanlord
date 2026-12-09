@@ -40,7 +40,7 @@ use sqlx::{
 pub use addresses::{AddressHolder, Reservation};
 pub use alerts::{AlertChannelFields, AlertChannelRow, StoredHeaders, WatchState};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
-pub use devices::{Device, DeviceChanges, NewDevice};
+pub use devices::{BulkDeleted, BulkDeviceChanges, BulkUpdated, Device, DeviceChanges, NewDevice};
 pub use dhcp::DhcpClient;
 pub use dhcp_servers::{DhcpServer, DhcpServerSeen};
 pub use events::{DeviceEvent, EventFilter, EventKind, PortOpened, StaticIpChange};
