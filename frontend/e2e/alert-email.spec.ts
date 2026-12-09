@@ -106,7 +106,9 @@ test("an email channel sends to every recipient", async ({ page }) => {
 
     // A bad address is refused, naming it.
     await dialog.getByLabel("To", { exact: true }).fill("me@lan.example; you@lan.example");
-    await dialog.getByRole("button", { name: "Save" }).click();
+    // The channel's form, not the alert rules' form above it.
+    const form = dialog.locator("form").filter({ has: page.getByLabel("SMTP server", { exact: true }) });
+    await form.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toContainText("is not an email address");
   } finally {
     server.close();
