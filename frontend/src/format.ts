@@ -32,7 +32,7 @@ export function ipSortKey(ip: string | null | undefined): number {
 }
 
 export function displayName(d: Device): string {
-  return d.name ?? d.ip ?? d.macs[0] ?? `Device ${d.id}`;
+  return d.name ?? d.ip ?? d.macs[0] ?? (d.zwave ? `Z-Wave node ${d.zwave.node_id}` : `Device ${d.id}`);
 }
 
 /** "Today", "Yesterday" or e.g. "Monday, Dec 1". */

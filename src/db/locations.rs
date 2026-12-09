@@ -73,7 +73,7 @@ impl Db {
         with_pool!(self, p => {
             let mut tx = p.begin_write().await?;
             // Explicit so that `updated_at` changes too (ON DELETE SET NULL would not).
-            sqlx::query("UPDATE devices SET location_id = NULL, updated_at = $1 WHERE location_id = $2")
+            sqlx::query("UPDATE devices SET location_id = NULL, location_source = NULL, updated_at = $1 WHERE location_id = $2")
                 .bind(Utc::now())
                 .bind(id)
                 .execute(&mut *tx)

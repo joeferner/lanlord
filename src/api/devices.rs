@@ -61,12 +61,22 @@ pub enum PresenceFilter {
     Offline,
 }
 
+/// Where a device is: on the IP network, or a Z-Wave node.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum NetworkFilter {
+    /// Not a Z-Wave node: found on the network, or added by hand.
+    Lan,
+    /// A Z-Wave node from Z-Wave JS UI.
+    Zwave,
+}
+
 #[derive(Debug, Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub struct DeviceQuery {
-    /// Only online or only offline devices. Devices without a MAC (added by
-    /// hand, e.g. an unmanaged switch) are never online or offline: they are
-    /// left out of both.
+    /// Only online or only offline devices. Devices without a MAC or Z-Wave
+    /// node (added by hand, e.g. an unmanaged switch) are never online or
+    /// offline: they are left out of both.
     #[param(inline)]
     status: Option<PresenceFilter>,
     /// Only devices in this location.
@@ -91,6 +101,9 @@ pub struct DeviceQuery {
     /// Only devices of this kind (`device_type`).
     #[param(inline)]
     device_type: Option<DeviceType>,
+    /// Only Z-Wave nodes (`zwave`) or only other devices (`lan`).
+    #[param(inline)]
+    network: Option<NetworkFilter>,
     /// Only devices whose name, IP, MAC, vendor, manufacturer, model,
     /// location, tags or comments contain this text (ignoring case). Part of
     /// a MAC matches in any notation: `AA-BB-CC`, `aabb.cc` or `aa:bb:cc`.
@@ -115,7 +128,7 @@ impl DeviceQuery {
         d.ignored == self.ignored.unwrap_or(false)
             && self
                 .status
-                .is_none_or(|s| !d.macs.is_empty() && d.online == (s == PresenceFilter::Online))
+                .is_none_or(|s| d.tracked() && d.online == (s == PresenceFilter::Online))
             && self.location_id.is_none_or(|l| d.location_id == Some(l))
             && self
                 .has_location
@@ -134,6 +147,9 @@ impl DeviceQuery {
                     .is_some_and(|dv| dv.to_lowercase() == v)
             })
             && self.device_type.is_none_or(|t| d.device_type == Some(t))
+            && self
+                .network
+                .is_none_or(|n| d.zwave.is_some() == (n == NetworkFilter::Zwave))
             && q.is_none_or(|q| {
                 [
                     &d.name,
@@ -810,7 +826,7 @@ async fn update_device(
 
     if let Some(name) = req.name {
         changes.name = clean(name);
-        if changes.name.is_none() && current.macs.is_empty() {
+        if changes.name.is_none() && !current.tracked() {
             return Err(ApiError::BadRequest(
                 "a device without a MAC address needs a name".into(),
             ));
@@ -857,7 +873,7 @@ async fn update_device(
         changes.static_ip_source = v.map(|_| "user".into());
     }
     if let Some(v) = req.watched {
-        if v && !current.watched && current.macs.is_empty() {
+        if v && !current.watched && !current.tracked() {
             return Err(ApiError::BadRequest(NO_MAC_WATCH.into()));
         }
         changes.watched = v;

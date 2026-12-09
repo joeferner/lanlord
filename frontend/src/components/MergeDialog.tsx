@@ -7,6 +7,7 @@ import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, 
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { displayName, timeAgo } from "@/format";
+import { isTracked } from "@/lib/device";
 
 /** Options listed at most: on a large network, typing narrows the rest down. */
 const MAX_OPTIONS = 50;
@@ -15,7 +16,7 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 /** What tells two devices apart in the list: presence and first MAC. */
 function hint(d: Device): string {
   const seen =
-    d.macs.length === 0 ? "no MAC" : d.online ? "online" : d.last_seen ? `last seen ${timeAgo(d.last_seen)}` : "never seen";
+    !isTracked(d) ? "no MAC" : d.online ? "online" : d.last_seen ? `last seen ${timeAgo(d.last_seen)}` : "never seen";
   return [seen, d.macs[0]].filter(Boolean).join(" · ");
 }
 

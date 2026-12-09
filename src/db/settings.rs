@@ -118,6 +118,16 @@ pub struct Settings {
     /// wins; they also name locally administered MACs (QEMU `52:54:00`,
     /// Docker `02:42`). Sorted by prefix.
     pub vendor_overrides: Vec<crate::oui::VendorOverride>,
+    /// Minutes between pings of Z-Wave nodes that are always or frequently
+    /// listening. Z-Wave JS only marks a node dead when talking to it
+    /// fails, so an unplugged switch nothing talks to would stay alive
+    /// without them. 0 turns pinging off. Only with the Z-Wave integration.
+    #[schema(example = 5, minimum = 0, maximum = 1440)]
+    pub zwave_ping_minutes: u32,
+    /// Minutes lanlord may be unable to reach Z-Wave JS UI before an
+    /// "integration down" alert. 0 sends none.
+    #[schema(example = 10, minimum = 0, maximum = 10080)]
+    pub zwave_connection_alert_minutes: u32,
 }
 
 impl Default for Settings {
@@ -145,6 +155,8 @@ impl Default for Settings {
             local_domains: Vec::new(),
             ignore_list: Vec::new(),
             vendor_overrides: Vec::new(),
+            zwave_ping_minutes: 5,
+            zwave_connection_alert_minutes: 10,
         }
     }
 }
@@ -216,6 +228,10 @@ impl Settings {
     pub const FLAPPING_WINDOW_RANGE: std::ops::RangeInclusive<u32> = 1..=168;
     /// Up to a week.
     pub const ROUTER_PRESENCE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
+    /// Up to a day.
+    pub const ZWAVE_PING_RANGE: std::ops::RangeInclusive<u32> = 0..=1440;
+    /// Up to a week.
+    pub const ZWAVE_CONNECTION_ALERT_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
     /// Up to a week; also the range of the per-device override.
     pub const GRACE_RANGE: std::ops::RangeInclusive<u32> = 0..=10_080;
 
@@ -281,6 +297,16 @@ impl Settings {
             "probe_refresh_hours",
             self.probe_refresh_hours,
             &Self::PROBE_REFRESH_RANGE,
+        )?;
+        check(
+            "zwave_ping_minutes",
+            self.zwave_ping_minutes,
+            &Self::ZWAVE_PING_RANGE,
+        )?;
+        check(
+            "zwave_connection_alert_minutes",
+            self.zwave_connection_alert_minutes,
+            &Self::ZWAVE_CONNECTION_ALERT_RANGE,
         )?;
         if self.dhcp_trusted_servers.len() > 16
             || self

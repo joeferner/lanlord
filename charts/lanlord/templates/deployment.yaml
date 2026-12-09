@@ -188,6 +188,12 @@ spec:
             {{- end }}
             {{- end }}
             {{- end }}
+            {{- with .Values.config.zwave }}
+            {{- with .url }}
+            - name: LANLORD_ZWAVE__URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.config.snmp }}
             - name: LANLORD_SNMP__ENABLED
               value: {{ .enabled | quote }}

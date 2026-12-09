@@ -99,6 +99,10 @@ pub struct UpdateSettings {
     /// Replaces the vendor overrides. Prefixes in any notation (`bc2411`,
     /// `BC-24-11`).
     vendor_overrides: Option<Vec<crate::oui::VendorOverride>>,
+    #[schema(minimum = 0, maximum = 1440)]
+    zwave_ping_minutes: Option<u32>,
+    #[schema(minimum = 0, maximum = 10080)]
+    zwave_connection_alert_minutes: Option<u32>,
 }
 
 /// Refuses a scan interval shorter than a sweep of the subnet takes:
@@ -208,6 +212,12 @@ async fn update_settings(
     }
     if let Some(v) = req.probe_refresh_hours {
         settings.probe_refresh_hours = v;
+    }
+    if let Some(v) = req.zwave_ping_minutes {
+        settings.zwave_ping_minutes = v;
+    }
+    if let Some(v) = req.zwave_connection_alert_minutes {
+        settings.zwave_connection_alert_minutes = v;
     }
     let old_domains = settings.local_domains.clone();
     if let Some(v) = req.local_domains {

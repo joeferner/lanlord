@@ -37,6 +37,8 @@ pub struct AlertChannelRow {
     pub dhcp_servers: bool,
     pub ip_changes: bool,
     pub open_ports: bool,
+    /// Alerts about integrations lanlord cannot reach (Z-Wave JS UI).
+    pub integrations: bool,
     /// `true`: only devices that `scope` includes get alerts here; `false`:
     /// every device. Devices it excludes get none either way.
     pub devices_only: bool,
@@ -117,6 +119,7 @@ pub struct AlertChannelFields {
     pub dhcp_servers: bool,
     pub ip_changes: bool,
     pub open_ports: bool,
+    pub integrations: bool,
     pub devices_only: bool,
     /// The device list; names are ignored.
     pub scope: Vec<ScopeEntry>,
@@ -180,6 +183,7 @@ impl From<&AlertChannelRow> for AlertChannelFields {
             dhcp_servers: c.dhcp_servers,
             ip_changes: c.ip_changes,
             open_ports: c.open_ports,
+            integrations: c.integrations,
             devices_only: c.devices_only,
             scope: c.scope.clone(),
         }
@@ -205,7 +209,7 @@ macro_rules! select_channels {
         concat!(
             "SELECT id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
              dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-             ca_cert, body_template, email, devices_only FROM alert_channels ",
+             ca_cert, body_template, email, devices_only, integrations FROM alert_channels ",
             $rest
         )
     };
@@ -327,9 +331,9 @@ impl Db {
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO alert_channels (name, kind, enabled, url, topic, token, new_devices, \
                  watched_devices, created_at, updated_at, dhcp_servers, ip_changes, open_ports, headers, \
-                 tls_verify, ca_cert, body_template, email, devices_only) \
+                 tls_verify, ca_cert, body_template, email, devices_only, integrations) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, \
-                 $17, $18) \
+                 $17, $18, $19) \
                  RETURNING id",
             )
             .bind(&f.name)
@@ -350,6 +354,7 @@ impl Db {
             .bind(&f.body_template)
             .bind(email_json(&f.email))
             .bind(f.devices_only)
+            .bind(f.integrations)
             .fetch_one(&mut *tx)
             .await?;
             set_scope!(tx, id, &f.scope);
@@ -374,7 +379,7 @@ impl Db {
                 "UPDATE alert_channels SET name = $1, kind = $2, enabled = $3, url = $4, topic = $5, \
                  token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11, \
                  ip_changes = $12, open_ports = $13, headers = $14, tls_verify = $15, ca_cert = $16, \
-                 body_template = $17, email = $18, devices_only = $19 \
+                 body_template = $17, email = $18, devices_only = $19, integrations = $20 \
                  WHERE id = $10",
             )
             .bind(&f.name)
@@ -396,6 +401,7 @@ impl Db {
             .bind(&f.body_template)
             .bind(email_json(&f.email))
             .bind(f.devices_only)
+            .bind(f.integrations)
             .execute(&mut *tx)
             .await?;
             if res.rows_affected() > 0 {

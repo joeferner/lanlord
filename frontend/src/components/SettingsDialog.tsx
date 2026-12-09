@@ -61,6 +61,11 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const [dhcp, setDhcp] = useState(settings.dhcp_enabled);
   const [passive, setPassive] = useState(settings.passive_presence_enabled);
   const [routerMinutes, setRouterMinutes] = useState(String(settings.router_presence_max_minutes));
+  const [zwavePing, setZwavePing] = useState(String(settings.zwave_ping_minutes));
+  const [zwaveAlert, setZwaveAlert] = useState(String(settings.zwave_connection_alert_minutes));
+  // The Z-Wave settings only matter with the integration set up (`zwave.url`).
+  const { data: checks } = useSystemChecks();
+  const zwave = checks?.some((c) => c.name === "zwave") ?? false;
   const [disabledProbes, setDisabledProbes] = useState(settings.disabled_probes);
   const [refreshHours, setRefreshHours] = useState(String(settings.probe_refresh_hours));
   const [localDomains, setLocalDomains] = useState(settings.local_domains.join(" "));
@@ -79,6 +84,8 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
       dhcp_enabled: dhcp,
       passive_presence_enabled: passive,
       router_presence_max_minutes: Number(routerMinutes),
+      zwave_ping_minutes: Number(zwavePing),
+      zwave_connection_alert_minutes: Number(zwaveAlert),
       disabled_probes: disabledProbes,
       probe_refresh_hours: Number(refreshHours),
       local_domains: localDomains.split(/[\s,]+/).filter(Boolean),
@@ -145,6 +152,45 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
             trusts the router.
           </p>
         </div>
+        {zwave && (
+          <>
+            <div className="space-y-1.5">
+              <Label htmlFor="zwave-ping">Ping Z-Wave devices every (minutes)</Label>
+              <Input
+                id="zwave-ping"
+                type="number"
+                min={0}
+                max={1440}
+                step={1}
+                required
+                value={zwavePing}
+                onChange={(e) => setZwavePing(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                Z-Wave JS only notices that a device is gone when talking to it fails, so an unplugged switch nothing talks to
+                stays alive. A ping finds it; a device that does not answer is marked dead (in Home Assistant too) until it is
+                heard again. Battery devices that sleep are not pinged. 0 turns pinging off.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="zwave-alert">Alert when Z-Wave JS UI is unreachable for (minutes)</Label>
+              <Input
+                id="zwave-alert"
+                type="number"
+                min={0}
+                max={10080}
+                step={1}
+                required
+                value={zwaveAlert}
+                onChange={(e) => setZwaveAlert(e.target.value)}
+              />
+              <p className="text-xs text-muted-foreground">
+                While lanlord cannot reach Z-Wave JS UI, Z-Wave devices keep their last state. Sent to alert channels that take
+                integration alerts. 0 sends none.
+              </p>
+            </div>
+          </>
+        )}
         <div className="space-y-1.5">
           <Label htmlFor="retention">Keep history for (days)</Label>
           <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />

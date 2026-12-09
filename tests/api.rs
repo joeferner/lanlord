@@ -511,7 +511,8 @@ async fn settings_api() {
                "dhcp_trusted_servers": [], "dhcp_pools": [],
                "passive_presence_enabled": true, "router_presence_max_minutes": 60,
                "disabled_probes": ["nmap"], "probe_refresh_hours": 24,
-               "local_domains": [], "ignore_list": [], "vendor_overrides": []})
+               "local_domains": [], "ignore_list": [], "vendor_overrides": [],
+               "zwave_ping_minutes": 5, "zwave_connection_alert_minutes": 10})
     );
 
     let (s, settings) = call(
@@ -527,6 +528,7 @@ async fn settings_api() {
                     "dhcp_pools": ["192.168.1.200 - 192.168.1.250", "192.168.1.130/25", ""],
                     "disabled_probes": ["snmp", "nmap", "snmp"], "probe_refresh_hours": 0,
                     "router_presence_max_minutes": 0,
+                    "zwave_ping_minutes": 0, "zwave_connection_alert_minutes": 30,
                     "ignore_list": ["172.17.9.9/16", "AA-BB-CC-DD-EE-FF", " 10.0.0.5 ", "aabb.ccdd.eeff"]}),
         ),
     )
@@ -544,10 +546,13 @@ async fn settings_api() {
                "passive_presence_enabled": true, "router_presence_max_minutes": 0,
                "disabled_probes": ["nmap", "snmp"], "probe_refresh_hours": 0,
                "local_domains": [], "ignore_list": ["10.0.0.5", "172.17.0.0/16", "aa:bb:cc:dd:ee:ff"],
-               "vendor_overrides": []})
+               "vendor_overrides": [],
+               "zwave_ping_minutes": 0, "zwave_connection_alert_minutes": 30})
     );
 
     for body in [
+        json!({"zwave_ping_minutes": 1441}),
+        json!({"zwave_connection_alert_minutes": 10081}),
         json!({"scan_interval_secs": 5}),
         json!({"alert_down_grace_minutes": 10081}),
         json!({"alert_new_device_wait_minutes": 61}),

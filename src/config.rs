@@ -59,6 +59,9 @@ pub struct Config {
     /// Publishing device presence over MQTT (and Home Assistant discovery).
     #[serde(default)]
     pub mqtt: MqttConfig,
+    /// Z-Wave devices from Z-Wave JS UI (or another zwave-js-server).
+    #[serde(default)]
+    pub zwave: ZwaveConfig,
     /// A made-up network instead of the real one, for UI tests. Only in
     /// builds with the `fake-network` feature.
     #[cfg(feature = "fake-network")]
@@ -184,6 +187,52 @@ impl MqttConfig {
         if let Some(ca) = &self.ca_file {
             anyhow::ensure!(ca.exists(), "mqtt.ca_file {} not found", ca.display());
         }
+        Ok(())
+    }
+}
+
+/// Z-Wave devices from Z-Wave JS UI: lanlord connects to its WebSocket
+/// server (zwave-js-server, the one Home Assistant uses) and lists every
+/// node as a device. Read-only, apart from pinging nodes. Off while `url` is
+/// empty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ZwaveConfig {
+    /// The WebSocket server, e.g. `ws://zwave-js-ui.lan:3000`; empty turns
+    /// it off. Without a scheme `ws://` is assumed.
+    pub url: String,
+}
+
+impl ZwaveConfig {
+    pub fn enabled(&self) -> bool {
+        !self.url.trim().is_empty()
+    }
+
+    /// The URL to connect to, with `ws://` if it has no scheme.
+    pub fn ws_url(&self) -> String {
+        let url = self.url.trim();
+        if url.contains("://") {
+            url.to_string()
+        } else {
+            format!("ws://{url}")
+        }
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        if !self.enabled() {
+            return Ok(());
+        }
+        let url = url::Url::parse(&self.ws_url())
+            .with_context(|| format!("zwave.url {:?} is not a URL", self.url))?;
+        anyhow::ensure!(
+            url.scheme() == "ws",
+            "zwave.url must be a ws:// URL such as ws://zwave-js-ui.lan:3000 (wss:// is not supported)"
+        );
+        anyhow::ensure!(
+            url.host_str().is_some_and(|h| !h.is_empty()),
+            "zwave.url {:?} has no host",
+            self.url
+        );
         Ok(())
     }
 }
@@ -584,6 +633,7 @@ impl Default for Config {
             snmp: SnmpConfig::default(),
             nmap: NmapConfig::default(),
             mqtt: MqttConfig::default(),
+            zwave: ZwaveConfig::default(),
             #[cfg(feature = "fake-network")]
             fake_network: Default::default(),
         }
@@ -627,6 +677,7 @@ impl Config {
         config.resolve_public_url()?;
         config.router.validate()?;
         config.mqtt.validate()?;
+        config.zwave.validate()?;
         Ok(config)
     }
 

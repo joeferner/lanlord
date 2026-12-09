@@ -192,6 +192,7 @@ fn ntfy(url: &str) -> AlertChannelFields {
         dhcp_servers: false,
         ip_changes: false,
         open_ports: false,
+        integrations: true,
         devices_only: false,
         scope: vec![],
     }
@@ -215,6 +216,7 @@ fn gotify(url: &str) -> AlertChannelFields {
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        integrations: true,
         devices_only: false,
         scope: vec![],
     }

@@ -56,7 +56,7 @@ impl Summary {
             watched_offline: 0,
             last_scan_at: None,
         };
-        for d in devices.iter().filter(|d| !d.macs.is_empty() && !d.ignored) {
+        for d in devices.iter().filter(|d| d.tracked() && !d.ignored) {
             s.total += 1;
             if d.online {
                 s.online += 1;

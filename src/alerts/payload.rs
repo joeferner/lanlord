@@ -18,6 +18,10 @@ pub enum Event {
     DhcpServer,
     IpChange,
     OpenPorts,
+    /// lanlord cannot reach an integration (Z-Wave JS UI).
+    IntegrationDown,
+    /// An integration lanlord could not reach is back.
+    IntegrationUp,
     /// A test message sent from the UI or the API.
     Test,
 }
@@ -31,6 +35,8 @@ impl Event {
             Self::DhcpServer => "dhcp_server",
             Self::IpChange => "ip_change",
             Self::OpenPorts => "open_ports",
+            Self::IntegrationDown => "integration_down",
+            Self::IntegrationUp => "integration_up",
             Self::Test => "test",
         }
     }

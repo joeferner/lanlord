@@ -52,6 +52,7 @@ import { useNow } from "@/hooks/useNow";
 import { presenceSegments, uptime } from "@/presence";
 import { cn } from "@/lib/utils";
 import { probeLabel } from "@/lib/probes";
+import { isTracked, zwavePower, zwaveStatusLabels } from "@/lib/device";
 
 export function DevicePage() {
   const id = Number(useParams().id);
@@ -87,8 +88,10 @@ function DeviceDetail({ device }: { device: Device }) {
   // The device a merge suggestion proposes; the merge dialog opens with it picked.
   const [mergeTarget, setMergeTarget] = useState<number | undefined>(undefined);
   const canEdit = useCanEdit();
-  // Added by hand without a MAC (e.g. an unmanaged switch): never seen on the network.
-  const noMac = device.macs.length === 0;
+  // Added by hand without a MAC or Z-Wave node (e.g. an unmanaged switch): never seen.
+  const noMac = !isTracked(device);
+  // A Z-Wave node and nothing else: not on the IP network.
+  const zwaveOnly = device.zwave != null && device.macs.length === 0;
 
   return (
     <div className="space-y-4">
@@ -134,7 +137,7 @@ function DeviceDetail({ device }: { device: Device }) {
         </div>
         {canEdit && (
           <div className="ml-auto flex gap-2">
-            {!noMac && <WakeButton device={device} />}
+            {device.macs.length > 0 && <WakeButton device={device} />}
             {device.ip && <RescanButton device={device} />}
             <Button
               variant="outline"
@@ -167,10 +170,20 @@ function DeviceDetail({ device }: { device: Device }) {
           <DetailsCard device={device} />
           <ConnectedDevicesCard device={device} />
         </div>
+      ) : zwaveOnly ? (
+        // Not on the IP network: nothing to sweep, probe or hear announcing itself.
+        <div className="space-y-4">
+          <DetailsCard device={device} />
+          <ZwaveCard device={device} />
+          <PresenceCard device={device} />
+          <TimelineCard device={device} />
+          <ConnectedDevicesCard device={device} />
+        </div>
       ) : (
         // One card per row; long lists (IP history, timeline) scroll inside their card.
         <div className="space-y-4">
           <DetailsCard device={device} />
+          {device.zwave && <ZwaveCard device={device} />}
           <PresenceCard device={device} />
           <TimelineCard device={device} />
           <IpHistoryCard device={device} />
@@ -443,6 +456,8 @@ function WakeButton({ device }: { device: Device }) {
 }
 
 function DetailsCard({ device }: { device: Device }) {
+  const noMac = !isTracked(device);
+  const zwaveOnly = device.zwave != null && device.macs.length === 0;
   const flags = [
     device.known && { icon: Check, label: "Known" },
     device.static_ip && { icon: Pin, label: device.static_ip_source === "router" ? "Static IP (router reservation)" : "Static IP" },
@@ -456,7 +471,8 @@ function DetailsCard({ device }: { device: Device }) {
       </CardHeader>
       <CardContent>
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm lg:grid-cols-3 xl:grid-cols-4">
-          <Field label={device.ips.length > 1 ? "IP addresses" : "IP address"}>
+          {zwaveOnly && <Field label="Z-Wave node">{device.zwave!.node_id}</Field>}
+          {!zwaveOnly && <Field label={device.ips.length > 1 ? "IP addresses" : "IP address"}>
             <div className="flex flex-col items-start">
               <span className="inline-flex items-center gap-1">
                 <span className="font-mono">{device.ip ?? "—"}</span>
@@ -471,7 +487,7 @@ function DetailsCard({ device }: { device: Device }) {
                   </div>
                 ))}
             </div>
-          </Field>
+          </Field>}
           {device.web_url && (
             <Field label="Web UI">
               <a
@@ -486,7 +502,7 @@ function DetailsCard({ device }: { device: Device }) {
               </a>
             </Field>
           )}
-          <Field label={device.macs.length > 1 ? "MACs" : "MAC"} className="col-span-2 sm:col-span-1">
+          {!zwaveOnly && <Field label={device.macs.length > 1 ? "MACs" : "MAC"} className="col-span-2 sm:col-span-1">
             {device.macs.length === 0 && "—"}
             {device.macs.map((m) => (
               <div key={m} className="flex flex-wrap items-center gap-x-2">
@@ -506,7 +522,7 @@ function DetailsCard({ device }: { device: Device }) {
                 Phones and laptops change random MACs for privacy, so this device may show up again as a new one.
               </p>
             )}
-          </Field>
+          </Field>}
           <Field label="Type">
             {device.device_type ? deviceTypes[device.device_type].label : "Unknown"}
             {device.device_type && !device.device_type_user && (
@@ -531,7 +547,7 @@ function DetailsCard({ device }: { device: Device }) {
               </div>
             </Field>
           )}
-          {device.macs.length > 0 && (
+          {!noMac && (
             <>
               <Field label="First seen">
                 <span title={fullDate(device.first_seen)}>{timeAgo(device.first_seen)}</span>
@@ -561,6 +577,69 @@ function DetailsCard({ device }: { device: Device }) {
 }
 
 /** "Closet switch · port 3", or "Deco Family room · Wi-Fi 2.4 GHz" for a link the router set. */
+/** What Z-Wave JS UI reports about the node. */
+function ZwaveCard({ device, className }: { device: Device; className?: string }) {
+  const z = device.zwave;
+  if (!z) return null;
+  return (
+    <Card className={className}>
+      <CardHeader>
+        <CardTitle>Z-Wave</CardTitle>
+        <CardDescription>What Z-Wave JS UI reports about this node</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {!z.present && (
+          <p className="text-sm text-amber-600 dark:text-amber-400">
+            This node is no longer in Z-Wave JS UI: it was removed from the Z-Wave network. Delete the device if it is gone for good.
+          </p>
+        )}
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 text-sm lg:grid-cols-3 xl:grid-cols-4">
+          <Field label="Status">
+            <span className={cn(z.status === "dead" && "text-destructive")}>{zwaveStatusLabels[z.status]}</span>
+            {z.status_since && (
+              <span className="text-muted-foreground" title={fullDate(z.status_since)}>
+                {" "}
+                · since {timeAgo(z.status_since)}
+              </span>
+            )}
+          </Field>
+          <Field label="Node">
+            {z.node_id}
+            {z.protocol === "long_range" && <span className="text-muted-foreground"> · Long Range</span>}
+          </Field>
+          <Field label="Network (home ID)">
+            <span className="font-mono">{z.home_id}</span>
+          </Field>
+          <Field label="Power">{zwavePower(z)}</Field>
+          {z.manufacturer && <Field label="Manufacturer">{z.manufacturer}</Field>}
+          {z.product && <Field label="Product">{z.product}</Field>}
+          {z.description && <Field label="Description">{z.description}</Field>}
+          {z.firmware_version && <Field label="Firmware">{z.firmware_version}</Field>}
+          <Field label="Name in Z-Wave JS UI">{z.name ?? "—"}</Field>
+          <Field label="Location in Z-Wave JS UI">{z.location ?? "—"}</Field>
+          <Field label="Last heard by Z-Wave JS">
+            {z.last_seen ? <span title={fullDate(z.last_seen)}>{timeAgo(z.last_seen)}</span> : "—"}
+          </Field>
+          <Field label="Last ping">
+            {z.pinged_at ? (
+              <>
+                <span title={fullDate(z.pinged_at)}>{timeAgo(z.pinged_at)}</span>
+                <span className={cn(z.ping_ok ? "text-muted-foreground" : "text-destructive")}>
+                  {z.ping_ok ? " · answered" : " · no answer"}
+                </span>
+              </>
+            ) : z.is_controller || (!z.listening && !z.frequent_listening) ? (
+              <span className="text-muted-foreground">Not pinged</span>
+            ) : (
+              "—"
+            )}
+          </Field>
+        </dl>
+      </CardContent>
+    </Card>
+  );
+}
+
 function ConnectedTo({ device }: { device: Device }) {
   const { data: router } = useDeviceRouter(device.id);
   if (device.connected_to_id == null) return <>—</>;

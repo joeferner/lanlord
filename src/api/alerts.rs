@@ -189,6 +189,9 @@ pub struct AlertChannel {
     pub ip_changes: bool,
     /// Gets alerts when a probe finds ports newly open on a device.
     pub open_ports: bool,
+    /// Gets alerts when lanlord cannot reach an integration (Z-Wave JS UI),
+    /// and when it is back.
+    pub integrations: bool,
     /// Which devices it gets alerts about.
     pub devices: ChannelDevices,
     pub created_at: DateTime<Utc>,
@@ -221,6 +224,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             dhcp_servers: row.dhcp_servers,
             ip_changes: row.ip_changes,
             open_ports: row.open_ports,
+            integrations: row.integrations,
             devices,
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -270,6 +274,8 @@ pub struct CreateAlertChannel {
     ip_changes: bool,
     #[serde(default = "default_true")]
     open_ports: bool,
+    #[serde(default = "default_true")]
+    integrations: bool,
     /// Which devices it gets alerts about; omit for every device.
     #[serde(default)]
     devices: ChannelDevicesInput,
@@ -347,6 +353,7 @@ pub struct UpdateAlertChannel {
     dhcp_servers: Option<bool>,
     ip_changes: Option<bool>,
     open_ports: Option<bool>,
+    integrations: Option<bool>,
     /// Replaces which devices it gets alerts about.
     devices: Option<ChannelDevicesInput>,
 }
@@ -525,6 +532,7 @@ async fn create_channel(
         dhcp_servers: req.dhcp_servers,
         ip_changes: req.ip_changes,
         open_ports: req.open_ports,
+        integrations: req.integrations,
         devices_only,
         scope,
     })?;
@@ -602,6 +610,9 @@ async fn update_channel(
     }
     if let Some(v) = req.open_ports {
         f.open_ports = v;
+    }
+    if let Some(v) = req.integrations {
+        f.integrations = v;
     }
     if let Some(v) = req.devices {
         (f.devices_only, f.scope) = resolve_devices(&db, v).await?;
@@ -717,6 +728,7 @@ async fn test_unsaved_channel(
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        integrations: true,
         devices_only: false,
         scope: Vec::new(),
     })?;
@@ -739,6 +751,7 @@ async fn test_unsaved_channel(
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        integrations: true,
         devices_only: false,
         scope: Vec::new(),
         created_at: now,

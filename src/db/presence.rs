@@ -379,10 +379,12 @@ impl Db {
 
             // Count a miss for every device the scanner has seen before; the
             // ones seen now are reset to 0 below. Ignored devices are never
-            // marked offline.
+            // marked offline, and devices without a MAC (Z-Wave nodes) are
+            // not on the network for a sweep to find.
             sqlx::query(
                 "UPDATE devices SET missed_sweeps = missed_sweeps + 1 \
-                 WHERE first_seen IS NOT NULL AND NOT ignored",
+                 WHERE first_seen IS NOT NULL AND NOT ignored \
+                 AND EXISTS (SELECT 1 FROM device_macs m WHERE m.device_id = devices.id)",
             )
             .execute(&mut *tx)
             .await?;

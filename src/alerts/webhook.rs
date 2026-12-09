@@ -43,7 +43,7 @@ const MAX_TEMPLATE_LEN: usize = 16 * 1024;
 pub const PLACEHOLDERS: &[(&str, &str)] = &[
     (
         "event",
-        "new_device, device_down, device_up, dhcp_server, ip_change, open_ports or test",
+        "new_device, device_down, device_up, dhcp_server, ip_change, open_ports, integration_down, integration_up or test",
     ),
     ("title", "the alert's title"),
     ("message", "the alert's text"),

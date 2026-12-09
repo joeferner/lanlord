@@ -189,6 +189,16 @@ async fn serve(config: Config) -> anyhow::Result<()> {
     health.log_summary_when_ready(health::SUMMARY_WAIT);
     lanlord::retention::start(db.clone(), live.clone());
     let mqtt = lanlord::mqtt::Mqtt::start(&config.mqtt, db.clone(), oui.clone(), live.clone())?;
+    // A fake network has no Z-Wave either.
+    if !fake {
+        lanlord::zwave::start(
+            &config.zwave,
+            db.clone(),
+            live.clone(),
+            alerter.clone(),
+            health.clone(),
+        );
+    }
     let auth = Auth::new(&config.auth, db.clone())?;
     auth.start_pruning();
     let base = config.base_path()?;
