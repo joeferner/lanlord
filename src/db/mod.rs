@@ -38,7 +38,10 @@ use sqlx::{
 };
 
 pub use addresses::{AddressHolder, Reservation};
-pub use alerts::{AlertChannelFields, AlertChannelRow, StoredEmail, StoredHeaders, WatchState};
+pub use alerts::{
+    AlertChannelFields, AlertChannelRow, ScopeEntry, ScopeKind, StoredEmail, StoredHeaders,
+    WatchState,
+};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{BulkDeleted, BulkDeviceChanges, BulkUpdated, Device, DeviceChanges, NewDevice};
 pub use dhcp::DhcpClient;
@@ -199,6 +202,7 @@ impl Db {
     pub async fn reset_for_tests(&self) -> sqlx::Result<()> {
         with_pool!(self, p => {
             for sql in [
+                "DELETE FROM alert_channel_scope",
                 "DELETE FROM merge_dismissals",
                 "DELETE FROM merge_rules",
                 "DELETE FROM device_events",

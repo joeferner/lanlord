@@ -274,6 +274,16 @@ export function useAlertChannels(enabled: boolean) {
   });
 }
 
+/** The channels that get a device's down/up alerts (admins only); under `alerts`, so channel changes refresh it. */
+export function useDeviceAlertChannels(id: number | null) {
+  return useQuery({
+    queryKey: [...keys.alerts, "device", id],
+    queryFn: () =>
+      unwrap(api.GET("/api/v1/devices/{id}/alert-channels", { params: { path: { id: id ?? 0 } } })),
+    enabled: id != null,
+  });
+}
+
 export function useCreateAlertChannel() {
   const qc = useQueryClient();
   return useMutation({

@@ -85,6 +85,8 @@ async fn scenario() {
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        devices_only: false,
+        scope: vec![],
     })
     .await
     .unwrap();

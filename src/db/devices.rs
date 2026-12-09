@@ -699,7 +699,8 @@ impl Db {
     /// devices connected to it. Everything kept per MAC (automatic names,
     /// router, UPnP, mDNS and DHCP data) follows its MAC. The target keeps
     /// its own user fields (name, location, comments, type, known, watched,
-    /// grace period, link); the source's are dropped. Presence is combined:
+    /// grace period, link); the source's are dropped. Alert channels that
+    /// named the source name the target. Presence is combined:
     /// online if either is, first seen and last seen from both, the
     /// addresses of both, and the main IP of the one seen last. A `merged`
     /// event on the target records it. A
@@ -761,6 +762,8 @@ impl Db {
                 "INSERT INTO merge_rules (device_id, name, name_key, created_at) \
                  SELECT $1, name, name_key, created_at FROM merge_rules WHERE device_id = $2 \
                  AND name_key NOT IN (SELECT name_key FROM merge_rules WHERE device_id = $1)",
+                // Alert channels that named the source name the target instead.
+                "UPDATE alert_channel_scope SET device_id = $1 WHERE device_id = $2",
                 "UPDATE devices SET connected_to_id = $1 WHERE connected_to_id = $2 AND id <> $1",
                 // The target was connected to the source: that link is gone.
                 "UPDATE devices SET connected_to_id = NULL, connected_port = NULL, connected_source = NULL \

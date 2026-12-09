@@ -946,6 +946,51 @@
         }
       }
     },
+    "/api/v1/devices/{id}/alert-channels": {
+      "get": {
+        "tags": [
+          "alerts"
+        ],
+        "summary": "Channels that get a device's down/up alerts",
+        "description": "The enabled channels that take watched devices' down/up alerts and whose\ndevice list includes this device. Needs the admin role.",
+        "operationId": "device_channels",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Device ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DeviceChannel"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/{id}/connected": {
       "get": {
         "tags": [
@@ -2642,6 +2687,7 @@
           "dhcp_servers",
           "ip_changes",
           "open_ports",
+          "devices",
           "created_at",
           "updated_at"
         ],
@@ -2664,6 +2710,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "devices": {
+            "$ref": "#/components/schemas/ChannelDevices",
+            "description": "Which devices it gets alerts about."
           },
           "dhcp_servers": {
             "type": "boolean",
@@ -2983,6 +3033,56 @@
           }
         }
       },
+      "ChannelDevices": {
+        "type": "object",
+        "description": "Which devices a channel gets alerts about. It applies to alerts about a\nknown device: watched devices going down or up, address changes and\nopened ports. New-device and DHCP-server alerts are not filtered by it.",
+        "required": [
+          "except"
+        ],
+        "properties": {
+          "except": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeItem"
+            },
+            "description": "Devices matching one of these get no alerts here, even if `only`\nlists them."
+          },
+          "only": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScopeItem"
+            },
+            "description": "Only devices matching one of these; `null`: every device. An empty\nlist matches nothing (e.g. once every tag in it was deleted)."
+          }
+        }
+      },
+      "ChannelDevicesInput": {
+        "type": "object",
+        "description": "Which devices a channel gets alerts about; see `ChannelDevices`.",
+        "properties": {
+          "except": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ScopeRef"
+            },
+            "description": "Devices matching one of these get no alerts here."
+          },
+          "only": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ScopeRef"
+            },
+            "description": "Only devices matching one of these; omit or `null` for every device."
+          }
+        },
+        "additionalProperties": false
+      },
       "ChannelKind": {
         "type": "string",
         "description": "Kinds of alert channels.",
@@ -3055,6 +3155,10 @@
               "null"
             ],
             "description": "PEM certificate(s) of a CA to trust besides the system's."
+          },
+          "devices": {
+            "$ref": "#/components/schemas/ChannelDevicesInput",
+            "description": "Which devices it gets alerts about; omit for every device."
           },
           "dhcp_servers": {
             "type": "boolean"
@@ -3555,6 +3659,28 @@
               "null"
             ],
             "description": "The device's own web UI, an `http` or `https` URL set by the user."
+          }
+        }
+      },
+      "DeviceChannel": {
+        "type": "object",
+        "description": "A channel that gets a device's alerts.",
+        "required": [
+          "id",
+          "name",
+          "kind"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ChannelKind"
+          },
+          "name": {
+            "type": "string",
+            "example": "Phone"
           }
         }
       },
@@ -5225,6 +5351,58 @@
           }
         }
       },
+      "ScopeItem": {
+        "type": "object",
+        "description": "A tag, location or device in a channel's device list.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ScopeKind"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tag's or location's name, or the device's name or IP.",
+            "example": "kids"
+          }
+        }
+      },
+      "ScopeKind": {
+        "type": "string",
+        "description": "What an entry in a channel's device list names.",
+        "enum": [
+          "tag",
+          "location",
+          "device"
+        ]
+      },
+      "ScopeRef": {
+        "type": "object",
+        "description": "A tag, location or device, by ID.",
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ScopeKind"
+          }
+        },
+        "additionalProperties": false
+      },
       "SeenName": {
         "type": "object",
         "required": [
@@ -5541,7 +5719,7 @@
       },
       "Tag": {
         "type": "object",
-        "description": "A free-form label for devices (e.g. \"IoT\", \"family\", \"work\").\n\nTags are created by assigning them to a device and disappear when no\ndevice uses them any more. Names are unique ignoring case.",
+        "description": "A free-form label for devices (e.g. \"IoT\", \"family\", \"work\").\n\nTags are created by assigning them to a device and disappear when no\ndevice uses them any more (unless an alert channel's device list names\nthem). Names are unique ignoring case.",
         "required": [
           "id",
           "name",
@@ -5675,6 +5853,17 @@
               "null"
             ],
             "description": "`null` or `\"\"` removes it."
+          },
+          "devices": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ChannelDevicesInput",
+                "description": "Replaces which devices it gets alerts about."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "dhcp_servers": {
             "type": [

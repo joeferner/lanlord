@@ -39,6 +39,11 @@
 //! neither repeats it nor loses the up alert. The check runs after every
 //! sweep and every [`CHECK_INTERVAL`], so grace periods end on time between
 //! sweeps. Messages go to every enabled channel that takes the alert type.
+//! Down, up, IP-changed and open-port alerts go only to the channels whose
+//! device list includes the device; a summary about several devices is split
+//! so that each channel hears only about its own. New-device and DHCP-server
+//! alerts are not filtered by device lists: a new device has no tags or
+//! location yet.
 
 mod email;
 mod notifiers;
@@ -230,7 +235,13 @@ impl Dispatcher {
                     && s.watched
                     && let Some(d) = self.device(s.id).await?
                 {
-                    self.deliver(Route::WatchedDevices, &up_message(&d)).await?;
+                    self.deliver_about(
+                        Route::WatchedDevices,
+                        &[d],
+                        |d| d,
+                        |ds| ds.iter().map(up_message).collect(),
+                    )
+                    .await?;
                 }
                 continue;
             }
@@ -247,8 +258,13 @@ impl Dispatcher {
             if self.db.claim_down_alert(s.id).await?
                 && let Some(d) = self.device(s.id).await?
             {
-                self.deliver(Route::WatchedDevices, &down_message(&d, now))
-                    .await?;
+                self.deliver_about(
+                    Route::WatchedDevices,
+                    &[d],
+                    |d| d,
+                    |ds| ds.iter().map(|d| down_message(d, now)).collect(),
+                )
+                .await?;
             }
         }
         Ok(())
@@ -271,16 +287,19 @@ impl Dispatcher {
                 moves.push((d, m));
             }
         }
-        if moves.len() > MAX_SINGLE_NEW {
-            return self
-                .deliver(Route::IpChanges, &ip_changes_summary(&moves))
-                .await;
-        }
-        for (d, m) in &moves {
-            self.deliver(Route::IpChanges, &ip_change_message(d, m))
-                .await?;
-        }
-        Ok(())
+        self.deliver_about(
+            Route::IpChanges,
+            &moves,
+            |(d, _)| d,
+            |sel| {
+                if sel.len() > MAX_SINGLE_NEW {
+                    vec![ip_changes_summary(sel)]
+                } else {
+                    sel.iter().map(|(d, m)| ip_change_message(d, m)).collect()
+                }
+            },
+        )
+        .await
     }
 
     /// Sends alerts for ports found newly open since the last call, one per
@@ -297,16 +316,21 @@ impl Dispatcher {
                 opened.push((d, ports));
             }
         }
-        if opened.len() > MAX_SINGLE_NEW {
-            return self
-                .deliver(Route::OpenPorts, &open_ports_summary(&opened))
-                .await;
-        }
-        for (d, ports) in &opened {
-            self.deliver(Route::OpenPorts, &open_ports_message(d, ports))
-                .await?;
-        }
-        Ok(())
+        self.deliver_about(
+            Route::OpenPorts,
+            &opened,
+            |(d, _)| d,
+            |sel| {
+                if sel.len() > MAX_SINGLE_NEW {
+                    vec![open_ports_summary(sel)]
+                } else {
+                    sel.iter()
+                        .map(|(d, ports)| open_ports_message(d, ports))
+                        .collect()
+                }
+            },
+        )
+        .await
     }
 
     /// Sends a test message to one channel, whatever its settings.
@@ -335,27 +359,82 @@ impl Dispatcher {
             .map(|d| d.enrich(&self.oui)))
     }
 
-    /// Sends to every enabled channel on this route. A channel that fails is
-    /// logged and counted; the others still get the message.
+    /// The enabled channels that take alerts on this route.
+    async fn channels_for(&self, route: Route) -> anyhow::Result<Vec<AlertChannelRow>> {
+        let mut channels = self.db.list_alert_channels().await?;
+        channels.retain(|c| {
+            c.enabled
+                && match route {
+                    Route::NewDevices => c.new_devices,
+                    Route::WatchedDevices => c.watched_devices,
+                    Route::DhcpServers => c.dhcp_servers,
+                    Route::IpChanges => c.ip_changes,
+                    Route::OpenPorts => c.open_ports,
+                }
+        });
+        Ok(channels)
+    }
+
+    /// Sends to every enabled channel on this route.
     async fn deliver(&self, route: Route, msg: &Message) -> anyhow::Result<()> {
-        let channels = self.db.list_alert_channels().await?;
-        let targets: Vec<_> = channels
-            .iter()
-            .filter(|c| {
-                c.enabled
-                    && match route {
-                        Route::NewDevices => c.new_devices,
-                        Route::WatchedDevices => c.watched_devices,
-                        Route::DhcpServers => c.dhcp_servers,
-                        Route::IpChanges => c.ip_changes,
-                        Route::OpenPorts => c.open_ports,
-                    }
-            })
-            .collect();
-        if targets.is_empty() {
+        let channels = self.channels_for(route).await?;
+        if channels.is_empty() {
             tracing::info!(title = %msg.title, "alert not sent: no channel takes it");
         }
-        for c in targets {
+        self.send_all(channels.iter(), msg).await;
+        Ok(())
+    }
+
+    /// Sends alerts about `items`, each about the device `device` gives, to
+    /// the enabled channels on this route whose device list includes it.
+    /// `messages` builds the alerts about the items one channel gets;
+    /// channels that get the same items get the same alerts.
+    async fn deliver_about<T: Clone>(
+        &self,
+        route: Route,
+        items: &[T],
+        device: impl Fn(&T) -> &Device,
+        messages: impl Fn(&[T]) -> Vec<Message>,
+    ) -> anyhow::Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        let channels = self.channels_for(route).await?;
+        // The items each channel takes, and the channels that take them.
+        let mut groups: Vec<(Vec<usize>, Vec<&AlertChannelRow>)> = Vec::new();
+        for c in &channels {
+            let taken: Vec<usize> = (0..items.len())
+                .filter(|&i| c.takes_device(device(&items[i])))
+                .collect();
+            if taken.is_empty() {
+                continue;
+            }
+            match groups.iter_mut().find(|(t, _)| *t == taken) {
+                Some((_, cs)) => cs.push(c),
+                None => groups.push((taken, vec![c])),
+            }
+        }
+        if groups.is_empty() {
+            let title = messages(items).first().map(|m| m.title.clone());
+            tracing::info!(title = ?title, "alert not sent: no channel takes it");
+        }
+        for (taken, targets) in groups {
+            let selected: Vec<T> = taken.iter().map(|&i| items[i].clone()).collect();
+            for msg in messages(&selected) {
+                self.send_all(targets.iter().copied(), &msg).await;
+            }
+        }
+        Ok(())
+    }
+
+    /// Sends to these channels. A channel that fails is logged and counted;
+    /// the others still get the message.
+    async fn send_all<'a>(
+        &self,
+        channels: impl Iterator<Item = &'a AlertChannelRow>,
+        msg: &Message,
+    ) {
+        for c in channels {
             match self.send(c, msg).await {
                 Ok(()) => tracing::info!(channel = %c.name, title = %msg.title, "alert sent"),
                 Err(err) => {
@@ -363,7 +442,6 @@ impl Dispatcher {
                 }
             }
         }
-        Ok(())
     }
 
     /// The shared client, or one of its own for a channel with its own TLS

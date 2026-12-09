@@ -17,7 +17,10 @@ use lanlord::{
     alerts::{Alerter, DhcpServerAlert, Dispatcher, EventWatch},
     api::AppState,
     auth::Auth,
-    db::{AlertChannelFields, Db, DeviceChanges, NewDevice, OpenPort, ProbeFields, SeenHost},
+    db::{
+        AlertChannelFields, Db, DeviceChanges, NewDevice, OpenPort, ProbeFields, ScopeEntry,
+        ScopeKind, SeenHost,
+    },
     device_type::DeviceType,
     live::Live,
     metrics::Metrics,
@@ -189,6 +192,8 @@ fn ntfy(url: &str) -> AlertChannelFields {
         dhcp_servers: false,
         ip_changes: false,
         open_ports: false,
+        devices_only: false,
+        scope: vec![],
     }
 }
 
@@ -210,6 +215,8 @@ fn gotify(url: &str) -> AlertChannelFields {
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        devices_only: false,
+        scope: vec![],
     }
 }
 
@@ -1877,4 +1884,368 @@ async fn email_channel_validation() {
     // And an email channel needs its settings again.
     let (s, _) = call(&app, "PATCH", &path, Some(json!({"kind": "email"}))).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
+}
+
+/// A Gotify channel posting to `{url}/{name}/message`, taking every device
+/// alert.
+fn gotify_named(url: &str, name: &str) -> AlertChannelFields {
+    AlertChannelFields {
+        name: name.into(),
+        url: format!("{url}/{name}/"),
+        ..gotify(url)
+    }
+}
+
+fn scope(kind: ScopeKind, id: i64, exclude: bool) -> ScopeEntry {
+    ScopeEntry {
+        kind,
+        id,
+        exclude,
+        name: None,
+    }
+}
+
+/// Titles received, by channel name (the first path segment), sorted.
+fn titles_by_channel(got: &[Received]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = got
+        .iter()
+        .map(|r| {
+            let channel = r.path.trim_start_matches('/').split('/').next().unwrap();
+            (
+                channel.to_string(),
+                r.body["title"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn device_lists_route_alerts() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    let upstairs = db.create_location("Upstairs").await.unwrap();
+    let mk = |name: &str, n: u8, tags: &[&str], location_id: Option<i64>| NewDevice {
+        name: Some(name.into()),
+        name_source: Some("user".into()),
+        macs: vec![format!("aa:00:00:00:01:{n:02x}")],
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        location_id,
+        watched: true,
+        alert_grace_minutes: Some(0),
+        static_ip: true,
+        static_ip_source: Some("user".into()),
+        known: true,
+        ..Default::default()
+    };
+    db.create_device(mk("iPad", 1, &["Kids"], None))
+        .await
+        .unwrap();
+    db.create_device(mk("Switch", 2, &["kids", "iot"], None))
+        .await
+        .unwrap();
+    let nas = db
+        .create_device(mk("NAS", 3, &["servers"], Some(upstairs.id)))
+        .await
+        .unwrap();
+    let printer = db.create_device(mk("Printer", 4, &[], None)).await.unwrap();
+    let tag = |name: &str| {
+        let db = db.clone();
+        let name = name.to_string();
+        async move {
+            db.list_tags()
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|t| t.name.eq_ignore_ascii_case(&name))
+                .unwrap()
+                .id
+        }
+    };
+    let (kids, iot) = (tag("kids").await, tag("iot").await);
+
+    // Every device; kids only; everything upstairs and the printer, but no IoT.
+    db.create_alert_channel(&gotify_named(&server.url, "all"))
+        .await
+        .unwrap();
+    db.create_alert_channel(&AlertChannelFields {
+        devices_only: true,
+        scope: vec![scope(ScopeKind::Tag, kids, false)],
+        ..gotify_named(&server.url, "kids")
+    })
+    .await
+    .unwrap();
+    db.create_alert_channel(&AlertChannelFields {
+        devices_only: true,
+        scope: vec![
+            scope(ScopeKind::Location, upstairs.id, false),
+            scope(ScopeKind::Device, printer.id, false),
+            scope(ScopeKind::Tag, iot, true),
+        ],
+        ..gotify_named(&server.url, "picked")
+    })
+    .await
+    .unwrap();
+    // Every device but the kids'.
+    db.create_alert_channel(&AlertChannelFields {
+        scope: vec![scope(ScopeKind::Tag, kids, true)],
+        ..gotify_named(&server.url, "grownups")
+    })
+    .await
+    .unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+
+    let at = |ip: u8| {
+        (1..=4u8)
+            .map(|n| {
+                host(
+                    &format!("aa:00:00:00:01:{n:02x}"),
+                    &format!("10.0.{ip}.{n}"),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    // Recent enough for the IP-change check to look back to.
+    let t0 = Utc::now() - Duration::minutes(10);
+    db.apply_sweep(&at(1), t0, 1).await.unwrap();
+    let mut watch = EventWatch::default();
+    d.ip_changes(&mut watch, Utc::now()).await.unwrap();
+    server.take();
+
+    // Down alerts: each device's alert goes to the channels that include it.
+    let t1 = t0 + Duration::minutes(5);
+    db.apply_sweep(&[], t1, 1).await.unwrap();
+    d.check_watched(t1).await.unwrap();
+    let pairs = |v: &[(&str, &str)]| {
+        let mut v: Vec<(String, String)> = v
+            .iter()
+            .map(|(c, t)| (c.to_string(), t.to_string()))
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(
+        titles_by_channel(&server.take()),
+        pairs(&[
+            ("all", "iPad is down"),
+            ("all", "NAS is down"),
+            ("all", "Printer is down"),
+            ("all", "Switch is down"),
+            ("kids", "iPad is down"),
+            ("kids", "Switch is down"),
+            ("picked", "NAS is down"),
+            ("picked", "Printer is down"),
+            ("grownups", "NAS is down"),
+            ("grownups", "Printer is down"),
+        ])
+    );
+
+    // All four change address at once: more than three is a summary, but a
+    // channel that gets only two of them hears about each.
+    db.apply_sweep(&at(2), t1 + Duration::minutes(1), 1)
+        .await
+        .unwrap();
+    d.check_watched(t1 + Duration::minutes(1)).await.unwrap();
+    server.take(); // back up
+    d.ip_changes(&mut watch, Utc::now()).await.unwrap();
+    let got = server.take();
+    assert_eq!(
+        titles_by_channel(&got),
+        pairs(&[
+            ("all", "4 devices with a static IP changed address"),
+            ("grownups", "NAS changed IP: 10.0.1.3 → 10.0.2.3"),
+            ("grownups", "Printer changed IP: 10.0.1.4 → 10.0.2.4"),
+            ("kids", "iPad changed IP: 10.0.1.1 → 10.0.2.1"),
+            ("kids", "Switch changed IP: 10.0.1.2 → 10.0.2.2"),
+            ("picked", "NAS changed IP: 10.0.1.3 → 10.0.2.3"),
+            ("picked", "Printer changed IP: 10.0.1.4 → 10.0.2.4"),
+        ]),
+        "{got:?}"
+    );
+
+    // A deleted device or location leaves the lists; an "only" list left
+    // empty matches nothing rather than everything: the iPad (not IoT) gets
+    // no alert there.
+    db.delete_device(printer.id).await.unwrap();
+    db.delete_device(nas.id).await.unwrap();
+    db.delete_location(upstairs.id).await.unwrap();
+    let picked = db
+        .list_alert_channels()
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|c| c.name == "picked")
+        .unwrap();
+    assert!(picked.devices_only);
+    assert_eq!(
+        picked.scope,
+        [ScopeEntry {
+            name: Some("iot".into()),
+            ..scope(ScopeKind::Tag, iot, true)
+        }]
+    );
+    let t2 = t1 + Duration::minutes(10);
+    db.apply_sweep(&[], t2, 1).await.unwrap();
+    d.check_watched(t2).await.unwrap();
+    let got = titles_by_channel(&server.take());
+    assert!(got.iter().all(|(c, _)| c != "picked"), "{got:?}");
+    // The iPad and the Switch, to "all" and "kids".
+    assert_eq!(got.len(), 4, "{got:?}");
+}
+
+#[tokio::test]
+async fn device_lists_api() {
+    let db = db().await;
+    let app = app(db.clone()).await;
+    let server = FakeServer::start().await;
+    let room = db.create_location("Kids' room").await.unwrap();
+    let mk = |name: &str, n: u8, tags: &[&str]| NewDevice {
+        name: Some(name.into()),
+        name_source: Some("user".into()),
+        macs: vec![format!("aa:00:00:00:02:{n:02x}")],
+        tags: tags.iter().map(|t| t.to_string()).collect(),
+        watched: true,
+        known: true,
+        ..Default::default()
+    };
+    let ipad = db.create_device(mk("iPad", 1, &["kids"])).await.unwrap();
+    let tv = db.create_device(mk("TV", 2, &["iot"])).await.unwrap();
+    let old_tv = db.create_device(mk("Old TV", 3, &[])).await.unwrap();
+    let tags = db.list_tags().await.unwrap();
+    let id_of = |name: &str| tags.iter().find(|t| t.name == name).unwrap().id;
+    let (kids, iot) = (id_of("kids"), id_of("iot"));
+
+    let base = json!({"name": "Kids", "kind": "ntfy", "url": server.url, "topic": "kids"});
+    let with = |devices: Value| {
+        let mut b = base.clone();
+        b["devices"] = devices;
+        b
+    };
+
+    // Unknown IDs, unknown kinds and stray fields are rejected.
+    for devices in [
+        json!({"only": [{"kind": "tag", "id": 9999}]}),
+        json!({"except": [{"kind": "location", "id": 9999}]}),
+        json!({"only": [{"kind": "device", "id": 9999}]}),
+        json!({"only": [{"kind": "vlan", "id": 1}]}),
+        json!({"only": [{"kind": "tag", "id": kids, "name": "kids"}]}),
+    ] {
+        let (s, err) = call(
+            &app,
+            "POST",
+            "/api/v1/alerts/channels",
+            Some(with(devices.clone())),
+        )
+        .await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{devices} -> {err}");
+    }
+
+    // Default: every device.
+    let (s, all) = call(&app, "POST", "/api/v1/alerts/channels", Some(base.clone())).await;
+    assert_eq!(s, StatusCode::CREATED, "{all}");
+    assert_eq!(all["devices"], json!({"only": null, "except": []}));
+
+    let (s, ch) = call(
+        &app,
+        "POST",
+        "/api/v1/alerts/channels",
+        Some(with(json!({
+            "only": [
+                {"kind": "tag", "id": kids},
+                {"kind": "location", "id": room.id},
+                {"kind": "device", "id": old_tv.id},
+                {"kind": "tag", "id": kids},
+            ],
+            "except": [{"kind": "tag", "id": iot}],
+        }))),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    let id = ch["id"].as_i64().unwrap();
+    assert_eq!(
+        ch["devices"],
+        json!({
+            "only": [
+                {"kind": "tag", "id": kids, "name": "kids"},
+                {"kind": "location", "id": room.id, "name": "Kids' room"},
+                {"kind": "device", "id": old_tv.id, "name": "Old TV"},
+            ],
+            "except": [{"kind": "tag", "id": iot, "name": "iot"}],
+        })
+    );
+
+    // Which channels get a device's down/up alerts.
+    let names = |v: &Value| {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .map(|c| c["name"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    let (s, got) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/alert-channels", ipad.id),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{got}");
+    assert_eq!(names(&got), ["Kids", "Kids"]);
+    let (_, got) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}/alert-channels", tv.id),
+        None,
+    )
+    .await;
+    assert_eq!(names(&got).len(), 1, "{got}");
+    let (s, _) = call(&app, "GET", "/api/v1/devices/9999/alert-channels", None).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // A tag stays while a channel names it, even with no device left.
+    let mut c = DeviceChanges::from(&ipad);
+    c.tags = vec![];
+    db.update_device(ipad.id, c).await.unwrap();
+    assert!(db.get_tag(kids).await.unwrap().is_some());
+
+    // A merged device's place in lists goes to the device it merged into.
+    db.merge_devices(tv.id, old_tv.id).await.unwrap();
+    let path = format!("/api/v1/alerts/channels/{id}");
+    let (_, list) = call(&app, "GET", "/api/v1/alerts/channels", None).await;
+    let ch = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert!(
+        ch["devices"]["only"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "device" && e["id"] == tv.id),
+        "{ch}"
+    );
+
+    // Deleting a tag or location takes it off; an emptied "only" list stays.
+    db.delete_tag(kids).await.unwrap();
+    db.delete_location(room.id).await.unwrap();
+    db.delete_device(tv.id).await.unwrap();
+    let (_, list) = call(&app, "GET", "/api/v1/alerts/channels", None).await;
+    let ch = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["id"] == id)
+        .unwrap();
+    assert_eq!(ch["devices"]["only"], json!([]), "{ch}");
+
+    // PATCH replaces the lists; leaving `devices` out keeps them.
+    let (s, ch) = call(&app, "PATCH", &path, Some(json!({"name": "Renamed"}))).await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["devices"]["only"], json!([]));
+    let (s, ch) = call(&app, "PATCH", &path, Some(json!({"devices": {}}))).await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["devices"], json!({"only": null, "except": []}));
 }

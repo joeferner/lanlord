@@ -18,11 +18,15 @@ use crate::{
         validate_template,
     },
     auth::{Principal, Role},
-    db::{AlertChannelFields, AlertChannelRow, Db, StoredEmail, StoredHeaders},
+    db::{
+        AlertChannelFields, AlertChannelRow, Db, ScopeEntry, ScopeKind, StoredEmail, StoredHeaders,
+    },
 };
 
 const MAX_NAME_LEN: usize = 100;
 const MAX_CA_CERT_LEN: usize = 64 * 1024;
+/// Entries in each of a channel's `only` and `except` lists.
+const MAX_SCOPE_ENTRIES: usize = 200;
 
 pub fn router() -> OpenApiRouter<AppState> {
     OpenApiRouter::new()
@@ -30,6 +34,118 @@ pub fn router() -> OpenApiRouter<AppState> {
         .routes(routes!(update_channel, delete_channel))
         .routes(routes!(test_channel))
         .routes(routes!(test_unsaved_channel))
+        .routes(routes!(device_channels))
+}
+
+/// Which devices a channel gets alerts about. It applies to alerts about a
+/// known device: watched devices going down or up, address changes and
+/// opened ports. New-device and DHCP-server alerts are not filtered by it.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ChannelDevices {
+    /// Only devices matching one of these; `null`: every device. An empty
+    /// list matches nothing (e.g. once every tag in it was deleted).
+    pub only: Option<Vec<ScopeItem>>,
+    /// Devices matching one of these get no alerts here, even if `only`
+    /// lists them.
+    pub except: Vec<ScopeItem>,
+}
+
+/// A tag, location or device in a channel's device list.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct ScopeItem {
+    pub kind: ScopeKind,
+    pub id: i64,
+    /// The tag's or location's name, or the device's name or IP.
+    #[schema(example = "kids")]
+    pub name: Option<String>,
+}
+
+/// Which devices a channel gets alerts about; see `ChannelDevices`.
+#[derive(Debug, Default, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChannelDevicesInput {
+    /// Only devices matching one of these; omit or `null` for every device.
+    #[serde(default)]
+    only: Option<Vec<ScopeRef>>,
+    /// Devices matching one of these get no alerts here.
+    #[serde(default)]
+    except: Vec<ScopeRef>,
+}
+
+/// A tag, location or device, by ID.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScopeRef {
+    kind: ScopeKind,
+    id: i64,
+}
+
+impl ChannelDevices {
+    fn of(row: &AlertChannelRow) -> Self {
+        let items = |exclude: bool| {
+            row.scope
+                .iter()
+                .filter(|e| e.exclude == exclude)
+                .map(|e| ScopeItem {
+                    kind: e.kind,
+                    id: e.id,
+                    name: e.name.clone(),
+                })
+                .collect::<Vec<_>>()
+        };
+        Self {
+            only: row.devices_only.then(|| items(false)),
+            except: items(true),
+        }
+    }
+}
+
+/// Checks that what the lists name exists, and drops repeats. Returns
+/// `devices_only` and the entries to store.
+async fn resolve_devices(
+    db: &Db,
+    input: ChannelDevicesInput,
+) -> ApiResult<(bool, Vec<ScopeEntry>)> {
+    let devices_only = input.only.is_some();
+    let mut entries: Vec<ScopeEntry> = Vec::new();
+    for (exclude, list) in [
+        (false, input.only.unwrap_or_default()),
+        (true, input.except),
+    ] {
+        if list.len() > MAX_SCOPE_ENTRIES {
+            return Err(ApiError::BadRequest(format!(
+                "a channel's device list holds at most {MAX_SCOPE_ENTRIES} entries"
+            )));
+        }
+        for r in list {
+            if entries
+                .iter()
+                .any(|e| e.exclude == exclude && e.kind == r.kind && e.id == r.id)
+            {
+                continue;
+            }
+            let exists = match r.kind {
+                ScopeKind::Tag => db.get_tag(r.id).await?.is_some(),
+                ScopeKind::Location => db.location_exists(r.id).await?,
+                ScopeKind::Device => db.get_device(r.id).await?.is_some(),
+            };
+            if !exists {
+                let kind = match r.kind {
+                    ScopeKind::Tag => "tag",
+                    ScopeKind::Location => "location",
+                    ScopeKind::Device => "device",
+                };
+                return Err(ApiError::BadRequest(format!("{kind} {} not found", r.id)));
+            }
+            entries.push(ScopeEntry {
+                kind: r.kind,
+                id: r.id,
+                exclude,
+                name: None,
+            });
+        }
+    }
+    Ok((devices_only, entries))
 }
 
 /// Where alerts are sent. The token and header values are never returned.
@@ -73,6 +189,8 @@ pub struct AlertChannel {
     pub ip_changes: bool,
     /// Gets alerts when a probe finds ports newly open on a device.
     pub open_ports: bool,
+    /// Which devices it gets alerts about.
+    pub devices: ChannelDevices,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -84,6 +202,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
         let kind = ChannelKind::parse(&row.kind).ok_or_else(|| {
             anyhow::anyhow!("alert channel {} has unknown kind {:?}", row.id, row.kind)
         })?;
+        let devices = ChannelDevices::of(&row);
         Ok(Self {
             id: row.id,
             name: row.name,
@@ -102,6 +221,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             dhcp_servers: row.dhcp_servers,
             ip_changes: row.ip_changes,
             open_ports: row.open_ports,
+            devices,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -150,6 +270,9 @@ pub struct CreateAlertChannel {
     ip_changes: bool,
     #[serde(default = "default_true")]
     open_ports: bool,
+    /// Which devices it gets alerts about; omit for every device.
+    #[serde(default)]
+    devices: ChannelDevicesInput,
 }
 
 fn default_true() -> bool {
@@ -224,6 +347,8 @@ pub struct UpdateAlertChannel {
     dhcp_servers: Option<bool>,
     ip_changes: Option<bool>,
     open_ports: Option<bool>,
+    /// Replaces which devices it gets alerts about.
+    devices: Option<ChannelDevicesInput>,
 }
 
 /// A channel to try before saving it.
@@ -382,6 +507,7 @@ async fn create_channel(
     State(db): State<Db>,
     Json(req): Json<CreateAlertChannel>,
 ) -> ApiResult<(StatusCode, Json<AlertChannel>)> {
+    let (devices_only, scope) = resolve_devices(&db, req.devices).await?;
     let fields = validate(AlertChannelFields {
         name: req.name,
         kind: req.kind.as_str().into(),
@@ -399,6 +525,8 @@ async fn create_channel(
         dhcp_servers: req.dhcp_servers,
         ip_changes: req.ip_changes,
         open_ports: req.open_ports,
+        devices_only,
+        scope,
     })?;
     let row = db.create_alert_channel(&fields).await?;
     Ok((StatusCode::CREATED, Json(row.try_into()?)))
@@ -474,6 +602,9 @@ async fn update_channel(
     }
     if let Some(v) = req.open_ports {
         f.open_ports = v;
+    }
+    if let Some(v) = req.devices {
+        (f.devices_only, f.scope) = resolve_devices(&db, v).await?;
     }
     let f = validate(f)?;
     let row = db
@@ -586,6 +717,8 @@ async fn test_unsaved_channel(
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        devices_only: false,
+        scope: Vec::new(),
     })?;
     let now = Utc::now();
     let channel = AlertChannelRow {
@@ -606,6 +739,8 @@ async fn test_unsaved_channel(
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+        devices_only: false,
+        scope: Vec::new(),
         created_at: now,
         updated_at: now,
     };
@@ -615,6 +750,56 @@ async fn test_unsaved_channel(
         .await
         .map_err(|err| ApiError::BadGateway(format!("sending failed: {err:#}")))?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// A channel that gets a device's alerts.
+#[derive(Debug, Serialize, ToSchema)]
+pub struct DeviceChannel {
+    pub id: i64,
+    #[schema(example = "Phone")]
+    pub name: String,
+    pub kind: ChannelKind,
+}
+
+/// Channels that get a device's down/up alerts
+///
+/// The enabled channels that take watched devices' down/up alerts and whose
+/// device list includes this device. Needs the admin role.
+#[utoipa::path(
+    get,
+    path = "/devices/{id}/alert-channels",
+    tag = "alerts",
+    params(("id" = i64, Path, description = "Device ID")),
+    responses(
+        (status = 200, body = Vec<DeviceChannel>),
+        (status = 404, body = ErrorBody),
+    ),
+)]
+async fn device_channels(
+    State(db): State<Db>,
+    Extension(user): Extension<Principal>,
+    Path(id): Path<i64>,
+) -> ApiResult<Json<Vec<DeviceChannel>>> {
+    ensure_admin(&user)?;
+    let device = db
+        .get_device(id)
+        .await?
+        .ok_or_else(|| ApiError::NotFound(format!("device {id} not found")))?;
+    let mut out = Vec::new();
+    for c in db.list_alert_channels().await? {
+        if !(c.enabled && c.watched_devices && c.takes_device(&device)) {
+            continue;
+        }
+        let Some(kind) = ChannelKind::parse(&c.kind) else {
+            continue;
+        };
+        out.push(DeviceChannel {
+            id: c.id,
+            name: c.name,
+            kind,
+        });
+    }
+    Ok(Json(out))
 }
 
 fn not_found(id: i64) -> ApiError {
