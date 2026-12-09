@@ -1,0 +1,42 @@
+name: Ubuntu apt sources
+description: >
+  Adds the Ubuntu archive to apt when the runner image has none. Some images
+  (ubuntu-26.04 20261207) come with only Microsoft's repository, so
+  `playwright install --with-deps` cannot find the packages it installs.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        # The archive is there: named in a source, or through the runner's mirror list (when that is not empty).
+        sources=$(cat /etc/apt/sources.list /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true)
+        if grep -qE '(archive|security|ports)\.ubuntu\.com' <<<"$sources" \
+          || { grep -q 'apt-mirrors\.txt' <<<"$sources" && [ -s /etc/apt/apt-mirrors.txt ]; }; then
+          echo "apt has the Ubuntu archive"
+          exit 0
+        fi
+        . /etc/os-release
+        echo "::warning::This runner image has no Ubuntu archive in apt; adding it for $VERSION_CODENAME"
+        case "$(dpkg --print-architecture)" in
+          amd64 | i386)
+            archive=http://archive.ubuntu.com/ubuntu
+            security=http://security.ubuntu.com/ubuntu
+            ;;
+          *)
+            archive=http://ports.ubuntu.com/ubuntu-ports
+            security=$archive
+            ;;
+        esac
+        sudo tee /etc/apt/sources.list.d/ubuntu-archive.sources >/dev/null <<EOF
+        Types: deb
+        URIs: $archive
+        Suites: $VERSION_CODENAME $VERSION_CODENAME-updates $VERSION_CODENAME-backports
+        Components: main restricted universe multiverse
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+        Types: deb
+        URIs: $security
+        Suites: $VERSION_CODENAME-security
+        Components: main restricted universe multiverse
+        Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+        EOF

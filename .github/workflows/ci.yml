@@ -97,6 +97,7 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
         working-directory: frontend
+      - uses: ./.github/actions/ubuntu-apt-sources
       - name: Chromium and the libraries it needs
         run: npx playwright install --with-deps chromium
         working-directory: frontend
