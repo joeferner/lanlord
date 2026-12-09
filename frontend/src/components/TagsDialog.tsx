@@ -5,7 +5,7 @@ import type { Tag } from "@/api/client";
 import { useDeleteTag, useRenameTag, useTags, handled } from "@/api/hooks";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
 export function TagsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -15,16 +15,18 @@ export function TagsDialog({ open, onOpenChange }: { open: boolean; onOpenChange
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Tags</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
           <DialogDescription>
             Add tags to a device in its edit panel. A tag disappears when no device uses it.
           </DialogDescription>
-        </DialogHeader>
-        <ul className="-mx-4 -mb-4 max-h-96 divide-y overflow-y-auto border-t">
-          {tags.map((t) => (
-            <TagRow key={t.id} tag={t} onNavigate={() => onOpenChange(false)} />
-          ))}
-          {tags.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No tags yet.</li>}
-        </ul>
+          <ul className="-mx-4 -mb-4 divide-y border-t">
+            {tags.map((t) => (
+              <TagRow key={t.id} tag={t} onNavigate={() => onOpenChange(false)} />
+            ))}
+            {tags.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No tags yet.</li>}
+          </ul>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

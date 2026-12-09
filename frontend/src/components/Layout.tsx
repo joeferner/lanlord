@@ -1,6 +1,18 @@
 import { useRef, useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
-import { Bell, BookOpen, KeyRound, LogOut, MapPin, Menu, Settings as SettingsIcon, Tag as TagIcon } from "lucide-react";
+import {
+  Bell,
+  BookOpen,
+  KeyRound,
+  LogOut,
+  MapPin,
+  Menu,
+  Monitor,
+  Moon,
+  Settings as SettingsIcon,
+  Sun,
+  Tag as TagIcon,
+} from "lucide-react";
 import { systemProblem, useMe, useServerInfo, useSystemChecks } from "@/api/hooks";
 import { useLiveConnected, useLiveUpdates } from "@/api/live";
 import { AlertsDialog } from "@/components/AlertsDialog";
@@ -16,11 +28,15 @@ import {
   DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { cn } from "@/lib/utils";
 import { withBase } from "@/lib/base";
+import { setTheme, useTheme, type Theme } from "@/lib/theme";
 
 const navLink = cn(
   buttonVariants({ variant: "ghost" }),
@@ -39,6 +55,7 @@ export function Layout() {
   const [showTags, setShowTags] = useState(false);
   const [showLocations, setShowLocations] = useState(false);
   const { pathname } = useLocation();
+  const wide = useMediaQuery("(min-width: 640px)");
   // A device's page belongs to "Devices".
   const section = pathname.startsWith("/events") ? "events" : pathname.startsWith("/tools") ? "tools" : "devices";
 
@@ -61,6 +78,8 @@ export function Layout() {
               Tools
             </Link>
           </nav>
+          {/* On a phone the header has no room for it: the theme is chosen in the menu. */}
+          {wide && <ThemeMenu />}
           <HeaderMenu
             name={me && me.auth_mode !== "none" ? (me.name ?? "Signed in") : null}
             email={me?.email ?? null}
@@ -70,6 +89,7 @@ export function Layout() {
             version={info?.version ?? null}
             live={live}
             systemProblem={me?.role === "admin" && systemProblem(checks)}
+            themeInMenu={!wide}
             open={{ tags: () => setShowTags(true), locations: () => setShowLocations(true), tokens: () => setShowTokens(true), alerts: () => setShowAlerts(true), settings: () => setShowSettings(true) }}
           />
         </div>
@@ -89,6 +109,48 @@ export function Layout() {
   );
 }
 
+const themes: { value: Theme; label: string; icon: typeof Sun }[] = [
+  { value: "system", label: "System", icon: Monitor },
+  { value: "light", label: "Light", icon: Sun },
+  { value: "dark", label: "Dark", icon: Moon },
+];
+
+/** Light or dark: the OS setting unless the user picks one, which this browser remembers. */
+function ThemeMenu() {
+  const theme = useTheme();
+  const osDark = useMediaQuery("(prefers-color-scheme: dark)");
+  // The icon shows the theme in use: with "System", the OS's.
+  const dark = theme === "dark" || (theme === "system" && osDark);
+  const Icon = dark ? Moon : Sun;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="ml-auto" aria-label="Theme" title="Theme" />}>
+        <Icon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-36">
+        <ThemeItems />
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** The theme choices, in the theme menu or (on a phone) the main menu. */
+function ThemeItems() {
+  const theme = useTheme();
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>Theme</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={theme} onValueChange={(v: Theme) => setTheme(v)}>
+        {themes.map(({ value, label, icon: Icon }) => (
+          <DropdownMenuRadioItem key={value} value={value}>
+            <Icon /> {label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuGroup>
+  );
+}
+
 /** Everything that is not a section of the app: docs, admin setup, the account, and the version. */
 function HeaderMenu({
   name,
@@ -99,6 +161,7 @@ function HeaderMenu({
   version,
   live,
   systemProblem,
+  themeInMenu,
   open,
 }: {
   /** Shown when logged in (OIDC or proxy); `null` without login. */
@@ -112,6 +175,8 @@ function HeaderMenu({
   live: boolean;
   /** Some part of the server does not work fully: Settings says what. */
   systemProblem: boolean;
+  /** No room for the theme button in the header (a phone): the theme is chosen here. */
+  themeInMenu: boolean;
   open: Record<"tags" | "locations" | "tokens" | "alerts" | "settings", () => void>;
 }) {
   // Logging out is a real form POST: the server answers with a redirect to the provider's (or proxy's) logout.
@@ -119,7 +184,7 @@ function HeaderMenu({
   const liveText = live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically";
 
   return (
-    <div className="ml-auto">
+    <div className={themeInMenu ? "ml-auto" : undefined}>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label="Menu" />}>
           <Menu />
@@ -178,6 +243,12 @@ function HeaderMenu({
               <DropdownMenuItem onClick={() => logout.current?.submit()}>
                 <LogOut /> Log out
               </DropdownMenuItem>
+            </>
+          )}
+          {themeInMenu && (
+            <>
+              <DropdownMenuSeparator />
+              <ThemeItems />
             </>
           )}
           <DropdownMenuSeparator />

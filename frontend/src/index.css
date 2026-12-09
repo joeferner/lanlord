@@ -3,7 +3,7 @@
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/geist";
 
-/* Dark mode follows the OS: index.html sets `.dark` on <html> from prefers-color-scheme. */
+/* Dark mode: `.dark` on <html>, from the user's choice or the OS (src/lib/theme.ts, index.html). */
 @custom-variant dark (&:is(.dark *));
 
 @layer base {

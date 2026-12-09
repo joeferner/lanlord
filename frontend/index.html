@@ -7,13 +7,16 @@
     <meta name="color-scheme" content="light dark" />
     <title>lanlord</title>
     <script>
-      // Follow the OS light/dark setting (shadcn's dark styles key off `.dark`).
-      // Inline so the first paint already has the right theme.
+      // Light or dark before the first paint: the user's choice (src/lib/theme.ts), else the OS setting.
+      // shadcn's dark styles key off `.dark`; theme.ts keeps it up to date afterwards.
       (() => {
-        const dark = window.matchMedia("(prefers-color-scheme: dark)");
-        const apply = () => document.documentElement.classList.toggle("dark", dark.matches);
-        apply();
-        dark.addEventListener("change", apply);
+        let theme = null;
+        try {
+          theme = localStorage.getItem("lanlord-theme");
+        } catch {}
+        const dark = theme === "dark" || (theme !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
       })();
     </script>
   </head>

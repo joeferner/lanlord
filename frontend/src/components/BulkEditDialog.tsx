@@ -4,7 +4,16 @@ import { useBulkUpdateDevices, useLocations } from "@/api/hooks";
 import { DeviceTypeIcon } from "@/components/DeviceTypeIcon";
 import { TagInput } from "@/components/TagInput";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  dialogFormClassName,
+} from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Toggle } from "@/components/ui/toggle";
@@ -87,7 +96,7 @@ function BulkEditForm({
 
   return (
     <form
-      className="grid gap-4"
+      className={dialogFormClassName}
       onSubmit={(e) => {
         e.preventDefault();
         if (!changes) return;
@@ -100,91 +109,93 @@ function BulkEditForm({
         <DialogTitle>
           Edit {n} device{n === 1 ? "" : "s"}
         </DialogTitle>
-        <DialogDescription>Only the fields you change are applied; the rest stay as each device has them.</DialogDescription>
       </DialogHeader>
 
-      <div className="grid gap-2">
-        <Label htmlFor="bulk-location">Location</Label>
-        <Select items={locationItems} value={location} onValueChange={(v) => setLocation(v ?? KEEP)}>
-          <SelectTrigger id="bulk-location" className="w-full">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={KEEP}>Leave as is</SelectItem>
-            <SelectSeparator />
-            <SelectItem value="none">No location</SelectItem>
-            {locations.map((l) => (
-              <SelectItem key={l.id} value={String(l.id)}>
-                {l.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <YesNo id="bulk-known" label="Known" yes="Known" no="Unknown" value={known} onChange={setKnown} />
-        <YesNo id="bulk-watched" label="Watched" yes="Watched" no="Not watched" value={watched} onChange={setWatched} />
-      </div>
-      {watched === "yes" && noMac > 0 && (
-        <p className="-mt-2 text-xs text-muted-foreground">
-          {noMac} of them {noMac === 1 ? "has" : "have"} no MAC address and cannot be watched; {noMac === 1 ? "it is" : "they are"} skipped.
-        </p>
-      )}
-
-      <div className="grid gap-2">
-        <Label htmlFor="bulk-type">Type</Label>
-        <Select items={typeItems} value={type} onValueChange={(v) => setType(v ?? KEEP)}>
-          <SelectTrigger id="bulk-type" className="w-full">
-            <SelectValue>
-              {(v: string) => (
-                <span className="flex items-center gap-2">
-                  {v !== KEEP && v !== AUTO && <DeviceTypeIcon type={v as DeviceType} />}
-                  {typeItems[v]}
-                </span>
-              )}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={KEEP}>Leave as is</SelectItem>
-            <SelectSeparator />
-            <SelectItem value={AUTO}>Automatic</SelectItem>
-            {Object.keys(deviceTypes).map((t) => (
-              <SelectItem key={t} value={t}>
-                <DeviceTypeIcon type={t as DeviceType} />
-                {typeItems[t]}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      </div>
-
-      <div className="grid gap-2">
-        <Label htmlFor="bulk-add-tags">Add tags</Label>
-        <TagInput id="bulk-add-tags" value={addTags} onChange={setAddTags} />
-      </div>
-
-      {present.length > 0 && (
+      <DialogBody>
+        <DialogDescription>Only the fields you change are applied; the rest stay as each device has them.</DialogDescription>
         <div className="grid gap-2">
-          <Label id="bulk-remove-tags">Remove tags</Label>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="bulk-remove-tags">
-            {present.map((t) => (
-              <Toggle
-                key={t}
-                size="sm"
-                variant="outline"
-                pressed={removeTags.includes(t)}
-                onPressedChange={(on) => setRemoveTags((r) => (on ? [...r, t] : r.filter((x) => x !== t)))}
-                className="aria-pressed:border-destructive/50 aria-pressed:bg-destructive/10 aria-pressed:text-destructive aria-pressed:line-through"
-              >
-                {t}
-              </Toggle>
-            ))}
-          </div>
+          <Label htmlFor="bulk-location">Location</Label>
+          <Select items={locationItems} value={location} onValueChange={(v) => setLocation(v ?? KEEP)}>
+            <SelectTrigger id="bulk-location" className="w-full">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={KEEP}>Leave as is</SelectItem>
+              <SelectSeparator />
+              <SelectItem value="none">No location</SelectItem>
+              {locations.map((l) => (
+                <SelectItem key={l.id} value={String(l.id)}>
+                  {l.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
-      )}
 
-      {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
+        <div className="grid grid-cols-2 gap-4">
+          <YesNo id="bulk-known" label="Known" yes="Known" no="Unknown" value={known} onChange={setKnown} />
+          <YesNo id="bulk-watched" label="Watched" yes="Watched" no="Not watched" value={watched} onChange={setWatched} />
+        </div>
+        {watched === "yes" && noMac > 0 && (
+          <p className="-mt-2 text-xs text-muted-foreground">
+            {noMac} of them {noMac === 1 ? "has" : "have"} no MAC address and cannot be watched; {noMac === 1 ? "it is" : "they are"} skipped.
+          </p>
+        )}
+
+        <div className="grid gap-2">
+          <Label htmlFor="bulk-type">Type</Label>
+          <Select items={typeItems} value={type} onValueChange={(v) => setType(v ?? KEEP)}>
+            <SelectTrigger id="bulk-type" className="w-full">
+              <SelectValue>
+                {(v: string) => (
+                  <span className="flex items-center gap-2">
+                    {v !== KEEP && v !== AUTO && <DeviceTypeIcon type={v as DeviceType} />}
+                    {typeItems[v]}
+                  </span>
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={KEEP}>Leave as is</SelectItem>
+              <SelectSeparator />
+              <SelectItem value={AUTO}>Automatic</SelectItem>
+              {Object.keys(deviceTypes).map((t) => (
+                <SelectItem key={t} value={t}>
+                  <DeviceTypeIcon type={t as DeviceType} />
+                  {typeItems[t]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="grid gap-2">
+          <Label htmlFor="bulk-add-tags">Add tags</Label>
+          <TagInput id="bulk-add-tags" value={addTags} onChange={setAddTags} />
+        </div>
+
+        {present.length > 0 && (
+          <div className="grid gap-2">
+            <Label id="bulk-remove-tags">Remove tags</Label>
+            <div className="flex flex-wrap gap-1.5" role="group" aria-labelledby="bulk-remove-tags">
+              {present.map((t) => (
+                <Toggle
+                  key={t}
+                  size="sm"
+                  variant="outline"
+                  pressed={removeTags.includes(t)}
+                  onPressedChange={(on) => setRemoveTags((r) => (on ? [...r, t] : r.filter((x) => x !== t)))}
+                  className="aria-pressed:border-destructive/50 aria-pressed:bg-destructive/10 aria-pressed:text-destructive aria-pressed:line-through"
+                >
+                  {t}
+                </Toggle>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
+      </DialogBody>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} disabled={update.isPending}>

@@ -5,7 +5,16 @@ import { Button } from "@/components/ui/button";
 import { MqttHelp } from "@/components/MqttHelp";
 import { mqttStatusText } from "@/lib/mqtt";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  dialogFormClassName,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -16,19 +25,27 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const { data } = useSettings();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-md">
+      <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
-          <DialogDescription>How often the network is scanned, when devices count as offline and how long history is kept.</DialogDescription>
         </DialogHeader>
         {/* Remount when opened/closed so the form starts from the saved values. */}
         {data ? (
           <SettingsForm key={String(open)} settings={data} onDone={() => onOpenChange(false)} />
         ) : (
-          <p className="text-sm text-muted-foreground">Loading…</p>
+          <DialogBody>
+            <SettingsDescription />
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          </DialogBody>
         )}
       </DialogContent>
     </Dialog>
+  );
+}
+
+function SettingsDescription() {
+  return (
+    <DialogDescription>How often the network is scanned, when devices count as offline and how long history is kept.</DialogDescription>
   );
 }
 
@@ -77,146 +94,149 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
   const minMinutes = Math.max(0.5, Math.ceil(sweepSecs / 30) / 2);
 
   return (
-    <form onSubmit={submit} className="space-y-4">
-      <SystemStatus />
-      <MqttSection />
-      <div className="space-y-1.5">
-        <Label htmlFor="interval">Scan every (minutes)</Label>
-        <Input id="interval" type="number" min={minMinutes} max={1440} step={0.5} required value={minutes} onChange={(e) => setMinutes(e.target.value)} />
-        {minMinutes > 0.5 && (
+    <form onSubmit={submit} className={dialogFormClassName}>
+      <DialogBody className="block space-y-4">
+        <SettingsDescription />
+        <SystemStatus />
+        <MqttSection />
+        <div className="space-y-1.5">
+          <Label htmlFor="interval">Scan every (minutes)</Label>
+          <Input id="interval" type="number" min={minMinutes} max={1440} step={0.5} required value={minutes} onChange={(e) => setMinutes(e.target.value)} />
+          {minMinutes > 0.5 && (
+            <p className="text-xs text-muted-foreground">
+              A scan of {scan?.cidr} takes up to about {minMinutes} minutes, so it cannot run more often than that.
+            </p>
+          )}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="offline">Mark offline after missed scans</Label>
+          <Input id="offline" type="number" min={1} max={100} step={1} required value={offlineAfter} onChange={(e) => setOfflineAfter(e.target.value)} />
+          {offlineMinutes > 0 && (
+            <p className="text-xs text-muted-foreground">
+              A device goes offline about {offlineMinutes} minutes after it was last seen. Phones that sleep often miss single scans.
+            </p>
+          )}
+        </div>
+        <label className="flex cursor-pointer items-start gap-2.5">
+          <Checkbox className="mt-0.5" checked={passive} onCheckedChange={(v) => setPassive(v)} />
+          <span>
+            <span className="block text-sm font-medium">Notice devices between scans</span>
+            <span className="block text-xs text-muted-foreground">
+              Counts the ARP, DHCP, Bonjour and UPnP traffic devices send as a sighting: a device that sleeps through scans stays
+              online, one that comes back shows up within a couple of minutes, and new devices appear before the next scan.
+            </span>
+          </span>
+        </label>
+        <div className="space-y-1.5">
+          <Label htmlFor="router-presence">Trust the router's "online" alone for (minutes)</Label>
+          <Input
+            id="router-presence"
+            type="number"
+            min={0}
+            max={10080}
+            step={1}
+            required
+            value={routerMinutes}
+            onChange={(e) => setRouterMinutes(e.target.value)}
+          />
           <p className="text-xs text-muted-foreground">
-            A scan of {scan?.cidr} takes up to about {minMinutes} minutes, so it cannot run more often than that.
+            Routers can keep a device "online" long after it left. A device the router lists as online, but that has not answered
+            a scan or been noticed in this time (and whose router status did not just turn on), is not counted as seen. 0 always
+            trusts the router.
           </p>
-        )}
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="offline">Mark offline after missed scans</Label>
-        <Input id="offline" type="number" min={1} max={100} step={1} required value={offlineAfter} onChange={(e) => setOfflineAfter(e.target.value)} />
-        {offlineMinutes > 0 && (
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="retention">Keep history for (days)</Label>
+          <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />
+          <p className="text-xs text-muted-foreground">Older events (presence and IP changes) are deleted. Devices are kept.</p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="forget-random">Forget random-MAC devices offline for (days)</Label>
+          <Input id="forget-random" type="number" min={0} max={3650} step={1} required value={forgetRandom} onChange={(e) => setForgetRandom(e.target.value)} />
           <p className="text-xs text-muted-foreground">
-            A device goes offline about {offlineMinutes} minutes after it was last seen. Phones that sleep often miss single scans.
+            Phones and laptops leave a device behind when they change their private MAC. Those you never named, marked or edited are
+            deleted. 0 keeps them.
           </p>
-        )}
-      </div>
-      <label className="flex cursor-pointer items-start gap-2.5">
-        <Checkbox className="mt-0.5" checked={passive} onCheckedChange={(v) => setPassive(v)} />
-        <span>
-          <span className="block text-sm font-medium">Notice devices between scans</span>
-          <span className="block text-xs text-muted-foreground">
-            Counts the ARP, DHCP, Bonjour and UPnP traffic devices send as a sighting: a device that sleeps through scans stays
-            online, one that comes back shows up within a couple of minutes, and new devices appear before the next scan.
+        </div>
+        <label className="flex cursor-pointer items-start gap-2.5">
+          <Checkbox className="mt-0.5" checked={ssdp} onCheckedChange={(v) => setSsdp(v)} />
+          <span>
+            <span className="block text-sm font-medium">Ask UPnP devices who they are (SSDP)</span>
+            <span className="block text-xs text-muted-foreground">
+              Listens for UPnP announcements and reads the devices' descriptions: names, manufacturers and models of TVs, speakers,
+              printers, …
+            </span>
           </span>
-        </span>
-      </label>
-      <div className="space-y-1.5">
-        <Label htmlFor="router-presence">Trust the router's "online" alone for (minutes)</Label>
-        <Input
-          id="router-presence"
-          type="number"
-          min={0}
-          max={10080}
-          step={1}
-          required
-          value={routerMinutes}
-          onChange={(e) => setRouterMinutes(e.target.value)}
-        />
-        <p className="text-xs text-muted-foreground">
-          Routers can keep a device "online" long after it left. A device the router lists as online, but that has not answered
-          a scan or been noticed in this time (and whose router status did not just turn on), is not counted as seen. 0 always
-          trusts the router.
-        </p>
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="retention">Keep history for (days)</Label>
-        <Input id="retention" type="number" min={1} max={3650} step={1} required value={retention} onChange={(e) => setRetention(e.target.value)} />
-        <p className="text-xs text-muted-foreground">Older events (presence and IP changes) are deleted. Devices are kept.</p>
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="forget-random">Forget random-MAC devices offline for (days)</Label>
-        <Input id="forget-random" type="number" min={0} max={3650} step={1} required value={forgetRandom} onChange={(e) => setForgetRandom(e.target.value)} />
-        <p className="text-xs text-muted-foreground">
-          Phones and laptops leave a device behind when they change their private MAC. Those you never named, marked or edited are
-          deleted. 0 keeps them.
-        </p>
-      </div>
-      <label className="flex cursor-pointer items-start gap-2.5">
-        <Checkbox className="mt-0.5" checked={ssdp} onCheckedChange={(v) => setSsdp(v)} />
-        <span>
-          <span className="block text-sm font-medium">Ask UPnP devices who they are (SSDP)</span>
-          <span className="block text-xs text-muted-foreground">
-            Listens for UPnP announcements and reads the devices' descriptions: names, manufacturers and models of TVs, speakers,
-            printers, …
+        </label>
+        <label className="flex cursor-pointer items-start gap-2.5">
+          <Checkbox className="mt-0.5" checked={mdns} onCheckedChange={(v) => setMdns(v)} />
+          <span>
+            <span className="block text-sm font-medium">Listen to Bonjour (mDNS)</span>
+            <span className="block text-xs text-muted-foreground">
+              Collects the host names and services devices announce, and asks them after every scan: names of Macs, Google and
+              AirPlay speakers, printers, …
+            </span>
           </span>
-        </span>
-      </label>
-      <label className="flex cursor-pointer items-start gap-2.5">
-        <Checkbox className="mt-0.5" checked={mdns} onCheckedChange={(v) => setMdns(v)} />
-        <span>
-          <span className="block text-sm font-medium">Listen to Bonjour (mDNS)</span>
-          <span className="block text-xs text-muted-foreground">
-            Collects the host names and services devices announce, and asks them after every scan: names of Macs, Google and
-            AirPlay speakers, printers, …
+        </label>
+        <label className="flex cursor-pointer items-start gap-2.5">
+          <Checkbox className="mt-0.5" checked={dhcp} onCheckedChange={(v) => setDhcp(v)} />
+          <span>
+            <span className="block text-sm font-medium">Watch DHCP requests</span>
+            <span className="block text-xs text-muted-foreground">
+              Reads the host name and fingerprint devices send when they join the network, to name them and guess their operating
+              system.
+            </span>
           </span>
-        </span>
-      </label>
-      <label className="flex cursor-pointer items-start gap-2.5">
-        <Checkbox className="mt-0.5" checked={dhcp} onCheckedChange={(v) => setDhcp(v)} />
-        <span>
-          <span className="block text-sm font-medium">Watch DHCP requests</span>
-          <span className="block text-xs text-muted-foreground">
-            Reads the host name and fingerprint devices send when they join the network, to name them and guess their operating
-            system.
-          </span>
-        </span>
-      </label>
-      <div className="space-y-1.5">
-        <Label htmlFor="local-domains">Local domains</Label>
-        <Input
-          id="local-domains"
-          placeholder="ferner.home"
-          value={localDomains}
-          onChange={(e) => setLocalDomains(e.target.value)}
+        </label>
+        <div className="space-y-1.5">
+          <Label htmlFor="local-domains">Local domains</Label>
+          <Input
+            id="local-domains"
+            placeholder="ferner.home"
+            value={localDomains}
+            onChange={(e) => setLocalDomains(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            Removed from the end of automatic names, so nas.ferner.home shows as nas. Separate several with spaces. lan, local,
+            home.arpa, fritz.box and other common ones, and this server's DNS search domains, are removed anyway.
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="ignore-list">Ignore</Label>
+          <Input
+            id="ignore-list"
+            placeholder="aa:bb:cc:dd:ee:ff 172.17.0.0/16"
+            value={ignoreList}
+            onChange={(e) => setIgnoreList(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            MACs, addresses and subnets not to track, separated by spaces: Docker bridges, a neighbor's access point, a test range.
+            Nothing new is added for them. Devices that match are hidden, with their history kept, until you remove the entry.
+          </p>
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="vendor-overrides">Vendor names</Label>
+          <Textarea
+            id="vendor-overrides"
+            rows={3}
+            placeholder={"BC:24:11 Proxmox VM\n52:54:00 QEMU VM"}
+            className="font-mono text-xs"
+            value={vendorOverrides}
+            onChange={(e) => setVendorOverrides(e.target.value)}
+          />
+          <p className="text-xs text-muted-foreground">
+            One per line: a MAC prefix (2 to 12 hex digits), then the vendor to show for MACs that start with it. Ahead of the
+            built-in list; also names private MACs such as Docker's 02:42.
+          </p>
+        </div>
+        <ProbeSettings
+          disabled={disabledProbes}
+          onChange={setDisabledProbes}
+          refreshHours={refreshHours}
+          onRefreshHoursChange={setRefreshHours}
         />
-        <p className="text-xs text-muted-foreground">
-          Removed from the end of automatic names, so nas.ferner.home shows as nas. Separate several with spaces. lan, local,
-          home.arpa, fritz.box and other common ones, and this server's DNS search domains, are removed anyway.
-        </p>
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="ignore-list">Ignore</Label>
-        <Input
-          id="ignore-list"
-          placeholder="aa:bb:cc:dd:ee:ff 172.17.0.0/16"
-          value={ignoreList}
-          onChange={(e) => setIgnoreList(e.target.value)}
-        />
-        <p className="text-xs text-muted-foreground">
-          MACs, addresses and subnets not to track, separated by spaces: Docker bridges, a neighbor's access point, a test range.
-          Nothing new is added for them. Devices that match are hidden, with their history kept, until you remove the entry.
-        </p>
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor="vendor-overrides">Vendor names</Label>
-        <Textarea
-          id="vendor-overrides"
-          rows={3}
-          placeholder={"BC:24:11 Proxmox VM\n52:54:00 QEMU VM"}
-          className="font-mono text-xs"
-          value={vendorOverrides}
-          onChange={(e) => setVendorOverrides(e.target.value)}
-        />
-        <p className="text-xs text-muted-foreground">
-          One per line: a MAC prefix (2 to 12 hex digits), then the vendor to show for MACs that start with it. Ahead of the
-          built-in list; also names private MACs such as Docker's 02:42.
-        </p>
-      </div>
-      <ProbeSettings
-        disabled={disabledProbes}
-        onChange={setDisabledProbes}
-        refreshHours={refreshHours}
-        onRefreshHoursChange={setRefreshHours}
-      />
-      {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
+        {update.error && <p className="text-sm text-destructive">{update.error.message}</p>}
+      </DialogBody>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onDone}>
           Cancel
