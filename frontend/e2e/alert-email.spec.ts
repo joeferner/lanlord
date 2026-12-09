@@ -67,20 +67,20 @@ test("an email channel sends to every recipient", async ({ page }) => {
     await dialog.getByRole("button", { name: "Add channel" }).click();
     await dialog.getByLabel("Service").click();
     await page.getByRole("option", { name: "Email" }).click();
-    await dialog.getByLabel("Name").fill("Mail");
+    await dialog.getByLabel("Name", { exact: true }).fill("Mail");
     // No URL or HTTP headers for email.
     await expect(dialog.getByLabel("Server URL")).toHaveCount(0);
     await dialog.getByText("TLS (for servers with their own certificate)").click();
     await expect(dialog.getByText("Extra HTTP headers")).toHaveCount(0);
 
-    await dialog.getByLabel("SMTP server").fill("127.0.0.1");
-    await expect(dialog.getByLabel("Port")).toHaveAttribute("placeholder", "587");
-    await dialog.getByLabel("Encryption").click();
+    await dialog.getByLabel("SMTP server", { exact: true }).fill("127.0.0.1");
+    await expect(dialog.getByLabel("Port", { exact: true })).toHaveAttribute("placeholder", "587");
+    await dialog.getByLabel("Encryption", { exact: true }).click();
     await page.getByRole("option", { name: "None" }).click();
-    await expect(dialog.getByLabel("Port")).toHaveAttribute("placeholder", "25");
-    await dialog.getByLabel("Port").fill(String(port));
-    await dialog.getByLabel("From").fill("alerts@lan.example");
-    await dialog.getByLabel("To").fill("me@lan.example\npartner@lan.example");
+    await expect(dialog.getByLabel("Port", { exact: true })).toHaveAttribute("placeholder", "25");
+    await dialog.getByLabel("Port", { exact: true }).fill(String(port));
+    await dialog.getByLabel("From", { exact: true }).fill("alerts@lan.example");
+    await dialog.getByLabel("To", { exact: true }).fill("me@lan.example\npartner@lan.example");
     await dialog.getByLabel("Password (optional)").fill("bridge-pw");
 
     await dialog.getByRole("button", { name: "Send test" }).click();
@@ -96,16 +96,16 @@ test("an email channel sends to every recipient", async ({ page }) => {
 
     // Editing shows the settings; the password is kept without being shown.
     await dialog.getByRole("button", { name: "Edit Mail" }).click();
-    await expect(dialog.getByLabel("SMTP server")).toHaveValue("127.0.0.1");
-    await expect(dialog.getByLabel("Port")).toHaveValue(String(port));
-    await expect(dialog.getByLabel("To")).toHaveValue("me@lan.example\npartner@lan.example");
+    await expect(dialog.getByLabel("SMTP server", { exact: true })).toHaveValue("127.0.0.1");
+    await expect(dialog.getByLabel("Port", { exact: true })).toHaveValue(String(port));
+    await expect(dialog.getByLabel("To", { exact: true })).toHaveValue("me@lan.example\npartner@lan.example");
     await expect(dialog.getByLabel("Password (optional)")).toHaveAttribute("placeholder", "Stored; leave empty to keep it");
     await dialog.getByRole("button", { name: "Send test" }).click();
     await expect(dialog.getByRole("button", { name: "Sent" })).toBeVisible();
     expect(mails.at(-1)!.auth).toBe("alerts@lan.example:bridge-pw");
 
     // A bad address is refused, naming it.
-    await dialog.getByLabel("To").fill("me@lan.example; you@lan.example");
+    await dialog.getByLabel("To", { exact: true }).fill("me@lan.example; you@lan.example");
     await dialog.getByRole("button", { name: "Save" }).click();
     await expect(dialog).toContainText("is not an email address");
   } finally {
