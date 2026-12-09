@@ -25,7 +25,10 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { timeAgo } from "@/format";
 
-const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify" };
+const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify", webhook: "Webhook" };
+
+/** Placeholders of a webhook's body template (`PLACEHOLDERS` in `src/alerts/webhook.rs`). */
+const placeholders = ["event", "title", "message", "priority", "link", "time", "device_id", "name", "ip", "mac", "vendor"];
 
 /**
  * An extra header in the form. `stored` is the name it had when loaded: its
@@ -249,7 +252,8 @@ function Channels({ enabled }: { enabled: boolean }) {
       {channels.data?.length === 0 && editing !== "new" && (
         <p className="text-sm text-muted-foreground">
           No channels yet: alerts are only logged. Add an <a href="https://ntfy.sh" className="underline">ntfy</a> topic
-          or a <a href="https://gotify.net" className="underline">Gotify</a> server.
+          or a <a href="https://gotify.net" className="underline">Gotify</a> server, or send them to a webhook (Home
+          Assistant, n8n, Node-RED, Signal, Matrix, …).
         </p>
       )}
       {channels.error && <p className="text-sm text-destructive">{channels.error.message}</p>}
@@ -363,6 +367,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   );
   const [tlsVerify, setTlsVerify] = useState(channel?.tls_verify ?? true);
   const [caCert, setCaCert] = useState(channel?.ca_cert ?? "");
+  const [bodyTemplate, setBodyTemplate] = useState(channel?.body_template ?? "");
   const error = create.error ?? update.error;
 
   const submit = handled(async (e: FormEvent) => {
@@ -375,6 +380,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       headers: headersBody(headers),
       tls_verify: tlsVerify,
       ca_cert: caCert.trim() || null,
+      body_template: kind === "webhook" ? bodyTemplate.trim() || null : null,
       enabled,
       new_devices: newDevices,
       watched_devices: watched,
@@ -412,6 +418,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       headers: headersBody(headers),
       tls_verify: tlsVerify,
       ca_cert: caCert.trim() || null,
+      body_template: kind === "webhook" ? bodyTemplate.trim() || null : null,
     });
   };
   // A test result is about the settings it was sent with.
@@ -428,7 +435,18 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const advancedSet = (channel?.headers.length ?? 0) > 0 || !(channel?.tls_verify ?? true) || !!channel?.ca_cert;
 
   const hasStoredToken = channel?.has_token && !removeToken;
-  const tokenLabel = kind === "ntfy" ? "Access token (optional)" : "Application token";
+  const tokenLabel = { ntfy: "Access token (optional)", gotify: "Application token", webhook: "Signing secret (optional)" }[kind];
+  const tokenHint = {
+    ntfy: "Needed if the topic is protected.",
+    gotify: "Create an application in Gotify and copy its token.",
+    webhook:
+      "Signs each request: X-Lanlord-Signature is sha256= and the HMAC-SHA256 of the body, so the receiver can check it came from lanlord.",
+  }[kind];
+  const urlPlaceholder = {
+    ntfy: "https://ntfy.sh",
+    gotify: "https://gotify.example.com",
+    webhook: "https://homeassistant.lan/api/webhook/lanlord-alerts",
+  }[kind];
 
   return (
     <form onSubmit={submit} className="space-y-3 rounded-lg border bg-muted/40 p-3">
@@ -451,14 +469,14 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           <Input id="channel-name" required maxLength={100} value={name} onChange={(e) => edited(setName)(e.target.value)} placeholder="My phone" />
         </Field>
       </div>
-      <Field label="Server URL" htmlFor="channel-url">
+      <Field label={kind === "webhook" ? "Webhook URL" : "Server URL"} htmlFor="channel-url">
         <Input
           id="channel-url"
           type="url"
           required
           value={url}
           onChange={(e) => edited(setUrl)(e.target.value)}
-          placeholder={kind === "ntfy" ? "https://ntfy.sh" : "https://gotify.example.com"}
+          placeholder={urlPlaceholder}
         />
       </Field>
       {kind === "ntfy" && (
@@ -477,7 +495,7 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       <Field
         label={tokenLabel}
         htmlFor="channel-token"
-        hint={kind === "gotify" ? "Create an application in Gotify and copy its token." : "Needed if the topic is protected."}
+        hint={tokenHint}
       >
         <Input
           id="channel-token"
@@ -488,10 +506,35 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           onChange={(e) => edited(setToken)(e.target.value)}
           placeholder={hasStoredToken ? "Stored; leave empty to keep it" : ""}
         />
-        {channel?.has_token && kind === "ntfy" && !token && (
+        {channel?.has_token && kind !== "gotify" && !token && (
           <CheckboxField checked={removeToken} onChange={edited(setRemoveToken)} label="Remove the stored token" />
         )}
       </Field>
+      {kind === "webhook" && (
+        <div className="space-y-1.5">
+          <Label htmlFor="channel-body">Body template (optional)</Label>
+          <Textarea
+            id="channel-body"
+            className="max-h-60 font-mono text-xs"
+            spellCheck={false}
+            value={bodyTemplate}
+            onChange={(e) => edited(setBodyTemplate)(e.target.value)}
+            placeholder={'{"message": "{title}\\n{message}", "url": "{link}"}'}
+          />
+          <p className="text-xs text-muted-foreground">
+            Leave empty to POST JSON with the event, title, message, link and the devices it is about. Otherwise this is
+            sent, with placeholders filled in:{" "}
+            {placeholders.map((p, i) => (
+              <span key={p}>
+                {i > 0 && " "}
+                <code>{`{${p}}`}</code>
+              </span>
+            ))}
+            . Device placeholders are of the first device. If the template is JSON, it is sent as JSON and the values
+            are escaped, so put placeholders inside quotes; anything else is sent as plain text.
+          </p>
+        </div>
+      )}
       <details open={advancedSet} className="space-y-3">
         <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
           Headers and TLS (for servers behind a proxy or with their own certificate)

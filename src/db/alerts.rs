@@ -10,7 +10,7 @@ use crate::alerts::ChannelHeader;
 pub struct AlertChannelRow {
     pub id: i64,
     pub name: String,
-    /// `ntfy` or `gotify`.
+    /// `ntfy`, `gotify` or `webhook`.
     pub kind: String,
     pub enabled: bool,
     pub url: String,
@@ -23,6 +23,8 @@ pub struct AlertChannelRow {
     pub tls_verify: bool,
     /// PEM certificate(s) of a CA trusted besides the system's.
     pub ca_cert: Option<String>,
+    /// Webhook: the request body, with placeholders. `None`: the default JSON.
+    pub body_template: Option<String>,
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
@@ -44,6 +46,8 @@ pub struct AlertChannelFields {
     pub headers: Vec<ChannelHeader>,
     pub tls_verify: bool,
     pub ca_cert: Option<String>,
+    /// Webhook: the request body, with placeholders. `None`: the default JSON.
+    pub body_template: Option<String>,
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
@@ -83,6 +87,7 @@ impl From<&AlertChannelRow> for AlertChannelFields {
             headers: c.headers.0.clone(),
             tls_verify: c.tls_verify,
             ca_cert: c.ca_cert.clone(),
+            body_template: c.body_template.clone(),
             new_devices: c.new_devices,
             watched_devices: c.watched_devices,
             dhcp_servers: c.dhcp_servers,
@@ -111,7 +116,7 @@ macro_rules! select_channels {
         concat!(
             "SELECT id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
              dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-             ca_cert FROM alert_channels ",
+             ca_cert, body_template FROM alert_channels ",
             $rest
         )
     };
@@ -142,11 +147,11 @@ impl Db {
             sqlx::query_as(
                 "INSERT INTO alert_channels (name, kind, enabled, url, topic, token, new_devices, \
                  watched_devices, created_at, updated_at, dhcp_servers, ip_changes, open_ports, headers, \
-                 tls_verify, ca_cert) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15) \
+                 tls_verify, ca_cert, body_template) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16) \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
                  dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-                 ca_cert",
+                 ca_cert, body_template",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -163,6 +168,7 @@ impl Db {
             .bind(headers_json(&f.headers))
             .bind(f.tls_verify)
             .bind(&f.ca_cert)
+            .bind(&f.body_template)
             .fetch_one(p)
             .await
         })
@@ -179,11 +185,12 @@ impl Db {
             sqlx::query_as(
                 "UPDATE alert_channels SET name = $1, kind = $2, enabled = $3, url = $4, topic = $5, \
                  token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11, \
-                 ip_changes = $12, open_ports = $13, headers = $14, tls_verify = $15, ca_cert = $16 \
+                 ip_changes = $12, open_ports = $13, headers = $14, tls_verify = $15, ca_cert = $16, \
+                 body_template = $17 \
                  WHERE id = $10 \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
                  dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-                 ca_cert",
+                 ca_cert, body_template",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -201,6 +208,7 @@ impl Db {
             .bind(headers_json(&f.headers))
             .bind(f.tls_verify)
             .bind(&f.ca_cert)
+            .bind(&f.body_template)
             .fetch_optional(p)
             .await
         })

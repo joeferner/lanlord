@@ -41,6 +41,8 @@
 //! sweeps. Messages go to every enabled channel that takes the alert type.
 
 mod notifiers;
+mod payload;
+mod webhook;
 
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -48,6 +50,8 @@ use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 
 pub use notifiers::{ChannelHeader, ChannelKind, Notifier, http_client, parse_ca_cert};
+pub use payload::{AlertDevice, DhcpServerInfo, Event};
+pub use webhook::validate_template;
 
 use crate::{
     db::{AlertChannelRow, Db, Device, PortOpened, StaticIpChange},
@@ -82,6 +86,13 @@ pub struct Message {
     /// The page in lanlord the alert is about, a path such as `/devices/7`.
     /// With a public URL set, tapping the notification opens it.
     pub link: Option<String>,
+    /// What happened, for channels that pass alerts on as data.
+    pub event: Event,
+    /// The devices it is about; for `dhcp_server` the server, if it is a
+    /// known device.
+    pub devices: Vec<AlertDevice>,
+    /// `dhcp_server`: the server and the client it answered.
+    pub dhcp_server: Option<DhcpServerInfo>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -304,6 +315,9 @@ impl Dispatcher {
             priority: Priority::Default,
             tags: vec!["white_check_mark"],
             link: Some("/".into()),
+            event: Event::Test,
+            devices: Vec::new(),
+            dhcp_server: None,
         };
         self.send(channel, &msg).await
     }
@@ -363,7 +377,13 @@ impl Dispatcher {
     async fn send(&self, c: &AlertChannelRow, msg: &Message) -> anyhow::Result<()> {
         let kind = ChannelKind::parse(&c.kind)
             .ok_or_else(|| anyhow::anyhow!("unknown channel kind {:?}", c.kind))?;
-        let notifier = kind.notifier(&c.url, c.topic.as_deref(), c.token.as_deref(), &c.headers.0);
+        let notifier = kind.notifier(
+            &c.url,
+            c.topic.as_deref(),
+            c.token.as_deref(),
+            c.body_template.as_deref(),
+            &c.headers.0,
+        );
         let result = match self.client_for(c) {
             Ok(http) => {
                 notifier
@@ -672,6 +692,11 @@ fn nonblank(s: &Option<String>) -> Option<&str> {
     s.as_deref().map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// A device as data for an alert.
+fn alert_device(d: &Device) -> AlertDevice {
+    AlertDevice::new(d, label(d))
+}
+
 /// The device's page in lanlord.
 fn device_link(d: &Device) -> Option<String> {
     Some(format!("/devices/{}", d.id))
@@ -710,6 +735,9 @@ fn dhcp_server_message(
         link: server
             .and_then(device_link)
             .or_else(|| Some("/events".into())),
+        event: Event::DhcpServer,
+        devices: server.map(alert_device).into_iter().collect(),
+        dhcp_server: Some(a.into()),
     }
 }
 
@@ -720,6 +748,9 @@ fn new_device_message(d: &Device) -> Message {
         priority: Priority::Default,
         tags: vec!["new"],
         link: device_link(d),
+        event: Event::NewDevice,
+        devices: vec![alert_device(d)],
+        dhcp_server: None,
     }
 }
 
@@ -741,6 +772,9 @@ fn new_devices_summary(devices: &[Device]) -> Message {
         priority: Priority::Default,
         tags: vec!["new"],
         link: Some("/".into()),
+        event: Event::NewDevice,
+        devices: devices.iter().map(alert_device).collect(),
+        dhcp_server: None,
     }
 }
 
@@ -757,6 +791,9 @@ fn down_message(d: &Device, now: DateTime<Utc>) -> Message {
         priority: Priority::High,
         tags: vec!["warning"],
         link: device_link(d),
+        event: Event::DeviceDown,
+        devices: vec![alert_device(d)],
+        dhcp_server: None,
     }
 }
 
@@ -767,6 +804,9 @@ fn up_message(d: &Device) -> Message {
         priority: Priority::Default,
         tags: vec!["white_check_mark"],
         link: device_link(d),
+        event: Event::DeviceUp,
+        devices: vec![alert_device(d)],
+        dhcp_server: None,
     }
 }
 
@@ -781,6 +821,18 @@ fn ip_change_message(d: &Device, m: &IpMove) -> Message {
         priority: Priority::Default,
         tags: vec!["warning"],
         link: device_link(d),
+        event: Event::IpChange,
+        devices: vec![moved_device(d, m)],
+        dhcp_server: None,
+    }
+}
+
+/// A device that changed address, as data.
+fn moved_device(d: &Device, m: &IpMove) -> AlertDevice {
+    AlertDevice {
+        ip: Some(m.to.clone()),
+        previous_ip: Some(m.from.clone()),
+        ..alert_device(d)
     }
 }
 
@@ -799,6 +851,9 @@ fn ip_changes_summary(moves: &[(Device, IpMove)]) -> Message {
         priority: Priority::Default,
         tags: vec!["warning"],
         link: Some("/events".into()),
+        event: Event::IpChange,
+        devices: moves.iter().map(|(d, m)| moved_device(d, m)).collect(),
+        dhcp_server: None,
     }
 }
 
@@ -821,6 +876,17 @@ fn open_ports_message(d: &Device, ports: &[String]) -> Message {
         priority: Priority::Default,
         tags: vec!["warning"],
         link: device_link(d),
+        event: Event::OpenPorts,
+        devices: vec![ports_device(d, ports)],
+        dhcp_server: None,
+    }
+}
+
+/// A device with newly open ports, as data.
+fn ports_device(d: &Device, ports: &[String]) -> AlertDevice {
+    AlertDevice {
+        new_ports: ports.to_vec(),
+        ..alert_device(d)
     }
 }
 
@@ -839,6 +905,9 @@ fn open_ports_summary(opened: &[(Device, Vec<String>)]) -> Message {
         priority: Priority::Default,
         tags: vec!["warning"],
         link: Some("/events".into()),
+        event: Event::OpenPorts,
+        devices: opened.iter().map(|(d, p)| ports_device(d, p)).collect(),
+        dhcp_server: None,
     }
 }
 

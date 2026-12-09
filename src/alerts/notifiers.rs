@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use utoipa::ToSchema;
 
-use super::{Message, Priority};
+use super::{
+    Message, Priority,
+    webhook::{self, Webhook},
+};
 
 /// Sends alert messages somewhere.
 pub trait Notifier: Send + Sync {
@@ -33,6 +36,10 @@ pub enum ChannelKind {
     Ntfy,
     /// [Gotify](https://gotify.net): needs `url` and `token` (an application token).
     Gotify,
+    /// A generic webhook: POSTs each alert to `url`, as JSON with what it is
+    /// about, or as `body_template` with its placeholders filled in. With
+    /// `token`, each request is signed with it (`X-Lanlord-Signature`).
+    Webhook,
 }
 
 impl ChannelKind {
@@ -40,6 +47,7 @@ impl ChannelKind {
         match self {
             Self::Ntfy => "ntfy",
             Self::Gotify => "gotify",
+            Self::Webhook => "webhook",
         }
     }
 
@@ -47,6 +55,7 @@ impl ChannelKind {
         match s {
             "ntfy" => Some(Self::Ntfy),
             "gotify" => Some(Self::Gotify),
+            "webhook" => Some(Self::Webhook),
             _ => None,
         }
     }
@@ -68,6 +77,8 @@ impl ChannelKind {
             Self::Gotify => {
                 token.ok_or("a Gotify channel needs an application token")?;
             }
+            // The token (the signing secret) and the template are optional.
+            Self::Webhook => {}
         }
         Ok(())
     }
@@ -77,6 +88,7 @@ impl ChannelKind {
         match self {
             Self::Ntfy => "authorization",
             Self::Gotify => "x-gotify-key",
+            Self::Webhook => webhook::SIGNATURE_HEADER,
         }
     }
 
@@ -87,6 +99,7 @@ impl ChannelKind {
         url: &str,
         topic: Option<&str>,
         token: Option<&str>,
+        body_template: Option<&str>,
         headers: &[ChannelHeader],
     ) -> Box<dyn Notifier> {
         let base = url.trim_end_matches('/').to_string();
@@ -107,6 +120,13 @@ impl ChannelKind {
                 token: token.unwrap_or_default(),
                 headers,
             }),
+            // The URL as given: a trailing slash can matter to the receiver.
+            Self::Webhook => Box::new(Webhook {
+                url: url.to_string(),
+                secret: token,
+                template: body_template.map(str::to_string),
+                headers,
+            }),
         }
     }
 
@@ -119,6 +139,7 @@ impl ChannelKind {
             "host",
             "connection",
             "transfer-encoding",
+            webhook::EVENT_HEADER,
         ];
         if headers.len() > MAX_HEADERS {
             return Err(format!("at most {MAX_HEADERS} extra headers"));
@@ -187,7 +208,7 @@ pub fn parse_ca_cert(pem: &str) -> anyhow::Result<Vec<reqwest::Certificate>> {
     Ok(certs)
 }
 
-fn add_headers(
+pub(super) fn add_headers(
     mut req: reqwest::RequestBuilder,
     headers: &[(HeaderName, HeaderValue)],
 ) -> reqwest::RequestBuilder {
@@ -281,7 +302,7 @@ impl Notifier for Gotify {
 }
 
 /// Turns an error status into an error with (the start of) the server's answer.
-async fn check(res: reqwest::Response) -> anyhow::Result<()> {
+pub(super) async fn check(res: reqwest::Response) -> anyhow::Result<()> {
     let status = res.status();
     if status.is_success() {
         return Ok(());

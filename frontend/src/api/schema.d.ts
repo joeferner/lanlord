@@ -1032,6 +1032,12 @@ export interface components {
         };
         /** @description Where alerts are sent. The token and header values are never returned. */
         AlertChannel: {
+            /**
+             * @description Webhook: the request body, with placeholders such as `{ip}`; `null`:
+             *     the default JSON body.
+             * @example {"text": "{title} at {ip}"}
+             */
+            body_template?: string | null;
             /** @description PEM certificate(s) of a CA trusted besides the system's. */
             ca_cert?: string | null;
             /** Format: date-time */
@@ -1064,7 +1070,7 @@ export interface components {
             /** @description `false`: any TLS certificate is accepted (self-signed, expired, wrong name). */
             tls_verify: boolean;
             /**
-             * @description ntfy topic; `null` for Gotify.
+             * @description ntfy topic; `null` for other kinds.
              * @example lanlord-alerts
              */
             topic?: string | null;
@@ -1183,7 +1189,7 @@ export interface components {
          * @description Kinds of alert channels.
          * @enum {string}
          */
-        ChannelKind: "ntfy" | "gotify";
+        ChannelKind: "ntfy" | "gotify" | "webhook";
         /** @description One part of lanlord and whether it works. */
         Check: {
             /**
@@ -1206,6 +1212,11 @@ export interface components {
         /** @enum {string} */
         CheckState: "pending" | "ok" | "limited" | "failed" | "off";
         CreateAlertChannel: {
+            /**
+             * @description Webhook: the request body, with placeholders such as `{ip}`. Omit for
+             *     the default JSON body.
+             */
+            body_template?: string | null;
             /** @description PEM certificate(s) of a CA to trust besides the system's. */
             ca_cert?: string | null;
             dhcp_servers?: boolean;
@@ -1220,7 +1231,10 @@ export interface components {
             open_ports?: boolean;
             /** @description `false`: accept any TLS certificate. */
             tls_verify?: boolean;
-            /** @description ntfy access token (optional) or Gotify application token (required). */
+            /**
+             * @description ntfy access token (optional), Gotify application token (required) or
+             *     webhook signing secret (optional).
+             */
             token?: string | null;
             /**
              * @description ntfy topic (required for ntfy).
@@ -2395,6 +2409,7 @@ export interface components {
         };
         /** @description A channel to try before saving it. */
         TestAlertChannel: {
+            body_template?: string | null;
             ca_cert?: string | null;
             /** @description A header without a value takes the one stored in channel `id`. */
             headers?: components["schemas"]["HeaderInput"][];
@@ -2422,6 +2437,8 @@ export interface components {
         Topic: "devices" | "events" | "scan" | "settings" | "locations" | "tags" | "tokens" | "alerts" | "dhcp_servers";
         /** @description Changes to a channel. Omitted fields are left as they are. */
         UpdateAlertChannel: {
+            /** @description `null` or `""` removes it. */
+            body_template?: string | null;
             /** @description `null` or `""` removes it. */
             ca_cert?: string | null;
             dhcp_servers?: boolean | null;
