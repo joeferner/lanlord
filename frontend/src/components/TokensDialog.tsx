@@ -6,7 +6,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -36,29 +36,31 @@ export function TokensDialog({ open, onOpenChange }: { open: boolean; onOpenChan
       <DialogContent className="sm:max-w-xl">
         <DialogHeader>
           <DialogTitle>API tokens</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
           <DialogDescription>
             For scripts and integrations such as Home Assistant: send <code>Authorization: Bearer &lt;token&gt;</code>{" "}
             to the <a href={withBase("/api/docs")} className="underline">REST API</a>.
           </DialogDescription>
-        </DialogHeader>
-        {me?.auth_mode === "none" && (
-          <Alert>
-            <AlertTitle>Login is off</AlertTitle>
-            <AlertDescription>
-              With auth mode <code>none</code> the API is open to everyone and tokens are not checked. They take effect
-              once login (OIDC or proxy) is enabled.
-            </AlertDescription>
-          </Alert>
-        )}
-        {created && <NewToken token={created} />}
-        <ul className="-mx-4 max-h-80 divide-y overflow-y-auto border-y">
-          {tokens.data?.map((t) => (
-            <TokenRow key={t.id} token={t} />
-          ))}
-          {tokens.data?.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No API tokens yet.</li>}
-          {tokens.error && <li className="px-4 py-3 text-sm text-destructive">{tokens.error.message}</li>}
-        </ul>
-        <CreateTokenForm onCreated={setCreated} />
+          {me?.auth_mode === "none" && (
+            <Alert>
+              <AlertTitle>Login is off</AlertTitle>
+              <AlertDescription>
+                With auth mode <code>none</code> the API is open to everyone and tokens are not checked. They take effect
+                once login (OIDC or proxy) is enabled.
+              </AlertDescription>
+            </Alert>
+          )}
+          {created && <NewToken token={created} />}
+          <ul className="-mx-4 divide-y border-y">
+            {tokens.data?.map((t) => (
+              <TokenRow key={t.id} token={t} />
+            ))}
+            {tokens.data?.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No API tokens yet.</li>}
+            {tokens.error && <li className="px-4 py-3 text-sm text-destructive">{tokens.error.message}</li>}
+          </ul>
+          <CreateTokenForm onCreated={setCreated} />
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

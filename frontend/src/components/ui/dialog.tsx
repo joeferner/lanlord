@@ -39,6 +39,14 @@ function DialogOverlay({
   )
 }
 
+/** Whether the open dialog's header shows a close button (`DialogContent`'s `showCloseButton`). */
+const CloseButtonContext = React.createContext(true)
+
+/**
+ * The dialog box: a column of a fixed `DialogHeader`, a `DialogBody` that
+ * scrolls when the dialog is taller than the window, and a fixed `DialogFooter`.
+ * A `<form>` that wraps them takes `dialogFormClassName` to keep that layout.
+ */
 function DialogContent({
   className,
   children,
@@ -53,43 +61,62 @@ function DialogContent({
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-nested-dialog-open:brightness-90 dark:data-nested-dialog-open:brightness-60",
+          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl bg-popover text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95 data-nested-dialog-open:brightness-90 dark:data-nested-dialog-open:brightness-60",
           className
         )}
         {...props}
       >
-        {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-2 right-2"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon
-            />
-            <span className="sr-only">Close</span>
-          </DialogPrimitive.Close>
-        )}
+        <CloseButtonContext.Provider value={showCloseButton}>
+          {children}
+        </CloseButtonContext.Provider>
       </DialogPrimitive.Popup>
     </DialogPortal>
   )
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+/** For a `<form>` around a dialog's header, body and footer: passes the column layout through. */
+const dialogFormClassName = "flex min-h-0 flex-1 flex-col"
+
+/** The title and the close button; stays put while the body scrolls. A description goes in `DialogBody`. */
+function DialogHeader({
+  className,
+  children,
+  ...props
+}: React.ComponentProps<"div">) {
+  const showCloseButton = React.useContext(CloseButtonContext)
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className="flex min-h-13 shrink-0 items-center gap-2 border-b py-2 pr-2 pl-4"
+    >
+      <div className={cn("min-w-0 flex-1", !showCloseButton && "pr-2", className)} {...props}>
+        {children}
+      </div>
+      {showCloseButton && (
+        <DialogPrimitive.Close
+          data-slot="dialog-close"
+          render={<Button variant="ghost" size="icon-sm" className="shrink-0" />}
+        >
+          <XIcon />
+          <span className="sr-only">Close</span>
+        </DialogPrimitive.Close>
+      )}
+    </div>
+  )
+}
+
+/** The dialog's content between header and footer; scrolls when it does not fit. */
+function DialogBody({ className, ...props }: React.ComponentProps<"div">) {
+  return (
+    <div
+      data-slot="dialog-body"
+      className={cn("grid min-h-0 flex-1 content-start gap-4 overflow-y-auto p-4", className)}
       {...props}
     />
   )
 }
 
+/** The dialog's buttons; stays put while the body scrolls. */
 function DialogFooter({
   className,
   showCloseButton = false,
@@ -102,7 +129,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "flex shrink-0 flex-col-reverse gap-2 border-t bg-muted/50 px-4 py-3 sm:flex-row sm:justify-end",
         className
       )}
       {...props}
@@ -148,6 +175,7 @@ function DialogDescription({
 
 export {
   Dialog,
+  DialogBody,
   DialogClose,
   DialogContent,
   DialogDescription,
@@ -157,4 +185,5 @@ export {
   DialogPortal,
   DialogTitle,
   DialogTrigger,
+  dialogFormClassName,
 }

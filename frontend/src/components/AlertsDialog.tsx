@@ -18,7 +18,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -67,22 +67,24 @@ export function AlertsDialog({ open, onOpenChange }: { open: boolean; onOpenChan
   const { data: settings } = useSettings();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[676px]">
+      <DialogContent className="sm:max-w-[676px]">
         <DialogHeader>
           <DialogTitle>Alerts</DialogTitle>
+        </DialogHeader>
+        <DialogBody>
           <DialogDescription>
             Get notified about new devices, about watched devices going down and coming back up, and about DHCP
             servers that don't belong.
           </DialogDescription>
-        </DialogHeader>
-        {/* Remount when opened/closed so forms start from the saved values. */}
-        {settings ? (
-          <RulesForm key={String(open)} settings={settings} />
-        ) : (
-          <p className="text-sm text-muted-foreground">Loading…</p>
-        )}
-        {settings && <DhcpServers settings={settings} enabled={open} />}
-        <Channels key={`channels-${open}`} enabled={open} />
+          {/* Remount when opened/closed so forms start from the saved values. */}
+          {settings ? (
+            <RulesForm key={String(open)} settings={settings} />
+          ) : (
+            <p className="text-sm text-muted-foreground">Loading…</p>
+          )}
+          {settings && <DhcpServers settings={settings} enabled={open} />}
+          <Channels key={`channels-${open}`} enabled={open} />
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

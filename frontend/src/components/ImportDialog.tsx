@@ -4,7 +4,7 @@ import type { ImportReport, ImportRow } from "@/api/client";
 import { useImportDevices } from "@/api/hooks";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 
 const actionLabels: Record<ImportRow["action"], string> = {
@@ -63,66 +63,68 @@ export function ImportDialog({ open, onOpenChange }: { open: boolean; onOpenChan
 
   return (
     <Dialog open={open} onOpenChange={close}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-3xl">
+      <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>Import devices</DialogTitle>
+        </DialogHeader>
+
+        <DialogBody>
           <DialogDescription>
             A CSV file with a header row, like the export: name, macs, type, location, connected_to, connected_port, tags,
             comments, web_url, static_ip, watched and known. Rows match devices by MAC; others are added. Empty cells leave a field
             as it is. Nothing changes until you confirm.
           </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex items-center gap-3">
-          <input
-            ref={input}
-            type="file"
-            accept=".csv,text/csv"
-            className="hidden"
-            onChange={(e) => {
-              void choose(e.target.files?.[0]);
-              e.target.value = "";
-            }}
-          />
-          <Button variant="outline" disabled={importer.isPending || applied} onClick={() => input.current?.click()}>
-            <Upload /> {file ? "Choose another file" : "Choose a CSV file"}
-          </Button>
-          {file && <span className="truncate text-sm text-muted-foreground">{file.name}</span>}
-        </div>
-
-        {importer.error && <p className="text-sm text-destructive">{importer.error.message}</p>}
-        {importer.isPending && <p className="text-sm text-muted-foreground">Reading the file…</p>}
-
-        {report && !importer.isPending && (
-          <div className="space-y-3 text-sm">
-            <p className={cn(applied && "font-medium")}>
-              {applied ? "Imported: " : ""}
-              {summary(report, applied)}.
-            </p>
-            {report.new_locations.length > 0 && (
-              <p className="text-muted-foreground">
-                {applied ? "Created" : "New"} {report.new_locations.length === 1 ? "location" : "locations"}:{" "}
-                {report.new_locations.join(", ")}
-              </p>
-            )}
-            {report.ignored_columns.length > 0 && (
-              <p className="text-muted-foreground">Columns not imported: {report.ignored_columns.join(", ")}</p>
-            )}
-            {report.unchanged > 0 && (
-              <label className="flex items-center gap-2 text-muted-foreground">
-                <input type="checkbox" checked={showUnchanged} onChange={(e) => setShowUnchanged(e.target.checked)} />
-                Show unchanged rows
-              </label>
-            )}
-            {rows.length > 0 && (
-              <ul className="divide-y rounded-md border">
-                {rows.map((r) => (
-                  <RowItem key={r.line} row={r} />
-                ))}
-              </ul>
-            )}
+          <div className="flex items-center gap-3">
+            <input
+              ref={input}
+              type="file"
+              accept=".csv,text/csv"
+              className="hidden"
+              onChange={(e) => {
+                void choose(e.target.files?.[0]);
+                e.target.value = "";
+              }}
+            />
+            <Button variant="outline" disabled={importer.isPending || applied} onClick={() => input.current?.click()}>
+              <Upload /> {file ? "Choose another file" : "Choose a CSV file"}
+            </Button>
+            {file && <span className="truncate text-sm text-muted-foreground">{file.name}</span>}
           </div>
-        )}
+
+          {importer.error && <p className="text-sm text-destructive">{importer.error.message}</p>}
+          {importer.isPending && <p className="text-sm text-muted-foreground">Reading the file…</p>}
+
+          {report && !importer.isPending && (
+            <div className="space-y-3 text-sm">
+              <p className={cn(applied && "font-medium")}>
+                {applied ? "Imported: " : ""}
+                {summary(report, applied)}.
+              </p>
+              {report.new_locations.length > 0 && (
+                <p className="text-muted-foreground">
+                  {applied ? "Created" : "New"} {report.new_locations.length === 1 ? "location" : "locations"}:{" "}
+                  {report.new_locations.join(", ")}
+                </p>
+              )}
+              {report.ignored_columns.length > 0 && (
+                <p className="text-muted-foreground">Columns not imported: {report.ignored_columns.join(", ")}</p>
+              )}
+              {report.unchanged > 0 && (
+                <label className="flex items-center gap-2 text-muted-foreground">
+                  <input type="checkbox" checked={showUnchanged} onChange={(e) => setShowUnchanged(e.target.checked)} />
+                  Show unchanged rows
+                </label>
+              )}
+              {rows.length > 0 && (
+                <ul className="divide-y rounded-md border">
+                  {rows.map((r) => (
+                    <RowItem key={r.line} row={r} />
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </DialogBody>
 
         <DialogFooter>
           {applied ? (

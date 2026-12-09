@@ -4,7 +4,7 @@ import type { Device } from "@/api/client";
 import { useDevices, useMergeDevice } from "@/api/hooks";
 import { Button } from "@/components/ui/button";
 import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "@/components/ui/combobox";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
 import { displayName, timeAgo } from "@/format";
 
@@ -83,59 +83,61 @@ export function MergeDialog({
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Merge {name} into another device</DialogTitle>
+        </DialogHeader>
+
+        <DialogBody>
           <DialogDescription>
             For a device that came back under a new MAC address, such as a phone with a private Wi-Fi address.
           </DialogDescription>
-        </DialogHeader>
+          <div className="space-y-2">
+            <Label htmlFor="merge-target">Merge into</Label>
+            <Combobox
+              autoHighlight
+              items={items}
+              filter={null}
+              value={targetId}
+              onValueChange={(v: string | null) => setTargetId(v)}
+              inputValue={query}
+              onInputValueChange={setQuery}
+              itemToStringLabel={(id: string) => {
+                const d = byId.get(id);
+                return d ? displayName(d) : "";
+              }}
+            >
+              <ComboboxInput id="merge-target" className="w-full" placeholder="Search by name, IP or MAC" />
+              <ComboboxContent>
+                <ComboboxEmpty>No matching device</ComboboxEmpty>
+                <ComboboxList>
+                  {(id: string) => {
+                    const d = byId.get(id)!;
+                    return (
+                      <ComboboxItem key={id} value={id}>
+                        <span className="min-w-0">
+                          <span className="block truncate">{displayName(d)}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{hint(d)}</span>
+                        </span>
+                      </ComboboxItem>
+                    );
+                  }}
+                </ComboboxList>
+                {more > 0 && (
+                  <p className="border-t px-3 py-2 text-xs text-muted-foreground">
+                    {more} more devices: type to narrow down.
+                  </p>
+                )}
+              </ComboboxContent>
+            </Combobox>
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="merge-target">Merge into</Label>
-          <Combobox
-            autoHighlight
-            items={items}
-            filter={null}
-            value={targetId}
-            onValueChange={(v: string | null) => setTargetId(v)}
-            inputValue={query}
-            onInputValueChange={setQuery}
-            itemToStringLabel={(id: string) => {
-              const d = byId.get(id);
-              return d ? displayName(d) : "";
-            }}
-          >
-            <ComboboxInput id="merge-target" className="w-full" placeholder="Search by name, IP or MAC" />
-            <ComboboxContent>
-              <ComboboxEmpty>No matching device</ComboboxEmpty>
-              <ComboboxList>
-                {(id: string) => {
-                  const d = byId.get(id)!;
-                  return (
-                    <ComboboxItem key={id} value={id}>
-                      <span className="min-w-0">
-                        <span className="block truncate">{displayName(d)}</span>
-                        <span className="block truncate text-xs text-muted-foreground">{hint(d)}</span>
-                      </span>
-                    </ComboboxItem>
-                  );
-                }}
-              </ComboboxList>
-              {more > 0 && (
-                <p className="border-t px-3 py-2 text-xs text-muted-foreground">
-                  {more} more devices: type to narrow down.
-                </p>
-              )}
-            </ComboboxContent>
-          </Combobox>
-        </div>
-
-        {target && (
-          <p className="text-sm text-muted-foreground">
-            {name}&apos;s MAC addresses, history and tags move to <strong className="text-foreground">{displayName(target)}</strong>,
-            then {name} is deleted. {displayName(target)} keeps its own name, location, comments, type and alert settings.{" "}
-            <strong className="text-foreground">This cannot be undone.</strong>
-          </p>
-        )}
-        {merge.error && <p className="text-sm text-destructive">{merge.error.message}</p>}
+          {target && (
+            <p className="text-sm text-muted-foreground">
+              {name}&apos;s MAC addresses, history and tags move to <strong className="text-foreground">{displayName(target)}</strong>,
+              then {name} is deleted. {displayName(target)} keeps its own name, location, comments, type and alert settings.{" "}
+              <strong className="text-foreground">This cannot be undone.</strong>
+            </p>
+          )}
+          {merge.error && <p className="text-sm text-destructive">{merge.error.message}</p>}
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => close(false)} disabled={merge.isPending}>

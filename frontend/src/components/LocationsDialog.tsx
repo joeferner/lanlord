@@ -5,7 +5,7 @@ import type { Location } from "@/api/client";
 import { useCreateLocation, useDeleteLocation, useLocations, useRenameLocation, handled } from "@/api/hooks";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
 export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
@@ -24,27 +24,29 @@ export function LocationsDialog({ open, onOpenChange }: { open: boolean; onOpenC
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Locations</DialogTitle>
-          <DialogDescription>Places you can assign devices to.</DialogDescription>
         </DialogHeader>
-        <ul className="-mx-4 max-h-96 divide-y overflow-y-auto border-y">
-          {locations.map((l) => (
-            <LocationRow key={l.id} location={l} onNavigate={() => onOpenChange(false)} />
-          ))}
-          {locations.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No locations yet.</li>}
-        </ul>
-        <form
-          className="flex gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            add();
-          }}
-        >
-          <Input placeholder="New location" value={name} onChange={(e) => setName(e.target.value)} />
-          <Button type="submit" disabled={create.isPending}>
-            <Plus /> Add
-          </Button>
-        </form>
-        {create.error && <p className="text-xs text-destructive">{create.error.message}</p>}
+        <DialogBody>
+          <DialogDescription>Places you can assign devices to.</DialogDescription>
+          <ul className="-mx-4 divide-y border-y">
+            {locations.map((l) => (
+              <LocationRow key={l.id} location={l} onNavigate={() => onOpenChange(false)} />
+            ))}
+            {locations.length === 0 && <li className="px-4 py-3 text-sm text-muted-foreground">No locations yet.</li>}
+          </ul>
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              add();
+            }}
+          >
+            <Input placeholder="New location" value={name} onChange={(e) => setName(e.target.value)} />
+            <Button type="submit" disabled={create.isPending}>
+              <Plus /> Add
+            </Button>
+          </form>
+          {create.error && <p className="text-xs text-destructive">{create.error.message}</p>}
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );
