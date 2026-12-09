@@ -12,8 +12,10 @@ use utoipa::ToSchema;
 
 use super::{
     Message, Priority,
+    email::Email,
     webhook::{self, Webhook},
 };
+use crate::db::AlertChannelRow;
 
 /// Sends alert messages somewhere.
 pub trait Notifier: Send + Sync {
@@ -40,6 +42,9 @@ pub enum ChannelKind {
     /// about, or as `body_template` with its placeholders filled in. With
     /// `token`, each request is signed with it (`X-Lanlord-Signature`).
     Webhook,
+    /// Email over SMTP: needs `email` (server, From and To addresses);
+    /// `token` is the SMTP password, if the server wants a login.
+    Email,
 }
 
 impl ChannelKind {
@@ -48,6 +53,7 @@ impl ChannelKind {
             Self::Ntfy => "ntfy",
             Self::Gotify => "gotify",
             Self::Webhook => "webhook",
+            Self::Email => "email",
         }
     }
 
@@ -56,6 +62,7 @@ impl ChannelKind {
             "ntfy" => Some(Self::Ntfy),
             "gotify" => Some(Self::Gotify),
             "webhook" => Some(Self::Webhook),
+            "email" => Some(Self::Email),
             _ => None,
         }
     }
@@ -79,6 +86,8 @@ impl ChannelKind {
             }
             // The token (the signing secret) and the template are optional.
             Self::Webhook => {}
+            // Checked with its settings (`EmailSettings::validate`).
+            Self::Email => {}
         }
         Ok(())
     }
@@ -89,29 +98,27 @@ impl ChannelKind {
             Self::Ntfy => "authorization",
             Self::Gotify => "x-gotify-key",
             Self::Webhook => webhook::SIGNATURE_HEADER,
+            // Sends no HTTP headers at all.
+            Self::Email => "authorization",
         }
     }
 
-    /// The notifier for a channel of this kind. `validate` and
-    /// `validate_headers` must have passed.
-    pub fn notifier(
-        self,
-        url: &str,
-        topic: Option<&str>,
-        token: Option<&str>,
-        body_template: Option<&str>,
-        headers: &[ChannelHeader],
-    ) -> Box<dyn Notifier> {
-        let base = url.trim_end_matches('/').to_string();
-        let token = token.map(str::to_string);
-        let headers = headers
+    /// The notifier for a channel of this kind. `validate`,
+    /// `validate_headers` and, for email, `EmailSettings::validate` must
+    /// have passed.
+    pub fn notifier(self, c: &AlertChannelRow) -> anyhow::Result<Box<dyn Notifier>> {
+        let base = c.url.trim_end_matches('/').to_string();
+        let token = c.token.clone();
+        let headers = c
+            .headers
+            .0
             .iter()
             .filter_map(|h| Some((h.name.parse().ok()?, h.value.parse().ok()?)))
             .collect();
-        match self {
+        Ok(match self {
             Self::Ntfy => Box::new(Ntfy {
                 base,
-                topic: topic.unwrap_or_default().to_string(),
+                topic: c.topic.clone().unwrap_or_default(),
                 token,
                 headers,
             }),
@@ -122,12 +129,25 @@ impl ChannelKind {
             }),
             // The URL as given: a trailing slash can matter to the receiver.
             Self::Webhook => Box::new(Webhook {
-                url: url.to_string(),
+                url: c.url.clone(),
                 secret: token,
-                template: body_template.map(str::to_string),
+                template: c.body_template.clone(),
                 headers,
             }),
-        }
+            Self::Email => {
+                let settings = c
+                    .email
+                    .0
+                    .clone()
+                    .ok_or_else(|| anyhow::anyhow!("the email channel has no settings"))?;
+                Box::new(Email::new(
+                    settings,
+                    token.as_deref(),
+                    c.tls_verify,
+                    c.ca_cert.as_deref(),
+                ))
+            }
+        })
     }
 
     /// Checks extra headers; returns a message for the user. Headers lanlord
@@ -141,6 +161,9 @@ impl ChannelKind {
             "transfer-encoding",
             webhook::EVENT_HEADER,
         ];
+        if self == Self::Email && !headers.is_empty() {
+            return Err("an email channel sends no HTTP headers".into());
+        }
         if headers.len() > MAX_HEADERS {
             return Err(format!("at most {MAX_HEADERS} extra headers"));
         }

@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type MouseEvent, type ReactNode } from "react";
 import { Link } from "react-router";
 import { Check, Pencil, Plus, Send, Trash2, X } from "lucide-react";
-import type { AlertChannel, ChannelKind, DhcpServer, Settings } from "@/api/client";
+import type { AlertChannel, ChannelKind, DhcpServer, Settings, SmtpSecurity } from "@/api/client";
 import {
   handled,
   useAlertChannels,
@@ -25,7 +25,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { timeAgo } from "@/format";
 
-const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify", webhook: "Webhook" };
+const kindItems: Record<ChannelKind, string> = { ntfy: "ntfy", gotify: "Gotify", webhook: "Webhook", email: "Email" };
+
+const securityItems: Record<SmtpSecurity, string> = { starttls: "STARTTLS", tls: "TLS", none: "None" };
+/** The usual port for each kind of encryption (`SmtpSecurity::default_port`). */
+const defaultPorts: Record<SmtpSecurity, number> = { starttls: 587, tls: 465, none: 25 };
+
+/** Recipients typed one per line or separated by commas. */
+function recipients(text: string) {
+  return text
+    .split(/[\n,]/)
+    .map((a) => a.trim())
+    .filter(Boolean);
+}
 
 /** Placeholders of a webhook's body template (`PLACEHOLDERS` in `src/alerts/webhook.rs`). */
 const placeholders = ["event", "title", "message", "priority", "link", "time", "device_id", "name", "ip", "mac", "vendor"];
@@ -252,8 +264,8 @@ function Channels({ enabled }: { enabled: boolean }) {
       {channels.data?.length === 0 && editing !== "new" && (
         <p className="text-sm text-muted-foreground">
           No channels yet: alerts are only logged. Add an <a href="https://ntfy.sh" className="underline">ntfy</a> topic
-          or a <a href="https://gotify.net" className="underline">Gotify</a> server, or send them to a webhook (Home
-          Assistant, n8n, Node-RED, Signal, Matrix, …).
+          or a <a href="https://gotify.net" className="underline">Gotify</a> server, send them by email, or to a webhook
+          (Home Assistant, n8n, Node-RED, Signal, Matrix, …).
         </p>
       )}
       {channels.error && <p className="text-sm text-destructive">{channels.error.message}</p>}
@@ -290,7 +302,8 @@ function ChannelRow({ channel: c, onEdit }: { channel: AlertChannel; onEdit?: ()
           <p className="truncate text-xs text-muted-foreground" title={c.url}>
             {c.url}
             {c.topic && ` · topic ${c.topic}`}
-            {c.has_token && " · token set"}
+            {c.email && ` · to ${c.email.to.join(", ")}`}
+            {c.has_token && (c.kind === "email" ? " · password set" : " · token set")}
           </p>
           <p className="text-xs text-muted-foreground">
             {[
@@ -368,6 +381,24 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const [tlsVerify, setTlsVerify] = useState(channel?.tls_verify ?? true);
   const [caCert, setCaCert] = useState(channel?.ca_cert ?? "");
   const [bodyTemplate, setBodyTemplate] = useState(channel?.body_template ?? "");
+  const [smtpHost, setSmtpHost] = useState(channel?.email?.host ?? "");
+  const [security, setSecurity] = useState<SmtpSecurity>(channel?.email?.security ?? "starttls");
+  const [smtpPort, setSmtpPort] = useState(channel?.email?.port != null ? String(channel.email.port) : "");
+  const [username, setUsername] = useState(channel?.email?.username ?? "");
+  const [mailFrom, setMailFrom] = useState(channel?.email?.from ?? "");
+  const [mailTo, setMailTo] = useState(channel?.email?.to.join("\n") ?? "");
+  const isEmail = kind === "email";
+  // The server's settings for an email channel; other kinds use the URL.
+  const email = isEmail
+    ? {
+        host: smtpHost.trim(),
+        port: smtpPort.trim() ? Number(smtpPort) : null,
+        security,
+        username: username.trim() || null,
+        from: mailFrom.trim(),
+        to: recipients(mailTo),
+      }
+    : null;
   const error = create.error ?? update.error;
 
   const submit = handled(async (e: FormEvent) => {
@@ -375,12 +406,13 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
     const fields = {
       kind,
       name: name.trim(),
-      url: url.trim(),
+      url: isEmail ? "" : url.trim(),
       topic: kind === "ntfy" ? topic.trim() || null : null,
-      headers: headersBody(headers),
+      headers: isEmail ? [] : headersBody(headers),
       tls_verify: tlsVerify,
       ca_cert: caCert.trim() || null,
       body_template: kind === "webhook" ? bodyTemplate.trim() || null : null,
+      email,
       enabled,
       new_devices: newDevices,
       watched_devices: watched,
@@ -412,13 +444,14 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       id: channel?.id ?? null,
       kind,
       name: name.trim(),
-      url: url.trim(),
+      url: isEmail ? "" : url.trim(),
       topic: kind === "ntfy" ? topic.trim() || null : null,
       ...tokenField,
-      headers: headersBody(headers),
+      headers: isEmail ? [] : headersBody(headers),
       tls_verify: tlsVerify,
       ca_cert: caCert.trim() || null,
       body_template: kind === "webhook" ? bodyTemplate.trim() || null : null,
+      email,
     });
   };
   // A test result is about the settings it was sent with.
@@ -435,17 +468,25 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
   const advancedSet = (channel?.headers.length ?? 0) > 0 || !(channel?.tls_verify ?? true) || !!channel?.ca_cert;
 
   const hasStoredToken = channel?.has_token && !removeToken;
-  const tokenLabel = { ntfy: "Access token (optional)", gotify: "Application token", webhook: "Signing secret (optional)" }[kind];
+  const tokenLabel = {
+    ntfy: "Access token (optional)",
+    gotify: "Application token",
+    webhook: "Signing secret (optional)",
+    email: "Password (optional)",
+  }[kind];
   const tokenHint = {
     ntfy: "Needed if the topic is protected.",
     gotify: "Create an application in Gotify and copy its token.",
     webhook:
       "Signs each request: X-Lanlord-Signature is sha256= and the HMAC-SHA256 of the body, so the receiver can check it came from lanlord.",
+    email:
+      "For Gmail and Office 365 with two-step sign-in, an app password. Leave empty if the server takes mail without a login.",
   }[kind];
   const urlPlaceholder = {
     ntfy: "https://ntfy.sh",
     gotify: "https://gotify.example.com",
     webhook: "https://homeassistant.lan/api/webhook/lanlord-alerts",
+    email: "",
   }[kind];
 
   return (
@@ -469,16 +510,94 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           <Input id="channel-name" required maxLength={100} value={name} onChange={(e) => edited(setName)(e.target.value)} placeholder="My phone" />
         </Field>
       </div>
-      <Field label={kind === "webhook" ? "Webhook URL" : "Server URL"} htmlFor="channel-url">
-        <Input
-          id="channel-url"
-          type="url"
-          required
-          value={url}
-          onChange={(e) => edited(setUrl)(e.target.value)}
-          placeholder={urlPlaceholder}
-        />
-      </Field>
+      {isEmail ? (
+        <>
+          <div className="grid grid-cols-[1fr_7rem_6rem] gap-2">
+            <Field label="SMTP server" htmlFor="channel-smtp-host">
+              <Input
+                id="channel-smtp-host"
+                required
+                maxLength={254}
+                value={smtpHost}
+                onChange={(e) => edited(setSmtpHost)(e.target.value)}
+                placeholder="smtp.gmail.com"
+              />
+            </Field>
+            <Field label="Encryption" htmlFor="channel-smtp-security">
+              <Select
+                items={securityItems}
+                value={security}
+                onValueChange={(v) => v && edited(setSecurity)(v as SmtpSecurity)}
+              >
+                <SelectTrigger id="channel-smtp-security" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.entries(securityItems).map(([value, label]) => (
+                    <SelectItem key={value} value={value}>
+                      {label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+            <Field label="Port" htmlFor="channel-smtp-port">
+              <Input
+                id="channel-smtp-port"
+                type="number"
+                min={1}
+                max={65535}
+                step={1}
+                value={smtpPort}
+                onChange={(e) => edited(setSmtpPort)(e.target.value)}
+                placeholder={String(defaultPorts[security])}
+              />
+            </Field>
+          </div>
+          <p className="-mt-1.5 text-xs text-muted-foreground">
+            STARTTLS is usual on port 587 (Gmail, Office 365), TLS on 465. Choose None only for a server on your own
+            network, such as ProtonMail Bridge.
+          </p>
+          <Field label="From" htmlFor="channel-mail-from" hint="The sender address. Usually the account you log in with.">
+            <Input
+              id="channel-mail-from"
+              required
+              value={mailFrom}
+              onChange={(e) => edited(setMailFrom)(e.target.value)}
+              placeholder="me@gmail.com"
+            />
+          </Field>
+          <Field label="To" htmlFor="channel-mail-to" hint="One address per line, or separated by commas; up to 20.">
+            <Textarea
+              id="channel-mail-to"
+              required
+              rows={2}
+              value={mailTo}
+              onChange={(e) => edited(setMailTo)(e.target.value)}
+              placeholder={"me@example.com\npartner@example.com"}
+            />
+          </Field>
+          <Field label="Username (optional)" htmlFor="channel-smtp-user" hint="If the login is not the From address.">
+            <Input
+              id="channel-smtp-user"
+              autoComplete="off"
+              value={username}
+              onChange={(e) => edited(setUsername)(e.target.value)}
+            />
+          </Field>
+        </>
+      ) : (
+        <Field label={kind === "webhook" ? "Webhook URL" : "Server URL"} htmlFor="channel-url">
+          <Input
+            id="channel-url"
+            type="url"
+            required
+            value={url}
+            onChange={(e) => edited(setUrl)(e.target.value)}
+            placeholder={urlPlaceholder}
+          />
+        </Field>
+      )}
       {kind === "ntfy" && (
         <Field label="Topic" htmlFor="channel-topic" hint="On a public server, pick a name that is hard to guess: anyone who knows it can read the alerts.">
           <Input
@@ -507,7 +626,11 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
           placeholder={hasStoredToken ? "Stored; leave empty to keep it" : ""}
         />
         {channel?.has_token && kind !== "gotify" && !token && (
-          <CheckboxField checked={removeToken} onChange={edited(setRemoveToken)} label="Remove the stored token" />
+          <CheckboxField
+            checked={removeToken}
+            onChange={edited(setRemoveToken)}
+            label={isEmail ? "Remove the stored password" : "Remove the stored token"}
+          />
         )}
       </Field>
       {kind === "webhook" && (
@@ -537,48 +660,52 @@ function ChannelForm({ channel, onDone }: { channel: AlertChannel | null; onDone
       )}
       <details open={advancedSet} className="space-y-3">
         <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
-          Headers and TLS (for servers behind a proxy or with their own certificate)
+          {isEmail
+            ? "TLS (for servers with their own certificate)"
+            : "Headers and TLS (for servers behind a proxy or with their own certificate)"}
         </summary>
         <div className="mt-3 space-y-3">
-          <div className="space-y-1.5">
-            <Label>Extra HTTP headers</Label>
-            {headers.map((h) => (
-              <div key={h.key} className="grid grid-cols-[1fr_1fr_auto] gap-2">
-                <Input
-                  aria-label="Header name"
-                  required={!!h.value}
-                  value={h.name}
-                  onChange={(e) => setHeader(h.key, { name: e.target.value })}
-                  placeholder="P-Access-Token"
-                />
-                <Input
-                  aria-label={`Value of ${h.name || "the header"}`}
-                  type="password"
-                  autoComplete="off"
-                  required={!!h.name.trim() && h.stored?.toLowerCase() !== h.name.trim().toLowerCase()}
-                  value={h.value}
-                  onChange={(e) => setHeader(h.key, { value: e.target.value })}
-                  placeholder={h.stored !== null ? "Stored; leave empty to keep it" : "Value"}
-                />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={`Remove header ${h.name}`}
-                  onClick={() => edited(setHeaders)(headers.filter((x) => x.key !== h.key))}
-                >
-                  <X />
-                </Button>
-              </div>
-            ))}
-            <Button type="button" variant="outline" size="sm" onClick={addHeader} disabled={headers.length >= 10}>
-              <Plus /> Add header
-            </Button>
-            <p className="text-xs text-muted-foreground">
-              Sent with every alert, e.g. the access token of a reverse proxy (Pangolin, Cloudflare Access) in front of
-              the server. Values are stored like the token and not shown again.
-            </p>
-          </div>
+          {!isEmail && (
+            <div className="space-y-1.5">
+              <Label>Extra HTTP headers</Label>
+              {headers.map((h) => (
+                <div key={h.key} className="grid grid-cols-[1fr_1fr_auto] gap-2">
+                  <Input
+                    aria-label="Header name"
+                    required={!!h.value}
+                    value={h.name}
+                    onChange={(e) => setHeader(h.key, { name: e.target.value })}
+                    placeholder="P-Access-Token"
+                  />
+                  <Input
+                    aria-label={`Value of ${h.name || "the header"}`}
+                    type="password"
+                    autoComplete="off"
+                    required={!!h.name.trim() && h.stored?.toLowerCase() !== h.name.trim().toLowerCase()}
+                    value={h.value}
+                    onChange={(e) => setHeader(h.key, { value: e.target.value })}
+                    placeholder={h.stored !== null ? "Stored; leave empty to keep it" : "Value"}
+                  />
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Remove header ${h.name}`}
+                    onClick={() => edited(setHeaders)(headers.filter((x) => x.key !== h.key))}
+                  >
+                    <X />
+                  </Button>
+                </div>
+              ))}
+              <Button type="button" variant="outline" size="sm" onClick={addHeader} disabled={headers.length >= 10}>
+                <Plus /> Add header
+              </Button>
+              <p className="text-xs text-muted-foreground">
+                Sent with every alert, e.g. the access token of a reverse proxy (Pangolin, Cloudflare Access) in front of
+                the server. Values are stored like the token and not shown again.
+              </p>
+            </div>
+          )}
           <CheckboxField
             checked={tlsVerify}
             onChange={edited(setTlsVerify)}

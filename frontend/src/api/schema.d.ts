@@ -1044,6 +1044,7 @@ export interface components {
             created_at: string;
             /** @description Gets alerts about DHCP servers that are not trusted. */
             dhcp_servers: boolean;
+            email?: components["schemas"]["EmailSettings"] | null;
             /** @description Disabled channels get no alerts (test messages still work). */
             enabled: boolean;
             /** @description Whether a token is stored. */
@@ -1077,7 +1078,7 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
             /**
-             * @description Server URL.
+             * @description Server URL. For email, `smtp://host:port`, from `email`.
              * @example https://ntfy.sh
              */
             url: string;
@@ -1189,7 +1190,7 @@ export interface components {
          * @description Kinds of alert channels.
          * @enum {string}
          */
-        ChannelKind: "ntfy" | "gotify" | "webhook";
+        ChannelKind: "ntfy" | "gotify" | "webhook" | "email";
         /** @description One part of lanlord and whether it works. */
         Check: {
             /**
@@ -1220,6 +1221,7 @@ export interface components {
             /** @description PEM certificate(s) of a CA to trust besides the system's. */
             ca_cert?: string | null;
             dhcp_servers?: boolean;
+            email?: components["schemas"]["EmailSettings"] | null;
             enabled?: boolean;
             /** @description Extra HTTP headers, e.g. for a reverse proxy in front of the server. */
             headers?: components["schemas"]["HeaderInput"][];
@@ -1232,8 +1234,8 @@ export interface components {
             /** @description `false`: accept any TLS certificate. */
             tls_verify?: boolean;
             /**
-             * @description ntfy access token (optional), Gotify application token (required) or
-             *     webhook signing secret (optional).
+             * @description ntfy access token (optional), Gotify application token (required),
+             *     webhook signing secret (optional) or SMTP password (optional).
              */
             token?: string | null;
             /**
@@ -1242,10 +1244,11 @@ export interface components {
              */
             topic?: string | null;
             /**
-             * @description Server URL, e.g. `https://ntfy.sh` or your Gotify server.
+             * @description Server URL, e.g. `https://ntfy.sh` or your Gotify server. Not used
+             *     for email (the server is in `email`).
              * @example https://ntfy.sh
              */
-            url: string;
+            url?: string;
             watched_devices?: boolean;
         };
         CreateApiToken: {
@@ -1580,6 +1583,43 @@ export interface components {
              * @description The device it would have been merged into.
              */
             target_id: number;
+        };
+        /** @description An email channel's settings. The password is the channel's `token`. */
+        EmailSettings: {
+            /**
+             * @description The sender: an address, or a name and address. A bare address is sent
+             *     with the name "lanlord".
+             * @example me@gmail.com
+             */
+            from: string;
+            /**
+             * @description The SMTP server's host name or IP address.
+             * @example smtp.gmail.com
+             */
+            host: string;
+            /**
+             * Format: int32
+             * @description The server's port; leave out for the usual one (587 for STARTTLS, 465
+             *     for TLS, 25 without encryption). Always set in answers.
+             * @example 587
+             */
+            port?: number | null;
+            security?: components["schemas"]["SmtpSecurity"];
+            /**
+             * @description The recipients (at least one, at most 20). Each gets the same mail,
+             *     with all of them in `To`.
+             * @example [
+             *       "me@example.com",
+             *       "partner@example.com"
+             *     ]
+             */
+            to: string[];
+            /**
+             * @description The login name, if it differs from the From address. Used only with
+             *     a password.
+             * @example me@gmail.com
+             */
+            username?: string | null;
         };
         /** @description Error body returned by every endpoint. */
         ErrorBody: {
@@ -2342,6 +2382,11 @@ export interface components {
             vendor_overrides: components["schemas"]["VendorOverride"][];
         };
         /**
+         * @description How the connection to the SMTP server is encrypted.
+         * @enum {string}
+         */
+        SmtpSecurity: "starttls" | "tls" | "none";
+        /**
          * @description Device counts for dashboards, e.g. a Homepage widget.
          *
          *     Devices without a MAC (added by hand) and ignored devices are not counted,
@@ -2411,6 +2456,7 @@ export interface components {
         TestAlertChannel: {
             body_template?: string | null;
             ca_cert?: string | null;
+            email?: components["schemas"]["EmailSettings"] | null;
             /** @description A header without a value takes the one stored in channel `id`. */
             headers?: components["schemas"]["HeaderInput"][];
             /**
@@ -2428,7 +2474,7 @@ export interface components {
             /** @example lanlord-alerts */
             topic?: string | null;
             /** @example https://ntfy.sh */
-            url: string;
+            url?: string;
         };
         /**
          * @description A kind of data that changed. Clients refetch what they show of it.
@@ -2442,6 +2488,7 @@ export interface components {
             /** @description `null` or `""` removes it. */
             ca_cert?: string | null;
             dhcp_servers?: boolean | null;
+            email?: components["schemas"]["EmailSettings"] | null;
             enabled?: boolean | null;
             /**
              * @description Omit to keep the headers; a list replaces them (an entry without a

@@ -9,7 +9,7 @@ optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
 > name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. It sends
-> new-device, up/down, static IP change and new open port alerts (ntfy, Gotify, webhook), reads names and reservations from TP-Link Deco
+> new-device, up/down, static IP change and new open port alerts (ntfy, Gotify, webhook, email), reads names and reservations from TP-Link Deco
 > routers, and learns names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
 > [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
@@ -901,6 +901,28 @@ let it in, such as `Authorization: Bearer …` for a Matrix room.
 
 With a **signing secret**, each request has `X-Lanlord-Signature: sha256=<hex>`, the HMAC-SHA256 of the body with the
 secret, computed over the exact bytes sent. Check it against the raw body before parsing it.
+
+#### Email
+
+An **Email** channel sends each alert as a plain-text mail over SMTP: the alert's title is the subject, and the body is
+its text and, with `public_url` set, the link to lanlord. List up to 20 recipients; they all get the same mail. Urgent
+alerts (a watched device down, an unknown DHCP server) are marked `Importance: high`.
+
+| Service | SMTP server | Encryption | Port | Login |
+|---|---|---|---|---|
+| Gmail | `smtp.gmail.com` | STARTTLS | 587 | your address and an [app password](https://myaccount.google.com/apppasswords) |
+| Office 365 | `smtp.office365.com` | STARTTLS | 587 | your address and password; the mailbox needs SMTP AUTH turned on |
+| ProtonMail Bridge | the Bridge's host | STARTTLS | 1025 | the user name and password Bridge shows |
+| A relay on your network | its host | None | 25 | often none |
+
+The password is stored like the other channels' tokens and never shown again. Without a password lanlord does not log
+in. The username defaults to the From address. With STARTTLS, lanlord does not send mail if the server does not offer
+it. Choose **None** only for a server on your own network. Certificates are checked as for the other channels: for a
+self-signed one, such as ProtonMail Bridge's, paste it under **TLS** or turn the check off.
+
+Each step of the SMTP conversation gets 15 seconds. **Send test** shows what went wrong, for example the server's
+answer to a refused login. A server that does not answer at all usually means the encryption does not match the port:
+a server on port 465 expects TLS from the start, and one on 587 expects STARTTLS.
 
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>

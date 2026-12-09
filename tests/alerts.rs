@@ -70,35 +70,16 @@ impl FakeServer {
     /// The same server over HTTPS, with a certificate for `localhost` issued
     /// by a CA of its own. Also returns that CA's certificate (PEM).
     async fn start_tls() -> (Self, String) {
-        let ca_key = rcgen::KeyPair::generate().unwrap();
-        let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
-        ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-        let ca = rcgen::CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
-        let key = rcgen::KeyPair::generate().unwrap();
-        let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
-            .unwrap()
-            .signed_by(&key, &ca)
-            .unwrap();
-        let config = tokio_rustls::rustls::ServerConfig::builder_with_provider(Arc::new(
-            tokio_rustls::rustls::crypto::ring::default_provider(),
-        ))
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(
-            vec![cert.der().clone()],
-            tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
-        )
-        .unwrap();
+        let (config, ca) = tls_config();
         let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("https://localhost:{}", tcp.local_addr().unwrap().port());
         let listener = TlsListener {
             tcp,
-            acceptor: tokio_rustls::TlsAcceptor::from(Arc::new(config)),
+            acceptor: tokio_rustls::TlsAcceptor::from(config),
         };
         let (app, received) = Self::app();
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (Self { url, received }, ca.pem())
+        (Self { url, received }, ca)
     }
 
     fn app() -> (Router, Arc<Mutex<Vec<Received>>>) {
@@ -135,6 +116,32 @@ impl FakeServer {
     fn take(&self) -> Vec<Received> {
         std::mem::take(&mut *self.received.lock().unwrap())
     }
+}
+
+/// A TLS server configuration with a certificate for `localhost` issued by
+/// a CA of its own, and that CA's certificate (PEM).
+fn tls_config() -> (Arc<tokio_rustls::rustls::ServerConfig>, String) {
+    let ca_key = rcgen::KeyPair::generate().unwrap();
+    let mut ca_params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+    ca_params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+    let ca = rcgen::CertifiedIssuer::self_signed(ca_params, ca_key).unwrap();
+    let key = rcgen::KeyPair::generate().unwrap();
+    let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
+        .unwrap()
+        .signed_by(&key, &ca)
+        .unwrap();
+    let config = tokio_rustls::rustls::ServerConfig::builder_with_provider(Arc::new(
+        tokio_rustls::rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .unwrap()
+    .with_no_client_auth()
+    .with_single_cert(
+        vec![cert.der().clone()],
+        tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+    )
+    .unwrap();
+    (Arc::new(config), ca.pem())
 }
 
 /// Accepts TLS connections; failed handshakes (a client rejecting the
@@ -176,6 +183,7 @@ fn ntfy(url: &str) -> AlertChannelFields {
         tls_verify: true,
         ca_cert: None,
         body_template: None,
+        email: None,
         new_devices: true,
         watched_devices: false,
         dhcp_servers: false,
@@ -196,6 +204,7 @@ fn gotify(url: &str) -> AlertChannelFields {
         tls_verify: true,
         ca_cert: None,
         body_template: None,
+        email: None,
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,
@@ -1443,4 +1452,429 @@ async fn webhook_body_templates() {
     assert_eq!(ch["body_template"], Value::Null);
     call(&app, "POST", &format!("{path}/test"), None).await;
     assert_eq!(server.take()[0].body["title"], "lanlord test alert");
+}
+
+/// A mail the fake SMTP server accepted.
+#[derive(Debug, Clone, Default)]
+struct Mail {
+    /// Whether the connection was encrypted when the mail was sent.
+    tls: bool,
+    /// The login (`AUTH PLAIN`), as user and password.
+    auth: Option<(String, String)>,
+    from: String,
+    to: Vec<String>,
+    /// The message as sent, headers and body.
+    data: String,
+}
+
+/// How the fake SMTP server talks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SmtpMode {
+    /// Plain text, no STARTTLS offered.
+    Plain,
+    /// Plain text, upgraded with STARTTLS.
+    StartTls,
+    /// TLS from the start.
+    Tls,
+}
+
+/// An SMTP server that records the mails it gets. The password `wrong` is
+/// refused.
+struct FakeSmtp {
+    port: u16,
+    /// The CA of its certificate (for `localhost`), PEM.
+    ca: String,
+    mails: Arc<Mutex<Vec<Mail>>>,
+}
+
+impl FakeSmtp {
+    async fn start(mode: SmtpMode) -> Self {
+        let (config, ca) = tls_config();
+        let acceptor = tokio_rustls::TlsAcceptor::from(config);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let mails = Arc::new(Mutex::new(Vec::new()));
+        let log = mails.clone();
+        tokio::spawn(async move {
+            while let Ok((tcp, _)) = listener.accept().await {
+                let (acceptor, log) = (acceptor.clone(), log.clone());
+                tokio::spawn(async move {
+                    // TLS from the start, or plain text that may switch to
+                    // TLS on STARTTLS (and then greets no more).
+                    let (tcp, greet) = if mode == SmtpMode::Tls {
+                        (tcp, true)
+                    } else {
+                        let starttls = mode == SmtpMode::StartTls;
+                        match smtp_session(tcp, false, starttls, true, log.clone()).await {
+                            Some(tcp) => (tcp, false),
+                            None => return,
+                        }
+                    };
+                    if let Ok(tls) = acceptor.accept(tcp).await {
+                        smtp_session(tls, true, false, greet, log).await;
+                    }
+                });
+            }
+        });
+        Self { port, ca, mails }
+    }
+
+    fn take(&self) -> Vec<Mail> {
+        std::mem::take(&mut *self.mails.lock().unwrap())
+    }
+}
+
+/// Talks SMTP on `io`. Returns the stream when the client asked for
+/// STARTTLS, to go on over TLS.
+async fn smtp_session<S>(
+    io: S,
+    tls: bool,
+    offer_starttls: bool,
+    greet: bool,
+    log: Arc<Mutex<Vec<Mail>>>,
+) -> Option<S>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use base64::Engine;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+
+    let mut io = tokio::io::BufReader::new(io);
+    if greet {
+        io.write_all(b"220 fake ESMTP\r\n").await.ok()?;
+    }
+    let mut mail = Mail {
+        tls,
+        ..Default::default()
+    };
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if io.read_line(&mut line).await.ok()? == 0 {
+            return None;
+        }
+        let cmd = line.trim_end();
+        let upper = cmd.to_ascii_uppercase();
+        let addr = || {
+            let start = cmd.find('<').map_or(0, |i| i + 1);
+            let end = cmd.rfind('>').unwrap_or(cmd.len());
+            cmd[start..end].to_string()
+        };
+        let reply: String = if upper.starts_with("EHLO") || upper.starts_with("HELO") {
+            let starttls = if offer_starttls {
+                "250-STARTTLS\r\n"
+            } else {
+                ""
+            };
+            format!("250-fake\r\n{starttls}250 AUTH PLAIN LOGIN\r\n")
+        } else if upper == "STARTTLS" {
+            io.write_all(b"220 go ahead\r\n").await.ok()?;
+            return Some(io.into_inner());
+        } else if let Some(creds) = upper.strip_prefix("AUTH PLAIN ").map(|_| &cmd[11..]) {
+            let raw = base64::engine::general_purpose::STANDARD
+                .decode(creds)
+                .unwrap();
+            let parts: Vec<String> = raw
+                .split(|b| *b == 0)
+                .map(|p| String::from_utf8_lossy(p).into_owned())
+                .collect();
+            let (user, pass) = (parts[1].clone(), parts[2].clone());
+            let ok = pass != "wrong";
+            mail.auth = Some((user, pass));
+            if ok {
+                "235 2.7.0 ok\r\n".into()
+            } else {
+                "535 5.7.8 bad credentials\r\n".into()
+            }
+        } else if upper.starts_with("MAIL FROM:") {
+            mail.from = addr();
+            "250 ok\r\n".into()
+        } else if upper.starts_with("RCPT TO:") {
+            mail.to.push(addr());
+            "250 ok\r\n".into()
+        } else if upper == "DATA" {
+            io.write_all(b"354 go on\r\n").await.ok()?;
+            loop {
+                line.clear();
+                if io.read_line(&mut line).await.ok()? == 0 {
+                    return None;
+                }
+                if line == ".\r\n" {
+                    break;
+                }
+                mail.data.push_str(&line);
+            }
+            log.lock().unwrap().push(std::mem::replace(
+                &mut mail,
+                Mail {
+                    tls,
+                    ..Default::default()
+                },
+            ));
+            "250 queued\r\n".into()
+        } else if upper == "QUIT" {
+            io.write_all(b"221 bye\r\n").await.ok()?;
+            return None;
+        } else {
+            "250 ok\r\n".into()
+        };
+        io.write_all(reply.as_bytes()).await.ok()?;
+    }
+}
+
+#[tokio::test]
+async fn email_alerts() {
+    let db = db().await;
+    let app = app(db.clone()).await;
+    let smtp = FakeSmtp::start(SmtpMode::Plain).await;
+    let channels = "/api/v1/alerts/channels";
+
+    // A bridge on this machine: no encryption, a login as the From address,
+    // two recipients.
+    let (s, ch) = call(
+        &app,
+        "POST",
+        channels,
+        Some(
+            json!({"name": "Mail", "kind": "email", "token": "bridge-pw",
+            "email": {"host": "127.0.0.1", "port": smtp.port, "security": "none",
+                "from": "alerts@lan.example",
+                "to": ["me@lan.example", " ", "Partner <partner@lan.example>"]}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(ch["kind"], "email");
+    assert_eq!(ch["url"], format!("smtp://127.0.0.1:{}", smtp.port));
+    assert_eq!(ch["has_token"], true);
+    assert_eq!(
+        ch["email"],
+        json!({"host": "127.0.0.1", "port": smtp.port, "security": "none", "username": null,
+            "from": "alerts@lan.example",
+            "to": ["me@lan.example", "Partner <partner@lan.example>"]})
+    );
+
+    let id = db
+        .create_device(NewDevice {
+            name: Some("Kid's tablet".into()),
+            name_source: Some("mdns".into()),
+            macs: vec!["00:03:93:00:00:01".into()],
+            ip: Some("10.0.0.7".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .id;
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new())
+        .with_public_url("https://lanlord.lan/");
+    d.new_devices(&[id]).await.unwrap();
+    let mails = smtp.take();
+    assert_eq!(mails.len(), 1);
+    let m = &mails[0];
+    assert!(!m.tls);
+    assert_eq!(
+        m.auth,
+        Some(("alerts@lan.example".into(), "bridge-pw".into()))
+    );
+    assert_eq!(m.from, "alerts@lan.example");
+    assert_eq!(m.to, ["me@lan.example", "partner@lan.example"]);
+    assert!(m.data.contains("\r\nDate: "), "{}", m.data);
+    assert!(
+        m.data.contains("Subject: New device: Kid's tablet\r\n"),
+        "{}",
+        m.data
+    );
+    assert!(m.data.contains("IP: 10.0.0.7"), "{}", m.data);
+    assert!(
+        m.data.contains(&format!(
+            "Open in lanlord: https://lanlord.lan/devices/{id}"
+        )),
+        "{}",
+        m.data
+    );
+
+    // A login the server refuses is shown on Test.
+    let path = format!("{channels}/{}", ch["id"]);
+    let (s, ch) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(
+            json!({"token": "wrong", "email": {"host": "127.0.0.1", "port": smtp.port,
+            "security": "none", "username": "me", "from": "lanlord <alerts@lan.example>",
+            "to": ["me@lan.example"]}}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["email"]["username"], "me");
+    let (s, err) = call(&app, "POST", &format!("{path}/test"), None).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    let err = err.to_string();
+    assert!(
+        err.contains("535") && err.contains("bad credentials"),
+        "{err}"
+    );
+    assert_eq!(smtp.take().len(), 0);
+
+    // Without a password, no login.
+    let (_, ch) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(
+            json!({"token": null, "email": {"host": "127.0.0.1", "port": smtp.port,
+            "security": "none", "from": "alerts@lan.example", "to": ["me@lan.example"]}}),
+        ),
+    )
+    .await;
+    assert_eq!(ch["has_token"], false);
+    let (s, err) = call(&app, "POST", &format!("{path}/test"), None).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    let mails = smtp.take();
+    assert_eq!(mails[0].auth, None);
+    assert!(mails[0].data.contains("Subject: lanlord test alert"));
+
+    // Nothing listens: the error names the server.
+    let closed = {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let (s, err) = call(
+        &app,
+        "POST",
+        &format!("{channels}/test"),
+        Some(json!({"name": "x", "kind": "email",
+            "email": {"host": "127.0.0.1", "port": closed, "security": "none",
+                "from": "a@lan.example", "to": ["b@lan.example"]}})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY);
+    assert!(
+        err.to_string()
+            .contains(&format!("SMTP server 127.0.0.1:{closed}")),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn email_over_tls() {
+    let db = db().await;
+    let app = app(db.clone()).await;
+    let test = "/api/v1/alerts/channels/test";
+    let channel = |port: u16, security: &str| {
+        json!({"name": "Mail", "kind": "email", "token": "pw",
+            "email": {"host": "localhost", "port": port, "security": security,
+                "username": "me", "from": "alerts@lan.example", "to": ["me@lan.example"]}})
+    };
+
+    // STARTTLS, with the server's own CA.
+    let smtp = FakeSmtp::start(SmtpMode::StartTls).await;
+    let (s, err) = call(&app, "POST", test, Some(channel(smtp.port, "starttls"))).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "its CA is not trusted: {err}");
+    assert!(smtp.take().is_empty());
+    let mut trusted = channel(smtp.port, "starttls");
+    trusted["ca_cert"] = json!(smtp.ca);
+    let (s, err) = call(&app, "POST", test, Some(trusted)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    let mails = smtp.take();
+    assert!(mails[0].tls, "sent after STARTTLS");
+    assert_eq!(mails[0].auth, Some(("me".into(), "pw".into())));
+    // Or not checking the certificate (a self-signed bridge).
+    let mut unchecked = channel(smtp.port, "starttls");
+    unchecked["tls_verify"] = json!(false);
+    let (s, err) = call(&app, "POST", test, Some(unchecked)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    assert!(smtp.take()[0].tls);
+
+    // STARTTLS is required: a server without it gets nothing, not even the
+    // password.
+    let plain = FakeSmtp::start(SmtpMode::Plain).await;
+    let (s, err) = call(&app, "POST", test, Some(channel(plain.port, "starttls"))).await;
+    assert_eq!(s, StatusCode::BAD_GATEWAY, "{err}");
+    assert!(plain.take().is_empty());
+
+    // TLS from the start.
+    let smtps = FakeSmtp::start(SmtpMode::Tls).await;
+    let mut tls = channel(smtps.port, "tls");
+    tls["ca_cert"] = json!(smtps.ca);
+    let (s, err) = call(&app, "POST", test, Some(tls)).await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    assert!(smtps.take()[0].tls);
+}
+
+#[tokio::test]
+async fn email_channel_validation() {
+    let db = db().await;
+    let app = app(db).await;
+    let channels = "/api/v1/alerts/channels";
+    let email = json!({"host": "smtp.office365.com", "from": "me@example.com",
+        "to": ["me@example.com"]});
+
+    for (body, expected) in [
+        (
+            json!({"name": "x", "kind": "email"}),
+            "SMTP server, From and To",
+        ),
+        (
+            json!({"name": "x", "kind": "email",
+                "email": {"host": "smtp.example.com", "from": "me@example.com", "to": []}}),
+            "at least one recipient",
+        ),
+        (
+            json!({"name": "x", "kind": "email",
+                "email": {"host": "smtp.example.com", "from": "me@example.com",
+                    "to": ["me@example.com; you@example.com"]}}),
+            "not an email address",
+        ),
+        (
+            json!({"name": "x", "kind": "email",
+                "email": {"host": "smtp://smtp.example.com", "from": "me@example.com",
+                    "to": ["me@example.com"]}}),
+            "without smtp://",
+        ),
+        (
+            json!({"name": "x", "kind": "email", "email": email,
+                "headers": [{"name": "X-A", "value": "b"}]}),
+            "no HTTP headers",
+        ),
+        (
+            json!({"name": "x", "kind": "email",
+                "email": {"host": "smtp.example.com", "from": "me@example.com",
+                    "to": ["me@example.com"], "username": "me"}}),
+            "needs a password",
+        ),
+    ] {
+        let (s, err) = call(&app, "POST", channels, Some(body.clone())).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+        assert!(err.to_string().contains(expected), "{body} -> {err}");
+    }
+
+    // STARTTLS on 587 unless said otherwise, as Office 365 and Gmail take it.
+    let (s, ch) = call(
+        &app,
+        "POST",
+        channels,
+        Some(json!({"name": "O365", "kind": "email", "token": "pw", "email": email})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(ch["email"]["security"], "starttls");
+    assert_eq!(ch["email"]["port"], 587);
+    assert_eq!(ch["url"], "smtp://smtp.office365.com:587");
+
+    // Changing the kind drops the email settings.
+    let path = format!("{channels}/{}", ch["id"]);
+    let (s, ch) = call(
+        &app,
+        "PATCH",
+        &path,
+        Some(json!({"kind": "gotify", "url": "https://gotify.lan"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{ch}");
+    assert_eq!(ch["email"], Value::Null);
+    // And an email channel needs its settings again.
+    let (s, _) = call(&app, "PATCH", &path, Some(json!({"kind": "email"}))).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
 }

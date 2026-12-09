@@ -13,9 +13,12 @@ use super::{
     nullable,
 };
 use crate::{
-    alerts::{Alerter, ChannelHeader, ChannelKind, http_client, parse_ca_cert, validate_template},
+    alerts::{
+        Alerter, ChannelHeader, ChannelKind, EmailSettings, http_client, parse_ca_cert,
+        validate_template,
+    },
     auth::{Principal, Role},
-    db::{AlertChannelFields, AlertChannelRow, Db, StoredHeaders},
+    db::{AlertChannelFields, AlertChannelRow, Db, StoredEmail, StoredHeaders},
 };
 
 const MAX_NAME_LEN: usize = 100;
@@ -38,7 +41,7 @@ pub struct AlertChannel {
     pub kind: ChannelKind,
     /// Disabled channels get no alerts (test messages still work).
     pub enabled: bool,
-    /// Server URL.
+    /// Server URL. For email, `smtp://host:port`, from `email`.
     #[schema(example = "https://ntfy.sh")]
     pub url: String,
     /// ntfy topic; `null` for other kinds.
@@ -57,6 +60,9 @@ pub struct AlertChannel {
     /// the default JSON body.
     #[schema(example = json!(r#"{"text": "{title} at {ip}"}"#))]
     pub body_template: Option<String>,
+    /// Email: the SMTP server and addresses; `null` for other kinds. The
+    /// password is the token.
+    pub email: Option<EmailSettings>,
     /// Gets new-device alerts.
     pub new_devices: bool,
     /// Gets down/up alerts of watched devices.
@@ -90,6 +96,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             tls_verify: row.tls_verify,
             ca_cert: row.ca_cert,
             body_template: row.body_template,
+            email: row.email.0,
             new_devices: row.new_devices,
             watched_devices: row.watched_devices,
             dhcp_servers: row.dhcp_servers,
@@ -107,14 +114,16 @@ pub struct CreateAlertChannel {
     #[schema(example = "Phone")]
     name: String,
     kind: ChannelKind,
-    /// Server URL, e.g. `https://ntfy.sh` or your Gotify server.
+    /// Server URL, e.g. `https://ntfy.sh` or your Gotify server. Not used
+    /// for email (the server is in `email`).
     #[schema(example = "https://ntfy.sh")]
+    #[serde(default)]
     url: String,
     /// ntfy topic (required for ntfy).
     #[schema(example = "lanlord-alerts")]
     topic: Option<String>,
-    /// ntfy access token (optional), Gotify application token (required) or
-    /// webhook signing secret (optional).
+    /// ntfy access token (optional), Gotify application token (required),
+    /// webhook signing secret (optional) or SMTP password (optional).
     token: Option<String>,
     /// Extra HTTP headers, e.g. for a reverse proxy in front of the server.
     #[serde(default)]
@@ -127,6 +136,8 @@ pub struct CreateAlertChannel {
     /// Webhook: the request body, with placeholders such as `{ip}`. Omit for
     /// the default JSON body.
     body_template: Option<String>,
+    /// Email: the SMTP server and addresses (required for email).
+    email: Option<EmailSettings>,
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default = "default_true")]
@@ -205,6 +216,8 @@ pub struct UpdateAlertChannel {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     body_template: Option<Option<String>>,
+    /// Email: replaces the SMTP server and addresses.
+    email: Option<EmailSettings>,
     enabled: Option<bool>,
     new_devices: Option<bool>,
     watched_devices: Option<bool>,
@@ -224,6 +237,7 @@ pub struct TestAlertChannel {
     name: String,
     kind: ChannelKind,
     #[schema(example = "https://ntfy.sh")]
+    #[serde(default)]
     url: String,
     #[schema(example = "lanlord-alerts")]
     topic: Option<String>,
@@ -238,6 +252,7 @@ pub struct TestAlertChannel {
     tls_verify: bool,
     ca_cert: Option<String>,
     body_template: Option<String>,
+    email: Option<EmailSettings>,
 }
 
 /// Channels hold secrets (tokens, and ntfy topics are often secret too), so
@@ -260,17 +275,30 @@ fn validate(mut f: AlertChannelFields) -> ApiResult<AlertChannelFields> {
             "name is longer than {MAX_NAME_LEN} characters"
         )));
     }
-    f.url = f.url.trim().to_string();
-    let url = url::Url::parse(&f.url)
-        .map_err(|_| ApiError::BadRequest(format!("invalid URL: {}", f.url)))?;
-    if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
-        return Err(ApiError::BadRequest(
-            "the URL must be http(s)://host…".into(),
-        ));
-    }
     f.topic = clean(f.topic);
     f.token = clean(f.token);
     let kind = ChannelKind::parse(&f.kind).expect("kind comes from ChannelKind");
+    if kind == ChannelKind::Email {
+        let email = f.email.as_mut().ok_or_else(|| {
+            ApiError::BadRequest(
+                "an email channel needs its settings: SMTP server, From and To".into(),
+            )
+        })?;
+        email
+            .validate(f.token.is_some())
+            .map_err(ApiError::BadRequest)?;
+        f.url = smtp_url(email);
+    } else {
+        f.email = None;
+        f.url = f.url.trim().to_string();
+        let url = url::Url::parse(&f.url)
+            .map_err(|_| ApiError::BadRequest(format!("invalid URL: {}", f.url)))?;
+        if !matches!(url.scheme(), "http" | "https") || url.host().is_none() {
+            return Err(ApiError::BadRequest(
+                "the URL must be http(s)://host…".into(),
+            ));
+        }
+    }
     if kind != ChannelKind::Ntfy {
         f.topic = None;
     }
@@ -304,6 +332,17 @@ fn validate(mut f: AlertChannelFields) -> ApiResult<AlertChannelFields> {
         })?;
     }
     Ok(f)
+}
+
+/// The URL shown for an email channel: `smtp://host:port`.
+fn smtp_url(e: &EmailSettings) -> String {
+    let host = if e.host.contains(':') {
+        format!("[{}]", e.host)
+    } else {
+        e.host.clone()
+    };
+    let port = e.port.unwrap_or_else(|| e.security.default_port());
+    format!("smtp://{host}:{port}")
 }
 
 /// List alert channels
@@ -354,6 +393,7 @@ async fn create_channel(
         tls_verify: req.tls_verify,
         ca_cert: req.ca_cert,
         body_template: req.body_template,
+        email: req.email,
         new_devices: req.new_devices,
         watched_devices: req.watched_devices,
         dhcp_servers: req.dhcp_servers,
@@ -413,6 +453,9 @@ async fn update_channel(
     }
     if let Some(v) = req.body_template {
         f.body_template = v;
+    }
+    if let Some(v) = req.email {
+        f.email = Some(v);
     }
     if let Some(v) = req.enabled {
         f.enabled = v;
@@ -537,6 +580,7 @@ async fn test_unsaved_channel(
         tls_verify: req.tls_verify,
         ca_cert: req.ca_cert,
         body_template: req.body_template,
+        email: req.email,
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,
@@ -556,6 +600,7 @@ async fn test_unsaved_channel(
         tls_verify: f.tls_verify,
         ca_cert: f.ca_cert,
         body_template: f.body_template,
+        email: StoredEmail(f.email),
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,

@@ -40,6 +40,7 @@
 //! sweep and every [`CHECK_INTERVAL`], so grace periods end on time between
 //! sweeps. Messages go to every enabled channel that takes the alert type.
 
+mod email;
 mod notifiers;
 mod payload;
 mod webhook;
@@ -49,6 +50,7 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 use chrono::{DateTime, Utc};
 use tokio::sync::mpsc;
 
+pub use email::{EmailSettings, SmtpSecurity};
 pub use notifiers::{ChannelHeader, ChannelKind, Notifier, http_client, parse_ca_cert};
 pub use payload::{AlertDevice, DhcpServerInfo, Event};
 pub use webhook::validate_template;
@@ -377,21 +379,14 @@ impl Dispatcher {
     async fn send(&self, c: &AlertChannelRow, msg: &Message) -> anyhow::Result<()> {
         let kind = ChannelKind::parse(&c.kind)
             .ok_or_else(|| anyhow::anyhow!("unknown channel kind {:?}", c.kind))?;
-        let notifier = kind.notifier(
-            &c.url,
-            c.topic.as_deref(),
-            c.token.as_deref(),
-            c.body_template.as_deref(),
-            &c.headers.0,
-        );
-        let result = match self.client_for(c) {
-            Ok(http) => {
-                notifier
-                    .send(&http, msg, self.link_url(msg).as_deref())
-                    .await
-            }
-            Err(err) => Err(err),
-        };
+        let result = async {
+            let notifier = kind.notifier(c)?;
+            let http = self.client_for(c)?;
+            notifier
+                .send(&http, msg, self.link_url(msg).as_deref())
+                .await
+        }
+        .await;
         self.metrics.record_alert(kind.as_str(), result.is_ok());
         result
     }

@@ -79,6 +79,7 @@ async fn scenario() {
         tls_verify: true,
         ca_cert: None,
         body_template: None,
+        email: None,
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,
