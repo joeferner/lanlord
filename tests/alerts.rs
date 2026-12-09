@@ -47,6 +47,8 @@ struct Received {
     gotify_key: Option<String>,
     headers: HeaderMap,
     body: Value,
+    /// The body as sent.
+    raw: Bytes,
 }
 
 /// A notification server that records what it gets. Paths containing
@@ -117,6 +119,7 @@ impl FakeServer {
                     gotify_key: header("x-gotify-key"),
                     headers: headers.clone(),
                     body: serde_json::from_slice(&body).unwrap_or(Value::Null),
+                    raw: body.clone(),
                 });
                 if uri.path().contains("fail") {
                     (StatusCode::INTERNAL_SERVER_ERROR, "boom")
@@ -172,6 +175,7 @@ fn ntfy(url: &str) -> AlertChannelFields {
         headers: vec![],
         tls_verify: true,
         ca_cert: None,
+        body_template: None,
         new_devices: true,
         watched_devices: false,
         dhcp_servers: false,
@@ -191,11 +195,28 @@ fn gotify(url: &str) -> AlertChannelFields {
         headers: vec![],
         tls_verify: true,
         ca_cert: None,
+        body_template: None,
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,
         ip_changes: true,
         open_ports: true,
+    }
+}
+
+fn webhook(url: &str) -> AlertChannelFields {
+    AlertChannelFields {
+        name: "hook".into(),
+        kind: "webhook".into(),
+        url: format!("{url}/api/webhook/abc/"),
+        topic: None,
+        token: Some("s3cret".into()),
+        new_devices: true,
+        watched_devices: true,
+        dhcp_servers: true,
+        ip_changes: true,
+        open_ports: true,
+        ..ntfy(url)
     }
 }
 
@@ -1235,4 +1256,191 @@ async fn self_signed_tls() {
         let (s, err) = call(&app, "PATCH", &path, Some(json!({"ca_cert": bad}))).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad} -> {err}");
     }
+}
+
+/// `sha256=<hex>` of the HMAC-SHA256 of `body`, as a receiver checks it.
+fn hmac_sha256(secret: &str, body: &[u8]) -> String {
+    use hmac::{Hmac, KeyInit, Mac};
+    let mut mac = Hmac::<sha2::Sha256>::new_from_slice(secret.as_bytes()).unwrap();
+    mac.update(body);
+    let hex: String = mac
+        .finalize()
+        .into_bytes()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("sha256={hex}")
+}
+
+#[tokio::test]
+async fn webhook_sends_alerts_as_data() {
+    let db = db().await;
+    let server = FakeServer::start().await;
+    db.create_alert_channel(&webhook(&server.url))
+        .await
+        .unwrap();
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new())
+        .with_public_url("https://lanlord.lan/");
+    let t0 = Utc::now();
+
+    let out = db
+        .apply_sweep(&[host("00:03:93:00:00:01", "10.0.0.2")], t0, 3)
+        .await
+        .unwrap();
+    d.new_devices(&out.new_device_ids).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    let r = &got[0];
+    assert_eq!(r.path, "/api/webhook/abc/", "the URL as given");
+    let header = |name: &str| r.headers.get(name).map(|v| v.to_str().unwrap().to_string());
+    assert_eq!(header("content-type").as_deref(), Some("application/json"));
+    assert_eq!(header("x-lanlord-event").as_deref(), Some("new_device"));
+    // The signature is over the exact bytes received.
+    assert_eq!(
+        header("x-lanlord-signature"),
+        Some(hmac_sha256("s3cret", &r.raw))
+    );
+    let id = out.new_device_ids[0];
+    assert_eq!(r.body["event"], "new_device");
+    assert_eq!(r.body["priority"], "default");
+    assert_eq!(r.body["link"], format!("https://lanlord.lan/devices/{id}"));
+    assert!(
+        r.body["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("New device: Apple")
+    );
+    let dev = &r.body["devices"][0];
+    assert_eq!(dev["id"], id);
+    assert_eq!(dev["ip"], "10.0.0.2");
+    assert_eq!(dev["macs"], json!(["00:03:93:00:00:01"]));
+    assert!(
+        dev["vendor"].as_str().unwrap().starts_with("Apple"),
+        "{dev}"
+    );
+    assert_eq!(dev["known"], false);
+
+    // An unknown DHCP server says which server and client.
+    d.dhcp_server(&DhcpServerAlert {
+        ip: "10.0.0.2".into(),
+        mac: Some("00:03:93:00:00:01".into()),
+        client_mac: "aa:00:00:00:00:09".into(),
+        client_ip: Some("10.0.0.50".into()),
+    })
+    .await
+    .unwrap();
+    let got = server.take();
+    assert_eq!(got[0].body["event"], "dhcp_server");
+    assert_eq!(got[0].body["priority"], "high");
+    assert_eq!(got[0].body["dhcp_server"]["client_ip"], "10.0.0.50");
+    assert_eq!(got[0].body["devices"][0]["id"], id, "the server's device");
+
+    // Without a secret, nothing is signed.
+    let mut unsigned = webhook(&server.url);
+    unsigned.token = None;
+    unsigned.url = format!("{}/fail", server.url);
+    db.create_alert_channel(&unsigned).await.unwrap();
+    let channels = db.list_alert_channels().await.unwrap();
+    let err = d.send_test(&channels[1]).await.unwrap_err();
+    assert!(err.to_string().contains("500"), "{err}");
+    let got = server.take();
+    assert_eq!(got[0].body["event"], "test");
+    assert!(got[0].headers.get("x-lanlord-signature").is_none());
+}
+
+#[tokio::test]
+async fn webhook_body_templates() {
+    let db = db().await;
+    let app = app(db.clone()).await;
+    let server = FakeServer::start().await;
+    let channels = "/api/v1/alerts/channels";
+
+    // Unknown placeholders are refused, naming them.
+    let (s, err) = call(
+        &app,
+        "POST",
+        channels,
+        Some(json!({"name": "x", "kind": "webhook", "url": server.url,
+            "body_template": "{title} {ip_address}"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(err.to_string().contains("{ip_address}"), "{err}");
+    // A template is only kept for webhooks.
+    let (s, ch) = call(
+        &app,
+        "POST",
+        channels,
+        Some(
+            json!({"name": "x", "kind": "gotify", "url": server.url, "token": "t",
+            "body_template": "{title}"}),
+        ),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(ch["body_template"], Value::Null);
+    call(&app, "DELETE", &format!("{channels}/{}", ch["id"]), None).await;
+
+    // A JSON template, as Home Assistant or Signal take: values are escaped.
+    let template = r#"{"message": "{title}: {name} at {ip}", "event": "{event}"}"#;
+    let (s, ch) = call(
+        &app,
+        "POST",
+        channels,
+        Some(json!({"name": "HA", "kind": "webhook", "url": server.url,
+            "body_template": template})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::CREATED, "{ch}");
+    assert_eq!(ch["body_template"], template);
+    assert_eq!(ch["has_token"], false);
+
+    let id = db
+        .create_device(NewDevice {
+            name: Some(r#"Kid's "tablet""#.into()),
+            name_source: Some("mdns".into()),
+            macs: vec!["00:03:93:00:00:01".into()],
+            ip: Some("10.0.0.7".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .id;
+    let d = Dispatcher::new(db.clone(), OUI.clone(), Metrics::new());
+    d.new_devices(&[id]).await.unwrap();
+    let got = server.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        got[0].headers["content-type"].to_str().unwrap(),
+        "application/json"
+    );
+    assert_eq!(
+        got[0].body,
+        json!({"message": r#"New device: Kid's "tablet": Kid's "tablet" at 10.0.0.7"#,
+            "event": "new_device"})
+    );
+
+    // Anything else is text, as written; trying it unsaved works too.
+    let (s, err) = call(
+        &app,
+        "POST",
+        &format!("{channels}/test"),
+        Some(json!({"name": "x", "kind": "webhook", "url": server.url,
+            "body_template": "{event}: {title}"})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::NO_CONTENT, "{err}");
+    let got = server.take();
+    assert_eq!(
+        got[0].headers["content-type"].to_str().unwrap(),
+        "text/plain; charset=utf-8"
+    );
+    assert_eq!(&got[0].raw[..], b"test: lanlord test alert");
+
+    // `null` removes the template: the default JSON body again.
+    let path = format!("{channels}/{}", ch["id"]);
+    let (_, ch) = call(&app, "PATCH", &path, Some(json!({"body_template": null}))).await;
+    assert_eq!(ch["body_template"], Value::Null);
+    call(&app, "POST", &format!("{path}/test"), None).await;
+    assert_eq!(server.take()[0].body["title"], "lanlord test alert");
 }

@@ -13,7 +13,7 @@ use super::{
     nullable,
 };
 use crate::{
-    alerts::{Alerter, ChannelHeader, ChannelKind, http_client, parse_ca_cert},
+    alerts::{Alerter, ChannelHeader, ChannelKind, http_client, parse_ca_cert, validate_template},
     auth::{Principal, Role},
     db::{AlertChannelFields, AlertChannelRow, Db, StoredHeaders},
 };
@@ -41,7 +41,7 @@ pub struct AlertChannel {
     /// Server URL.
     #[schema(example = "https://ntfy.sh")]
     pub url: String,
-    /// ntfy topic; `null` for Gotify.
+    /// ntfy topic; `null` for other kinds.
     #[schema(example = "lanlord-alerts")]
     pub topic: Option<String>,
     /// Whether a token is stored.
@@ -53,6 +53,10 @@ pub struct AlertChannel {
     pub tls_verify: bool,
     /// PEM certificate(s) of a CA trusted besides the system's.
     pub ca_cert: Option<String>,
+    /// Webhook: the request body, with placeholders such as `{ip}`; `null`:
+    /// the default JSON body.
+    #[schema(example = json!(r#"{"text": "{title} at {ip}"}"#))]
+    pub body_template: Option<String>,
     /// Gets new-device alerts.
     pub new_devices: bool,
     /// Gets down/up alerts of watched devices.
@@ -85,6 +89,7 @@ impl TryFrom<AlertChannelRow> for AlertChannel {
             headers: row.headers.0.into_iter().map(|h| h.name).collect(),
             tls_verify: row.tls_verify,
             ca_cert: row.ca_cert,
+            body_template: row.body_template,
             new_devices: row.new_devices,
             watched_devices: row.watched_devices,
             dhcp_servers: row.dhcp_servers,
@@ -108,7 +113,8 @@ pub struct CreateAlertChannel {
     /// ntfy topic (required for ntfy).
     #[schema(example = "lanlord-alerts")]
     topic: Option<String>,
-    /// ntfy access token (optional) or Gotify application token (required).
+    /// ntfy access token (optional), Gotify application token (required) or
+    /// webhook signing secret (optional).
     token: Option<String>,
     /// Extra HTTP headers, e.g. for a reverse proxy in front of the server.
     #[serde(default)]
@@ -118,6 +124,9 @@ pub struct CreateAlertChannel {
     tls_verify: bool,
     /// PEM certificate(s) of a CA to trust besides the system's.
     ca_cert: Option<String>,
+    /// Webhook: the request body, with placeholders such as `{ip}`. Omit for
+    /// the default JSON body.
+    body_template: Option<String>,
     #[serde(default = "default_true")]
     enabled: bool,
     #[serde(default = "default_true")]
@@ -192,6 +201,10 @@ pub struct UpdateAlertChannel {
     #[serde(default, deserialize_with = "nullable")]
     #[schema(value_type = Option<String>)]
     ca_cert: Option<Option<String>>,
+    /// `null` or `""` removes it.
+    #[serde(default, deserialize_with = "nullable")]
+    #[schema(value_type = Option<String>)]
+    body_template: Option<Option<String>>,
     enabled: Option<bool>,
     new_devices: Option<bool>,
     watched_devices: Option<bool>,
@@ -224,6 +237,7 @@ pub struct TestAlertChannel {
     #[serde(default = "default_true")]
     tls_verify: bool,
     ca_cert: Option<String>,
+    body_template: Option<String>,
 }
 
 /// Channels hold secrets (tokens, and ntfy topics are often secret too), so
@@ -259,6 +273,13 @@ fn validate(mut f: AlertChannelFields) -> ApiResult<AlertChannelFields> {
     let kind = ChannelKind::parse(&f.kind).expect("kind comes from ChannelKind");
     if kind != ChannelKind::Ntfy {
         f.topic = None;
+    }
+    f.body_template = clean(f.body_template);
+    if kind != ChannelKind::Webhook {
+        f.body_template = None;
+    }
+    if let Some(t) = &f.body_template {
+        validate_template(t).map_err(ApiError::BadRequest)?;
     }
     kind.validate(f.topic.as_deref(), f.token.as_deref())
         .map_err(ApiError::BadRequest)?;
@@ -332,6 +353,7 @@ async fn create_channel(
         headers: resolve_headers(req.headers, &[])?,
         tls_verify: req.tls_verify,
         ca_cert: req.ca_cert,
+        body_template: req.body_template,
         new_devices: req.new_devices,
         watched_devices: req.watched_devices,
         dhcp_servers: req.dhcp_servers,
@@ -388,6 +410,9 @@ async fn update_channel(
     }
     if let Some(v) = req.ca_cert {
         f.ca_cert = v;
+    }
+    if let Some(v) = req.body_template {
+        f.body_template = v;
     }
     if let Some(v) = req.enabled {
         f.enabled = v;
@@ -511,6 +536,7 @@ async fn test_unsaved_channel(
         headers: resolve_headers(req.headers, &stored_headers)?,
         tls_verify: req.tls_verify,
         ca_cert: req.ca_cert,
+        body_template: req.body_template,
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,
@@ -529,6 +555,7 @@ async fn test_unsaved_channel(
         headers: StoredHeaders(f.headers),
         tls_verify: f.tls_verify,
         ca_cert: f.ca_cert,
+        body_template: f.body_template,
         new_devices: true,
         watched_devices: true,
         dhcp_servers: true,

@@ -198,7 +198,8 @@ the common code and need no changes.
 
 Alerts (new device, watched device down or up) go to channels that admins set up in the UI. Each channel has a
 kind, and each kind has a `Notifier`. ntfy and Gotify in [`src/alerts/notifiers.rs`](src/alerts/notifiers.rs) are
-the examples to follow.
+the examples to follow; the webhook in [`src/alerts/webhook.rs`](src/alerts/webhook.rs) is the one for a service that
+takes the alert as data.
 
 ### 1. Implement `Notifier`
 
@@ -208,6 +209,7 @@ pub trait Notifier: Send + Sync {
         &'a self,
         http: &'a reqwest::Client,
         msg: &'a Message,
+        link: Option<&'a str>,
     ) -> BoxFuture<'a, anyhow::Result<()>>;
 }
 ```
@@ -215,7 +217,9 @@ pub trait Notifier: Send + Sync {
 Add a struct with the channel's settings and implement `send`. Use the `reqwest::Client` you are given rather than
 building one: it carries the channel's TLS settings (`tls_verify`, `ca_cert`). Pass every request through
 `add_headers` so the channel's extra HTTP headers (e.g. a reverse proxy's access token) are sent. A `Message` has a `title`, a `body`, a `priority` (`Low`, `Default` or `High`) and `tags` (ntfy emoji
-short codes; other services can ignore them). Map the priority onto the service's own scale, as ntfy (2/3/4) and
+short codes; other services can ignore them). It also has the alert as data: its `event`, the `devices` it is about
+and, for an unknown DHCP server, `dhcp_server`. `link` is the full address of the page the alert is about, if
+`public_url` is set. Map the priority onto the service's own scale, as ntfy (2/3/4) and
 Gotify (2/5/8) do. Finish with the `check` helper, which turns an error status into an error that includes the start of
 the server's answer. That error is shown to the admin when they send a test message. Build the request body with
 `serde_json` (or the service's own encoding), never by pasting the title or body into a string: device names can hold
@@ -231,11 +235,13 @@ needs. Then extend each `match`:
 - `validate`: checks the kind-specific fields and returns a message for the user, such as "a Gotify channel needs an
   application token".
 - `token_header`: the header your service sends the token in, so `validate_headers` keeps users from overriding it.
-- `notifier`: builds your struct from the stored `url`, `topic`, `token` and extra `headers`.
+- `notifier`: builds your struct from the stored `url`, `topic`, `token`, `body_template` and extra `headers`.
 
-A channel has one `url`, an optional `topic`, an optional `token` and extra `headers` (both stored in the database;
-the token and header values are never returned by the API), plus `tls_verify` and `ca_cert`, which every kind gets. If your service fits into those, you need no schema change. Note that `validate` in
-[`src/api/alerts.rs`](src/api/alerts.rs) clears `topic` for every kind except ntfy; change that if your kind uses it.
+A channel has one `url`, an optional `topic`, an optional `token`, an optional `body_template` and extra `headers`
+(all stored in the database; the token and header values are never returned by the API), plus `tls_verify` and
+`ca_cert`, which every kind gets. If your service fits into those, you need no schema change. Note that `validate` in
+[`src/api/alerts.rs`](src/api/alerts.rs) clears `topic` for every kind except ntfy and `body_template` for every kind
+except webhook; change that if your kind uses them.
 A service that needs more fields needs a migration (both databases), changes to the channel types in
 `src/api/alerts.rs` and `src/db/alerts.rs`, and to the form.
 

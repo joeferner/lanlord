@@ -58,7 +58,7 @@ struct SightingLabels {
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct AlertLabels {
-    /// Channel kind: `ntfy`, `gotify`.
+    /// Channel kind: `ntfy`, `gotify`, `webhook`.
     channel: &'static str,
     /// `ok` or `error`.
     result: &'static str,

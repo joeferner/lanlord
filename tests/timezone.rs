@@ -78,6 +78,7 @@ async fn scenario() {
         headers: vec![],
         tls_verify: true,
         ca_cert: None,
+        body_template: None,
         new_devices: false,
         watched_devices: true,
         dhcp_servers: true,

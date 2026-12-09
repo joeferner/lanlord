@@ -9,7 +9,7 @@ optional.
 
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
 > name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. It sends
-> new-device, up/down, static IP change and new open port alerts (ntfy, Gotify), reads names and reservations from TP-Link Deco
+> new-device, up/down, static IP change and new open port alerts (ntfy, Gotify, webhook), reads names and reservations from TP-Link Deco
 > routers, and learns names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
 > [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
@@ -856,6 +856,51 @@ on. Ports are compared with the device's previous scan, so this needs nmap turne
 Alerts about a device list what lanlord knows of it: MACs, vendor, type, model, OS, IP, location, what it is connected
 to (and the port) and comments, leaving out what is empty. With `public_url` set, tapping an alert opens lanlord: the
 device's page, or the device list or Events page for a summary. ntfy also shows an **Open in lanlord** button.
+
+#### Webhooks
+
+A **Webhook** channel POSTs each alert to a URL, for Home Assistant, n8n, Node-RED or anything else that takes HTTP.
+Left as it is, the body is JSON with what the alert is about:
+
+```json
+{
+  "event": "new_device",
+  "title": "New device: Apple device (00:03:93:00:00:01)",
+  "message": "MAC: 00:03:93:00:00:01\nVendor: Apple, Inc.\nIP: 192.168.1.20",
+  "priority": "default",
+  "link": "https://lanlord.example.com/devices/7",
+  "time": "2026-12-09T10:00:00Z",
+  "devices": [
+    {
+      "id": 7, "name": null, "label": "Apple device (00:03:93:00:00:01)", "ip": "192.168.1.20",
+      "ips": ["192.168.1.20"], "macs": ["00:03:93:00:00:01"], "vendor": "Apple, Inc.", "manufacturer": null,
+      "model": null, "os": null, "type": null, "location": null, "connected_to": null, "connected_port": null,
+      "known": false, "watched": false, "last_seen": "2026-12-09T09:58:00Z"
+    }
+  ]
+}
+```
+
+`event` is `new_device`, `device_down`, `device_up`, `dhcp_server`, `ip_change`, `open_ports` or `test`. A summary
+has the same event with every device in `devices`. An `ip_change` device also has `previous_ip`, an `open_ports`
+device `new_ports`, and a `dhcp_server` alert a `dhcp_server` object (`ip`, `mac`, `client_mac`, `client_ip`), with
+the server in `devices` if lanlord knows it. `link` is `null` without `public_url`. The event is also in the
+`X-Lanlord-Event` header.
+
+To send something else, write a **body template** with placeholders: `{event}`, `{title}`, `{message}`,
+`{priority}`, `{link}`, `{time}`, and of the first device `{device_id}`, `{name}`, `{ip}`, `{mac}` and `{vendor}`. A
+template that is JSON is sent as `application/json` with the values escaped, so put placeholders inside quotes; for
+example, for [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api):
+
+```json
+{"message": "{title}\n{message}", "number": "+4412345", "recipients": ["+4498765"]}
+```
+
+Any other template is sent as plain text. Extra headers (under **Headers and TLS**) carry what the receiver needs to
+let it in, such as `Authorization: Bearer …` for a Matrix room.
+
+With a **signing secret**, each request has `X-Lanlord-Signature: sha256=<hex>`, the HMAC-SHA256 of the body with the
+secret, computed over the exact bytes sent. Check it against the raw body before parsing it.
 
 - Web UI: <http://localhost:8686/>
 - API docs (try the endpoints): <http://localhost:8686/api/docs>

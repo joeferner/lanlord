@@ -2646,6 +2646,14 @@
           "updated_at"
         ],
         "properties": {
+          "body_template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Webhook: the request body, with placeholders such as `{ip}`; `null`:\nthe default JSON body.",
+            "example": "{\"text\": \"{title} at {ip}\"}"
+          },
           "ca_cert": {
             "type": [
               "string",
@@ -2712,7 +2720,7 @@
               "string",
               "null"
             ],
-            "description": "ntfy topic; `null` for Gotify.",
+            "description": "ntfy topic; `null` for other kinds.",
             "example": "lanlord-alerts"
           },
           "updated_at": {
@@ -2969,7 +2977,8 @@
         "description": "Kinds of alert channels.",
         "enum": [
           "ntfy",
-          "gotify"
+          "gotify",
+          "webhook"
         ]
       },
       "Check": {
@@ -3022,6 +3031,13 @@
           "url"
         ],
         "properties": {
+          "body_template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Webhook: the request body, with placeholders such as `{ip}`. Omit for\nthe default JSON body."
+          },
           "ca_cert": {
             "type": [
               "string",
@@ -3067,7 +3083,7 @@
               "string",
               "null"
             ],
-            "description": "ntfy access token (optional) or Gotify application token (required)."
+            "description": "ntfy access token (optional), Gotify application token (required) or\nwebhook signing secret (optional)."
           },
           "topic": {
             "type": [
@@ -5476,6 +5492,12 @@
           "url"
         ],
         "properties": {
+          "body_template": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "ca_cert": {
             "type": [
               "string",
@@ -5547,6 +5569,13 @@
         "type": "object",
         "description": "Changes to a channel. Omitted fields are left as they are.",
         "properties": {
+          "body_template": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`null` or `\"\"` removes it."
+          },
           "ca_cert": {
             "type": [
               "string",
