@@ -55,6 +55,7 @@ export function Layout() {
   const [showTags, setShowTags] = useState(false);
   const [showLocations, setShowLocations] = useState(false);
   const { pathname } = useLocation();
+  const wide = useMediaQuery("(min-width: 640px)");
   // A device's page belongs to "Devices".
   const section = pathname.startsWith("/events") ? "events" : pathname.startsWith("/tools") ? "tools" : "devices";
 
@@ -77,7 +78,8 @@ export function Layout() {
               Tools
             </Link>
           </nav>
-          <ThemeMenu />
+          {/* On a phone the header has no room for it: the theme is chosen in the menu. */}
+          {wide && <ThemeMenu />}
           <HeaderMenu
             name={me && me.auth_mode !== "none" ? (me.name ?? "Signed in") : null}
             email={me?.email ?? null}
@@ -87,6 +89,7 @@ export function Layout() {
             version={info?.version ?? null}
             live={live}
             systemProblem={me?.role === "admin" && systemProblem(checks)}
+            themeInMenu={!wide}
             open={{ tags: () => setShowTags(true), locations: () => setShowLocations(true), tokens: () => setShowTokens(true), alerts: () => setShowAlerts(true), settings: () => setShowSettings(true) }}
           />
         </div>
@@ -125,18 +128,26 @@ function ThemeMenu() {
         <Icon />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-36">
-        <DropdownMenuGroup>
-          <DropdownMenuLabel>Theme</DropdownMenuLabel>
-          <DropdownMenuRadioGroup value={theme} onValueChange={(v: Theme) => setTheme(v)}>
-            {themes.map(({ value, label, icon: ItemIcon }) => (
-              <DropdownMenuRadioItem key={value} value={value}>
-                <ItemIcon /> {label}
-              </DropdownMenuRadioItem>
-            ))}
-          </DropdownMenuRadioGroup>
-        </DropdownMenuGroup>
+        <ThemeItems />
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+/** The theme choices, in the theme menu or (on a phone) the main menu. */
+function ThemeItems() {
+  const theme = useTheme();
+  return (
+    <DropdownMenuGroup>
+      <DropdownMenuLabel>Theme</DropdownMenuLabel>
+      <DropdownMenuRadioGroup value={theme} onValueChange={(v: Theme) => setTheme(v)}>
+        {themes.map(({ value, label, icon: Icon }) => (
+          <DropdownMenuRadioItem key={value} value={value}>
+            <Icon /> {label}
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </DropdownMenuGroup>
   );
 }
 
@@ -150,6 +161,7 @@ function HeaderMenu({
   version,
   live,
   systemProblem,
+  themeInMenu,
   open,
 }: {
   /** Shown when logged in (OIDC or proxy); `null` without login. */
@@ -163,6 +175,8 @@ function HeaderMenu({
   live: boolean;
   /** Some part of the server does not work fully: Settings says what. */
   systemProblem: boolean;
+  /** No room for the theme button in the header (a phone): the theme is chosen here. */
+  themeInMenu: boolean;
   open: Record<"tags" | "locations" | "tokens" | "alerts" | "settings", () => void>;
 }) {
   // Logging out is a real form POST: the server answers with a redirect to the provider's (or proxy's) logout.
@@ -170,7 +184,7 @@ function HeaderMenu({
   const liveText = live ? "Live updates connected" : "Live updates disconnected; reconnecting and refreshing periodically";
 
   return (
-    <div>
+    <div className={themeInMenu ? "ml-auto" : undefined}>
       <DropdownMenu>
         <DropdownMenuTrigger render={<Button variant="ghost" size="icon" className="relative" aria-label="Menu" />}>
           <Menu />
@@ -229,6 +243,12 @@ function HeaderMenu({
               <DropdownMenuItem onClick={() => logout.current?.submit()}>
                 <LogOut /> Log out
               </DropdownMenuItem>
+            </>
+          )}
+          {themeInMenu && (
+            <>
+              <DropdownMenuSeparator />
+              <ThemeItems />
             </>
           )}
           <DropdownMenuSeparator />
