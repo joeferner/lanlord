@@ -26,6 +26,7 @@ futures-util = "0.3.34"
 getrandom = "0.4"
 hmac = "0.13"
 ipnetwork = "0.20"
+lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls-tls", "hostname"] }
 libc = "0.2"
 md-5 = "0.11"
 mime_guess = "2"

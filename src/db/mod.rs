@@ -38,7 +38,7 @@ use sqlx::{
 };
 
 pub use addresses::{AddressHolder, Reservation};
-pub use alerts::{AlertChannelFields, AlertChannelRow, StoredHeaders, WatchState};
+pub use alerts::{AlertChannelFields, AlertChannelRow, StoredEmail, StoredHeaders, WatchState};
 pub use api_tokens::{ApiTokenRow, NewApiToken};
 pub use devices::{BulkDeleted, BulkDeviceChanges, BulkUpdated, Device, DeviceChanges, NewDevice};
 pub use dhcp::DhcpClient;

@@ -199,7 +199,8 @@ the common code and need no changes.
 Alerts (new device, watched device down or up) go to channels that admins set up in the UI. Each channel has a
 kind, and each kind has a `Notifier`. ntfy and Gotify in [`src/alerts/notifiers.rs`](src/alerts/notifiers.rs) are
 the examples to follow; the webhook in [`src/alerts/webhook.rs`](src/alerts/webhook.rs) is the one for a service that
-takes the alert as data.
+takes the alert as data, and email in [`src/alerts/email.rs`](src/alerts/email.rs) the one for a service that is not
+HTTP.
 
 ### 1. Implement `Notifier`
 
@@ -235,13 +236,16 @@ needs. Then extend each `match`:
 - `validate`: checks the kind-specific fields and returns a message for the user, such as "a Gotify channel needs an
   application token".
 - `token_header`: the header your service sends the token in, so `validate_headers` keeps users from overriding it.
-- `notifier`: builds your struct from the stored `url`, `topic`, `token`, `body_template` and extra `headers`.
+- `notifier`: builds your struct from the stored channel (`AlertChannelRow`): its `url`, `topic`, `token`,
+  `body_template`, extra `headers` and so on.
 
 A channel has one `url`, an optional `topic`, an optional `token`, an optional `body_template` and extra `headers`
 (all stored in the database; the token and header values are never returned by the API), plus `tls_verify` and
 `ca_cert`, which every kind gets. If your service fits into those, you need no schema change. Note that `validate` in
-[`src/api/alerts.rs`](src/api/alerts.rs) clears `topic` for every kind except ntfy and `body_template` for every kind
-except webhook; change that if your kind uses them.
+[`src/api/alerts.rs`](src/api/alerts.rs) clears `topic` for every kind except ntfy, `body_template` for every kind
+except webhook and `email` for every kind except email; change that if your kind uses them. A service that is not
+HTTP, such as email, has settings of its own: they are stored as JSON in one column (`email`), and it ignores the
+`reqwest::Client` it is given but honors `tls_verify` and `ca_cert` itself.
 A service that needs more fields needs a migration (both databases), changes to the channel types in
 `src/api/alerts.rs` and `src/db/alerts.rs`, and to the form.
 

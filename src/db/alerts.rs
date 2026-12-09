@@ -3,14 +3,14 @@
 use chrono::{DateTime, Utc};
 
 use super::{Db, with_pool};
-use crate::alerts::ChannelHeader;
+use crate::alerts::{ChannelHeader, EmailSettings};
 
 /// An alert channel as stored, including its secret token.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct AlertChannelRow {
     pub id: i64,
     pub name: String,
-    /// `ntfy`, `gotify` or `webhook`.
+    /// `ntfy`, `gotify`, `webhook` or `email`.
     pub kind: String,
     pub enabled: bool,
     pub url: String,
@@ -25,6 +25,9 @@ pub struct AlertChannelRow {
     pub ca_cert: Option<String>,
     /// Webhook: the request body, with placeholders. `None`: the default JSON.
     pub body_template: Option<String>,
+    /// Email: the SMTP server and addresses.
+    #[sqlx(try_from = "Option<String>")]
+    pub email: StoredEmail,
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
@@ -48,6 +51,8 @@ pub struct AlertChannelFields {
     pub ca_cert: Option<String>,
     /// Webhook: the request body, with placeholders. `None`: the default JSON.
     pub body_template: Option<String>,
+    /// Email: the SMTP server and addresses.
+    pub email: Option<EmailSettings>,
     pub new_devices: bool,
     pub watched_devices: bool,
     pub dhcp_servers: bool,
@@ -70,6 +75,25 @@ impl TryFrom<Option<String>> for StoredHeaders {
     }
 }
 
+/// An email channel's settings as stored (JSON; NULL for other kinds).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StoredEmail(pub Option<EmailSettings>);
+
+impl TryFrom<Option<String>> for StoredEmail {
+    type Error = serde_json::Error;
+
+    fn try_from(json: Option<String>) -> Result<Self, Self::Error> {
+        json.map(|j| serde_json::from_str(&j)).transpose().map(Self)
+    }
+}
+
+/// The column value for email settings.
+fn email_json(email: &Option<EmailSettings>) -> Option<String> {
+    email
+        .as_ref()
+        .map(|e| serde_json::to_string(e).expect("email settings serialize"))
+}
+
 /// The column value for these headers.
 fn headers_json(headers: &[ChannelHeader]) -> Option<String> {
     (!headers.is_empty()).then(|| serde_json::to_string(headers).expect("headers serialize"))
@@ -88,6 +112,7 @@ impl From<&AlertChannelRow> for AlertChannelFields {
             tls_verify: c.tls_verify,
             ca_cert: c.ca_cert.clone(),
             body_template: c.body_template.clone(),
+            email: c.email.0.clone(),
             new_devices: c.new_devices,
             watched_devices: c.watched_devices,
             dhcp_servers: c.dhcp_servers,
@@ -116,7 +141,7 @@ macro_rules! select_channels {
         concat!(
             "SELECT id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
              dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-             ca_cert, body_template FROM alert_channels ",
+             ca_cert, body_template, email FROM alert_channels ",
             $rest
         )
     };
@@ -147,11 +172,12 @@ impl Db {
             sqlx::query_as(
                 "INSERT INTO alert_channels (name, kind, enabled, url, topic, token, new_devices, \
                  watched_devices, created_at, updated_at, dhcp_servers, ip_changes, open_ports, headers, \
-                 tls_verify, ca_cert, body_template) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16) \
+                 tls_verify, ca_cert, body_template, email) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10, $11, $12, $13, $14, $15, $16, \
+                 $17) \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
                  dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-                 ca_cert, body_template",
+                 ca_cert, body_template, email",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -169,6 +195,7 @@ impl Db {
             .bind(f.tls_verify)
             .bind(&f.ca_cert)
             .bind(&f.body_template)
+            .bind(email_json(&f.email))
             .fetch_one(p)
             .await
         })
@@ -186,11 +213,11 @@ impl Db {
                 "UPDATE alert_channels SET name = $1, kind = $2, enabled = $3, url = $4, topic = $5, \
                  token = $6, new_devices = $7, watched_devices = $8, updated_at = $9, dhcp_servers = $11, \
                  ip_changes = $12, open_ports = $13, headers = $14, tls_verify = $15, ca_cert = $16, \
-                 body_template = $17 \
+                 body_template = $17, email = $18 \
                  WHERE id = $10 \
                  RETURNING id, name, kind, enabled, url, topic, token, new_devices, watched_devices, \
                  dhcp_servers, ip_changes, open_ports, created_at, updated_at, headers, tls_verify, \
-                 ca_cert, body_template",
+                 ca_cert, body_template, email",
             )
             .bind(&f.name)
             .bind(&f.kind)
@@ -209,6 +236,7 @@ impl Db {
             .bind(f.tls_verify)
             .bind(&f.ca_cert)
             .bind(&f.body_template)
+            .bind(email_json(&f.email))
             .fetch_optional(p)
             .await
         })
