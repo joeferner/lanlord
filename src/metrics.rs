@@ -365,10 +365,10 @@ impl Metrics {
         let _guard = m.scrape.lock().await;
         let devices = db.list_devices().await?;
         m.devices.clear();
-        // Devices without a MAC (added by hand, e.g. an unmanaged switch) are
-        // never online or offline: not counted.
+        // Devices without a MAC or Z-Wave node (added by hand, e.g. an
+        // unmanaged switch) are never online or offline: not counted.
         // Ignored devices are hidden.
-        for d in devices.iter().filter(|d| !d.macs.is_empty() && !d.ignored) {
+        for d in devices.iter().filter(|d| d.tracked() && !d.ignored) {
             m.devices
                 .get_or_create(&DeviceLabels {
                     status: if d.online { "online" } else { "offline" },

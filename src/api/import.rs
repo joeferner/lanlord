@@ -608,8 +608,7 @@ fn plan_row(
         if now == Some(v) {
             continue;
         }
-        if col == Col::Watched && v && macs.is_empty() && current.is_none_or(|d| d.macs.is_empty())
-        {
+        if col == Col::Watched && v && macs.is_empty() && current.is_none_or(|d| !d.tracked()) {
             return Err(NO_MAC_WATCH.into());
         }
         change(field, now.map(|b| b.to_string()), Some(v.to_string()));

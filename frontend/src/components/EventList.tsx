@@ -29,12 +29,18 @@ function describe(e: DeviceEvent): ReactNode {
     );
   };
   switch (e.kind) {
+    // Z-Wave devices say why: their node, or Z-Wave JS's status.
     case "new":
-      return <>joined the network{e.ip && <> at {ip(e.ip)}</>}</>;
+      return e.detail ? <>joined as {e.detail}</> : <>joined the network{e.ip && <> at {ip(e.ip)}</>}</>;
     case "online":
-      return <>came online{e.ip && <> at {ip(e.ip)}</>}</>;
+      return (
+        <>
+          came online{e.ip && <> at {ip(e.ip)}</>}
+          {e.detail && <> ({e.detail})</>}
+        </>
+      );
     case "offline":
-      return <>went offline</>;
+      return <>went offline{e.detail && <> ({e.detail})</>}</>;
     case "ip_change":
       return (
         <>

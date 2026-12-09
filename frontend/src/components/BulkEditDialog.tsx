@@ -19,6 +19,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { Toggle } from "@/components/ui/toggle";
 import { deviceTypes } from "@/deviceTypes";
 import { bulkSummary, type BulkSummary } from "@/lib/bulk";
+import { isTracked } from "@/lib/device";
 
 /** The select value that leaves a field as each device has it. */
 const KEEP = "keep";
@@ -91,7 +92,7 @@ function BulkEditForm({
   for (const l of locations) locationItems[String(l.id)] = l.name;
   const typeItems: Record<string, string> = { [KEEP]: "Leave as is", [AUTO]: "Automatic" };
   for (const [t, { label }] of Object.entries(deviceTypes)) typeItems[t] = label;
-  const noMac = devices.filter((d) => d.macs.length === 0).length;
+  const noMac = devices.filter((d) => !isTracked(d)).length;
   const n = devices.length;
 
   return (

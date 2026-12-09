@@ -25,6 +25,7 @@ pub const COUNTED_TABLES: &[&str] = &[
     "probe_results",
     "router_clients",
     "router_nodes",
+    "zwave_nodes",
     "dhcp_clients",
     "dhcp_servers",
     "dhcp_server_clients",

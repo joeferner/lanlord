@@ -29,3 +29,4 @@ pub mod scan;
 pub mod ssdp;
 pub mod wake;
 pub mod web;
+pub mod zwave;

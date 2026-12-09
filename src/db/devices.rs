@@ -12,16 +12,20 @@ use super::{
     with_pool,
 };
 
-/// A device on the network, identified by one or more MAC addresses.
+/// A device on the network, identified by one or more MAC addresses, or a
+/// Z-Wave node (see `zwave`).
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub struct Device {
     pub id: i64,
     /// Display name; `null` if no name is known.
     pub name: Option<String>,
-    /// Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ...
+    /// Where `name` came from: `user`, `router`, `mdns`, `dhcp`, `zwave`, ...
     pub name_source: Option<String>,
     pub location_id: Option<i64>,
     pub location_name: Option<String>,
+    /// Where `location_id` came from: `user` (kept as is) or `zwave` (Z-Wave
+    /// JS UI's location of the node); `null`: not set.
+    pub location_source: Option<String>,
     /// The device this one is plugged into or connected to over Wi-Fi (a
     /// switch, router or access point).
     pub connected_to_id: Option<i64>,
@@ -108,6 +112,9 @@ pub struct Device {
     /// `arp`, `mdns` or `ssdp`, the latest; at `last_seen`): likely asleep,
     /// waking now and then. `null` while online.
     pub heard_via: Option<String>,
+    /// The Z-Wave node this device is, read from Z-Wave JS UI; `null` for
+    /// network devices.
+    pub zwave: Option<super::ZwaveNodeInfo>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -188,6 +195,7 @@ struct DeviceRow {
     name_source: Option<String>,
     location_id: Option<i64>,
     location_name: Option<String>,
+    location_source: Option<String>,
     connected_to_id: Option<i64>,
     connected_to_name: Option<String>,
     connected_port: Option<String>,
@@ -220,6 +228,7 @@ impl DeviceRow {
             name_source: self.name_source,
             location_id: self.location_id,
             location_name: self.location_name,
+            location_source: self.location_source,
             connected_to_id: self.connected_to_id,
             connected_to_name: self.connected_to_name,
             connected_port: self.connected_port,
@@ -254,6 +263,7 @@ impl DeviceRow {
             first_seen: self.first_seen,
             last_seen: self.last_seen,
             heard_via: self.heard_via,
+            zwave: None,
             created_at: self.created_at,
             updated_at: self.updated_at,
         }
@@ -261,6 +271,13 @@ impl DeviceRow {
 }
 
 impl Device {
+    /// Whether lanlord follows its presence: it has a MAC that sweeps can
+    /// find, or it is a Z-Wave node. Others (added by hand, e.g. an
+    /// unmanaged switch) are never online or offline.
+    pub fn tracked(&self) -> bool {
+        !self.macs.is_empty() || self.zwave.is_some()
+    }
+
     /// Fills in what is derived rather than stored: the vendor from the MACs
     /// and the guessed device type (also from what the device reports over
     /// UPnP and mDNS, and what probes found).
@@ -286,13 +303,14 @@ impl Device {
     }
 
     /// Adds what the device reports about itself; UPnP first, then mDNS,
-    /// then active probes.
+    /// then active probes, then Z-Wave JS.
     fn with_reported(
         mut self,
         upnp: Option<super::upnp::UpnpSummary>,
         mdns: Option<crate::mdns::info::Summary>,
         dhcp: Option<crate::dhcp::fingerprint::OsGuess>,
         probes: Option<super::probes::ProbeSummary>,
+        zwave: Option<super::ZwaveNodeInfo>,
     ) -> Self {
         if let Some(u) = upnp {
             self.manufacturer = u.manufacturer;
@@ -313,6 +331,15 @@ impl Device {
             self.model = self.model.or(p.model);
             self.os = self.os.or(p.os);
             self.probe_type_hint = p.type_hint;
+        }
+        if let Some(z) = zwave {
+            self.manufacturer = self.manufacturer.or_else(|| z.manufacturer.clone());
+            self.model = self
+                .model
+                .or_else(|| z.description.clone().or_else(|| z.product.clone()));
+            // Everything on Z-Wave is home automation.
+            self.probe_type_hint = self.probe_type_hint.or(Some(DeviceType::SmartHome));
+            self.zwave = Some(z);
         }
         self
     }
@@ -376,10 +403,14 @@ impl PresenceRow {
 /// How a merged device is named in the target's `merged` event.
 fn merge_detail(d: &Device) -> String {
     let name = d.name.clone().unwrap_or_else(|| format!("device {}", d.id));
-    if d.macs.is_empty() {
+    let mut ids = d.macs.clone();
+    if let Some(z) = &d.zwave {
+        ids.push(format!("Z-Wave node {}", z.key()));
+    }
+    if ids.is_empty() {
         name
     } else {
-        format!("{name} ({})", d.macs.join(", "))
+        format!("{name} ({})", ids.join(", "))
     }
 }
 
@@ -394,7 +425,7 @@ fn grace_column(minutes: u32) -> i32 {
 macro_rules! select_devices {
     ($rest:literal) => {
         concat!(
-            "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, \
+            "SELECT d.id, d.name, d.name_source, d.location_id, l.name AS location_name, d.location_source, \
      d.connected_to_id, c.name AS connected_to_name, d.connected_port, d.connected_source, \
      d.comments, d.web_url, d.ip, d.static_ip, d.static_ip_source, d.watched, d.mqtt_publish, d.alert_grace_minutes, d.known, d.ignored, d.device_type, d.online, d.first_seen, d.last_seen, \
      d.heard_via, d.created_at, d.updated_at \
@@ -434,6 +465,7 @@ impl Db {
         let mut mdns = self.mdns_summaries(None).await?;
         let mut dhcp = self.dhcp_summaries(None).await?;
         let mut probes = self.probe_summaries(None).await?;
+        let mut zwave = self.zwave_infos(None).await?;
         let flapping = self.flapping_devices(Utc::now()).await?;
         Ok(rows
             .into_iter()
@@ -443,8 +475,8 @@ impl Db {
                 let t = tags.remove(&r.id).unwrap_or_default();
                 let i = ips.remove(&r.id).unwrap_or_default();
                 let (u, md, dh) = (upnp.remove(&r.id), mdns.remove(&r.id), dhcp.remove(&r.id));
-                let pr = probes.remove(&r.id);
-                let mut d = r.into_device(m, t, i).with_reported(u, md, dh, pr);
+                let (pr, z) = (probes.remove(&r.id), zwave.remove(&r.id));
+                let mut d = r.into_device(m, t, i).with_reported(u, md, dh, pr, z);
                 d.flapping = is_flapping;
                 d
             })
@@ -459,12 +491,14 @@ impl Db {
         let mut mdns = self.mdns_summaries(Some(id)).await?;
         let mut dhcp = self.dhcp_summaries(Some(id)).await?;
         let mut probes = self.probe_summaries(Some(id)).await?;
+        let mut zwave = self.zwave_infos(Some(id)).await?;
         let flapping = self.flapping_devices(Utc::now()).await?.contains(&id);
         Ok(Some(Device { flapping, ..device }.with_reported(
             upnp.remove(&id),
             mdns.remove(&id),
             dhcp.remove(&id),
             probes.remove(&id),
+            zwave.remove(&id),
         )))
     }
 
@@ -530,8 +564,9 @@ impl Db {
             let id: i64 = sqlx::query_scalar(
                 "INSERT INTO devices (name, name_source, location_id, comments, ip, static_ip, watched, \
                  known, device_type, alert_grace_minutes, online, created_at, updated_at, static_ip_source, \
-                 connected_to_id, connected_port, connected_source, mqtt_publish, web_url) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15, $16, $17) RETURNING id",
+                 connected_to_id, connected_port, connected_source, mqtt_publish, web_url, location_source) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, FALSE, $11, $11, $12, $13, $14, $15, $16, $17, \
+                 CASE WHEN $3 IS NULL THEN NULL ELSE 'user' END) RETURNING id",
             )
             .bind(&new.name)
             .bind(&new.name_source)
@@ -591,7 +626,10 @@ impl Db {
                  static_ip = $5, watched = $6, known = $7, device_type = $8, updated_at = $9, \
                  alert_grace_minutes = $11, down_alerted = (down_alerted AND $6), static_ip_source = $12, \
                  connected_to_id = $13, connected_port = $14, connected_source = $15, mqtt_publish = $16, \
-                 web_url = $17 WHERE id = $10",
+                 web_url = $17, \
+                 location_source = CASE WHEN $3 IS NULL THEN NULL \
+                   WHEN location_id = $3 THEN location_source ELSE 'user' END \
+                 WHERE id = $10",
             )
             .bind(&c.name)
             .bind(&c.name_source)
@@ -625,6 +663,7 @@ impl Db {
         if c.name.is_none() {
             // Cleared: an automatic name fills in right away, if there is one.
             self.refresh_auto_names(Some(id)).await?;
+            self.refresh_zwave_name(id).await?;
         }
         self.get_device(id).await
     }
@@ -750,6 +789,7 @@ impl Db {
             for sql in [
                 "UPDATE device_macs SET device_id = $1 WHERE device_id = $2",
                 "UPDATE device_ips SET device_id = $1 WHERE device_id = $2",
+                "UPDATE zwave_nodes SET device_id = $1 WHERE device_id = $2",
                 "UPDATE device_events SET device_id = $1 WHERE device_id = $2",
                 "INSERT INTO device_tags (device_id, tag_id) SELECT $1, tag_id FROM device_tags \
                  WHERE device_id = $2 AND tag_id NOT IN (SELECT tag_id FROM device_tags WHERE device_id = $1)",
@@ -880,8 +920,10 @@ impl Db {
                 add_ids.push(id);
             }
             for &id in ids {
+                // A MAC or a Z-Wave node: presence to watch.
                 let has_mac: Option<bool> = sqlx::query_scalar(
                     "SELECT EXISTS (SELECT 1 FROM device_macs m WHERE m.device_id = d.id) \
+                     OR EXISTS (SELECT 1 FROM zwave_nodes z WHERE z.device_id = d.id) \
                      FROM devices d WHERE d.id = $1",
                 )
                 .bind(id)
@@ -892,8 +934,12 @@ impl Db {
                     continue;
                 };
                 if let Some(location_id) = c.location_id {
-                    sqlx::query("UPDATE devices SET location_id = $1 WHERE id = $2")
-                        .bind(location_id)
+                    // A person chose it: Z-Wave JS UI's locations no longer apply.
+                    sqlx::query(
+                        "UPDATE devices SET location_id = $1, \
+                         location_source = CASE WHEN $1 IS NULL THEN NULL ELSE 'user' END WHERE id = $2",
+                    )
+                    .bind(location_id)
                         .bind(id)
                         .execute(&mut *tx)
                         .await?;

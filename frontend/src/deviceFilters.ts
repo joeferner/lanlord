@@ -12,9 +12,15 @@ export interface DeviceFilters {
   vendor: string | null;
   type: DeviceType | null;
   tag: string | null;
+  /** Z-Wave nodes, or the other devices. */
+  network: Network | null;
 }
 
-export const noFilters: DeviceFilters = { notSeenDays: null, connectedTo: null, vendor: null, type: null, tag: null };
+export type Network = "lan" | "zwave";
+
+const networks: Record<Network, string> = { lan: "IP network", zwave: "Z-Wave" };
+
+export const noFilters: DeviceFilters = { notSeenDays: null, connectedTo: null, vendor: null, type: null, tag: null, network: null };
 
 /** URL parameters of the device list, e.g. `?not_seen=30&type=phone`. */
 const keys = {
@@ -23,6 +29,7 @@ const keys = {
   vendor: "vendor",
   type: "type",
   tag: "tag",
+  network: "network",
 } as const satisfies Record<keyof DeviceFilters, string>;
 
 const positiveInt = (v: string | null) => {
@@ -32,12 +39,14 @@ const positiveInt = (v: string | null) => {
 
 export function filtersFromParams(p: URLSearchParams): DeviceFilters {
   const type = p.get(keys.type);
+  const network = p.get(keys.network);
   return {
     notSeenDays: positiveInt(p.get(keys.notSeenDays)),
     connectedTo: positiveInt(p.get(keys.connectedTo)),
     vendor: p.get(keys.vendor) || null,
     type: type && type in deviceTypes ? (type as DeviceType) : null,
     tag: p.get(keys.tag) || null,
+    network: network && network in networks ? (network as Network) : null,
   };
 }
 
@@ -59,6 +68,7 @@ export function filtersToApiParams(f: DeviceFilters, into: URLSearchParams) {
   if (f.vendor !== null) into.set("vendor", f.vendor);
   if (f.type !== null) into.set("device_type", f.type);
   if (f.tag !== null) into.set("tag", f.tag);
+  if (f.network !== null) into.set("network", f.network);
 }
 
 export const activeFilterCount = (f: DeviceFilters) => Object.values(f).filter((v) => v !== null).length;
@@ -79,6 +89,7 @@ export function matchesFilters(d: Device, f: DeviceFilters, now: number): boolea
   }
   if (f.type !== null && d.device_type !== f.type) return false;
   if (f.tag !== null && !d.tags.some((t) => same(t, f.tag!))) return false;
+  if (f.network !== null && (d.zwave != null) !== (f.network === "zwave")) return false;
   return true;
 }
 
@@ -124,5 +135,9 @@ export function filterOptions(devices: Device[]) {
       (a, b) => typeOrder.indexOf(a.value) - typeOrder.indexOf(b.value),
     ),
     tag: tally(devices, (d) => d.tags.map((t) => [t, t])).sort(byLabel),
+    network: tally(devices, (d) => {
+      const n: Network = d.zwave ? "zwave" : "lan";
+      return [[n, networks[n]]];
+    }),
   };
 }

@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/dialog";
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group";
 import { Label } from "@/components/ui/label";
-import { filterOptions, noFilters, type DeviceFilters } from "@/deviceFilters";
+import { filterOptions, noFilters, type DeviceFilters, type Network } from "@/deviceFilters";
 
 /** The device list's extra filters; they apply when "Apply" is pressed. */
 export function DeviceFiltersDialog({
@@ -153,6 +153,20 @@ function FiltersForm({
             onChange={(v) => set("tag", v)}
           />
         </div>
+
+        {/* Only with Z-Wave devices: otherwise every device is on the IP network. */}
+        {(options.network.length > 1 || draft.network !== null) && (
+          <div className="grid gap-2">
+            <Label htmlFor="filter-network">Network</Label>
+            <FilterCombobox
+              id="filter-network"
+              placeholder="Any network"
+              options={options.network}
+              value={draft.network}
+              onChange={(v) => set("network", v as Network | null)}
+            />
+          </div>
+        )}
       </DialogBody>
 
       <DialogFooter>

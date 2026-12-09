@@ -14,6 +14,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { isTracked } from "@/lib/device";
 
 type SortKey = "status" | "name" | "ip" | "where" | "last_seen";
 
@@ -74,13 +75,13 @@ function UnknownMarker({ d, now }: { d: Device; now: number }) {
 }
 
 function statusRank(d: Device): number {
-  if (d.macs.length === 0) return 2;
+  if (!isTracked(d)) return 2;
   return d.online ? 0 : 1;
 }
 
-/** Online/offline dot, and the flapping mark; a dash for a device without a MAC. */
+/** Online/offline dot, and the flapping mark; a dash for a device without a MAC or Z-Wave node. */
 function StatusDot({ d }: { d: Device }) {
-  if (d.macs.length === 0) {
+  if (!isTracked(d)) {
     // Added by hand without a MAC (e.g. an unmanaged switch): never online or offline.
     return (
       <span title="No MAC address: never seen on the network" className="text-muted-foreground">
@@ -348,7 +349,7 @@ export function DeviceTable({
                     <div className="flex min-w-0 items-center gap-1.5">
                       <NameWithMarkers d={d} now={now} suggested={!!suggested?.has(d.id)} />
                       <span className="ml-auto shrink-0 pl-2 font-mono text-xs">
-                        {d.ip ?? <span className="text-muted-foreground">—</span>}
+                        {d.ip ?? (d.zwave ? <span className="font-sans text-muted-foreground">Z-Wave</span> : <span className="text-muted-foreground">—</span>)}
                         {d.ips.length > 1 && <span className="text-muted-foreground"> +{d.ips.length - 1}</span>}
                       </span>
                     </div>
@@ -467,6 +468,11 @@ export function DeviceTable({
                             </Shuffle>
                           )}
                           <CopyButton value={d.macs[0]} label="Copy MAC address" className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100" />
+                        </span>
+                      ) : d.zwave ? (
+                        <span title={`Z-Wave network ${d.zwave.home_id}`}>
+                          Z-Wave node {d.zwave.node_id}
+                          {d.zwave.protocol === "long_range" && " · Long Range"}
                         </span>
                       ) : (
                         <span>No MAC · added by hand</span>

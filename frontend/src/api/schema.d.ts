@@ -1082,6 +1082,11 @@ export interface components {
             headers: string[];
             /** Format: int64 */
             id: number;
+            /**
+             * @description Gets alerts when lanlord cannot reach an integration (Z-Wave JS UI),
+             *     and when it is back.
+             */
+            integrations: boolean;
             /** @description Gets alerts when a device with a static IP changes address. */
             ip_changes: boolean;
             kind: components["schemas"]["ChannelKind"];
@@ -1274,6 +1279,7 @@ export interface components {
             enabled?: boolean;
             /** @description Extra HTTP headers, e.g. for a reverse proxy in front of the server. */
             headers?: components["schemas"]["HeaderInput"][];
+            integrations?: boolean;
             ip_changes?: boolean;
             kind: components["schemas"]["ChannelKind"];
             /** @example Phone */
@@ -1385,7 +1391,10 @@ export interface components {
         };
         /** @enum {string} */
         DatabaseKind: "sqlite" | "postgres";
-        /** @description A device on the network, identified by one or more MAC addresses. */
+        /**
+         * @description A device on the network, identified by one or more MAC addresses, or a
+         *     Z-Wave node (see `zwave`).
+         */
         Device: {
             /**
              * Format: int32
@@ -1453,6 +1462,11 @@ export interface components {
             /** Format: int64 */
             location_id?: number | null;
             location_name?: string | null;
+            /**
+             * @description Where `location_id` came from: `user` (kept as is) or `zwave` (Z-Wave
+             *     JS UI's location of the node); `null`: not set.
+             */
+            location_source?: string | null;
             /** @description MAC addresses, lowercase and colon-separated. */
             macs: string[];
             /**
@@ -1472,7 +1486,7 @@ export interface components {
             mqtt_publish: boolean;
             /** @description Display name; `null` if no name is known. */
             name?: string | null;
-            /** @description Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ... */
+            /** @description Where `name` came from: `user`, `router`, `mdns`, `dhcp`, `zwave`, ... */
             name_source?: string | null;
             online: boolean;
             /**
@@ -1505,6 +1519,7 @@ export interface components {
             watched: boolean;
             /** @description The device's own web UI, an `http` or `https` URL set by the user. */
             web_url?: string | null;
+            zwave?: components["schemas"]["ZwaveNodeInfo"] | null;
         };
         /** @description A channel that gets a device's alerts. */
         DeviceChannel: {
@@ -1993,6 +2008,11 @@ export interface components {
              */
             topic_prefix: string;
         };
+        /**
+         * @description Z-Wave JS's status of a node.
+         * @enum {string}
+         */
+        NodeStatus: "unknown" | "asleep" | "awake" | "dead" | "alive";
         /** @description An open port a probe found. */
         OpenPort: {
             /**
@@ -2459,6 +2479,22 @@ export interface components {
              *     Docker `02:42`). Sorted by prefix.
              */
             vendor_overrides: components["schemas"]["VendorOverride"][];
+            /**
+             * Format: int32
+             * @description Minutes lanlord may be unable to reach Z-Wave JS UI before an
+             *     "integration down" alert. 0 sends none.
+             * @example 10
+             */
+            zwave_connection_alert_minutes: number;
+            /**
+             * Format: int32
+             * @description Minutes between pings of Z-Wave nodes that are always or frequently
+             *     listening. Z-Wave JS only marks a node dead when talking to it
+             *     fails, so an unplugged switch nothing talks to would stay alive
+             *     without them. 0 turns pinging off. Only with the Z-Wave integration.
+             * @example 5
+             */
+            zwave_ping_minutes: number;
         };
         /**
          * @description How the connection to the SMTP server is encrypted.
@@ -2576,6 +2612,7 @@ export interface components {
              *     value keeps that header's stored value).
              */
             headers?: components["schemas"]["HeaderInput"][] | null;
+            integrations?: boolean | null;
             ip_changes?: boolean | null;
             kind?: components["schemas"]["ChannelKind"] | null;
             name?: string | null;
@@ -2726,6 +2763,10 @@ export interface components {
              *     `BC-24-11`).
              */
             vendor_overrides?: components["schemas"]["VendorOverride"][] | null;
+            /** Format: int32 */
+            zwave_connection_alert_minutes?: number | null;
+            /** Format: int32 */
+            zwave_ping_minutes?: number | null;
         };
         /** @description A UPnP root device a device announced over SSDP. */
         UpnpDevice: {
@@ -2780,6 +2821,56 @@ export interface components {
              * @example 192.168.1.255:9
              */
             sent_to: string;
+        };
+        /** @description A device's Z-Wave node, as the API shows it. */
+        ZwaveNodeInfo: {
+            /** @example Plug-In 2-Outlet Dimmer, 1 Controlled, 300S */
+            description?: string | null;
+            firmware_version?: string | null;
+            /** @description Frequently listening: `250ms` or `1000ms`. */
+            frequent_listening?: string | null;
+            /**
+             * @description The network's home ID, 8 hex digits.
+             * @example cc88a1b2
+             */
+            home_id: string;
+            /** @description The controller (the USB stick) itself. */
+            is_controller: boolean;
+            /**
+             * Format: date-time
+             * @description When Z-Wave JS last heard from the node.
+             */
+            last_seen?: string | null;
+            /** @description Always listening (mains powered). */
+            listening: boolean;
+            location?: string | null;
+            /** @example GE */
+            manufacturer?: string | null;
+            /** @description Name and location as set in Z-Wave JS UI. */
+            name?: string | null;
+            /**
+             * Format: int32
+             * @example 7
+             */
+            node_id: number;
+            ping_ok?: boolean | null;
+            /**
+             * Format: date-time
+             * @description lanlord's last ping and whether the node answered.
+             */
+            pinged_at?: string | null;
+            /** @description Still in Z-Wave JS UI's node list; `false` once excluded. */
+            present: boolean;
+            /** @example 12718 / ZW3103 */
+            product?: string | null;
+            /** @description `zwave` or `long_range`. */
+            protocol: string;
+            status: components["schemas"]["NodeStatus"];
+            /**
+             * Format: date-time
+             * @description When `status` last changed.
+             */
+            status_since?: string | null;
         };
     };
     responses: never;
@@ -3019,9 +3110,9 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Only online or only offline devices. Devices without a MAC (added by
-                 *     hand, e.g. an unmanaged switch) are never online or offline: they are
-                 *     left out of both.
+                 * @description Only online or only offline devices. Devices without a MAC or Z-Wave
+                 *     node (added by hand, e.g. an unmanaged switch) are never online or
+                 *     offline: they are left out of both.
                  */
                 status?: "online" | "offline";
                 /** @description Only devices in this location. */
@@ -3051,6 +3142,8 @@ export interface operations {
                 vendor?: string;
                 /** @description Only devices of this kind (`device_type`). */
                 device_type?: "router" | "access_point" | "switch" | "computer" | "laptop" | "phone" | "tablet" | "tv" | "media_player" | "speaker" | "smart_home" | "camera" | "printer" | "nas" | "server" | "game_console" | "wearable" | "other";
+                /** @description Only Z-Wave nodes (`zwave`) or only other devices (`lan`). */
+                network?: "lan" | "zwave";
                 /**
                  * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
                  *     location, tags or comments contain this text (ignoring case). Part of
@@ -3131,9 +3224,9 @@ export interface operations {
         parameters: {
             query?: {
                 /**
-                 * @description Only online or only offline devices. Devices without a MAC (added by
-                 *     hand, e.g. an unmanaged switch) are never online or offline: they are
-                 *     left out of both.
+                 * @description Only online or only offline devices. Devices without a MAC or Z-Wave
+                 *     node (added by hand, e.g. an unmanaged switch) are never online or
+                 *     offline: they are left out of both.
                  */
                 status?: "online" | "offline";
                 /** @description Only devices in this location. */
@@ -3163,6 +3256,8 @@ export interface operations {
                 vendor?: string;
                 /** @description Only devices of this kind (`device_type`). */
                 device_type?: "router" | "access_point" | "switch" | "computer" | "laptop" | "phone" | "tablet" | "tv" | "media_player" | "speaker" | "smart_home" | "camera" | "printer" | "nas" | "server" | "game_console" | "wearable" | "other";
+                /** @description Only Z-Wave nodes (`zwave`) or only other devices (`lan`). */
+                network?: "lan" | "zwave";
                 /**
                  * @description Only devices whose name, IP, MAC, vendor, manufacturer, model,
                  *     location, tags or comments contain this text (ignoring case). Part of

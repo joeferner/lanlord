@@ -295,7 +295,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Only online or only offline devices. Devices without a MAC (added by\nhand, e.g. an unmanaged switch) are never online or offline: they are\nleft out of both.",
+            "description": "Only online or only offline devices. Devices without a MAC or Z-Wave\nnode (added by hand, e.g. an unmanaged switch) are never online or\noffline: they are left out of both.",
             "required": false,
             "schema": {
               "type": "string",
@@ -408,6 +408,20 @@
                 "game_console",
                 "wearable",
                 "other"
+              ]
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Only Z-Wave nodes (`zwave`) or only other devices (`lan`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Where a device is: on the IP network, or a Z-Wave node.",
+              "enum": [
+                "lan",
+                "zwave"
               ]
             }
           },
@@ -514,7 +528,7 @@
           {
             "name": "status",
             "in": "query",
-            "description": "Only online or only offline devices. Devices without a MAC (added by\nhand, e.g. an unmanaged switch) are never online or offline: they are\nleft out of both.",
+            "description": "Only online or only offline devices. Devices without a MAC or Z-Wave\nnode (added by hand, e.g. an unmanaged switch) are never online or\noffline: they are left out of both.",
             "required": false,
             "schema": {
               "type": "string",
@@ -627,6 +641,20 @@
                 "game_console",
                 "wearable",
                 "other"
+              ]
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "description": "Only Z-Wave nodes (`zwave`) or only other devices (`lan`).",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Where a device is: on the IP network, or a Z-Wave node.",
+              "enum": [
+                "lan",
+                "zwave"
               ]
             }
           },
@@ -2687,6 +2715,7 @@
           "dhcp_servers",
           "ip_changes",
           "open_ports",
+          "integrations",
           "devices",
           "created_at",
           "updated_at"
@@ -2752,6 +2781,10 @@
           "id": {
             "type": "integer",
             "format": "int64"
+          },
+          "integrations": {
+            "type": "boolean",
+            "description": "Gets alerts when lanlord cannot reach an integration (Z-Wave JS UI),\nand when it is back."
           },
           "ip_changes": {
             "type": "boolean",
@@ -3184,6 +3217,9 @@
             },
             "description": "Extra HTTP headers, e.g. for a reverse proxy in front of the server."
           },
+          "integrations": {
+            "type": "boolean"
+          },
           "ip_changes": {
             "type": "boolean"
           },
@@ -3403,7 +3439,7 @@
       },
       "Device": {
         "type": "object",
-        "description": "A device on the network, identified by one or more MAC addresses.",
+        "description": "A device on the network, identified by one or more MAC addresses, or a\nZ-Wave node (see `zwave`).",
         "required": [
           "id",
           "macs",
@@ -3567,6 +3603,13 @@
               "null"
             ]
           },
+          "location_source": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Where `location_id` came from: `user` (kept as is) or `zwave` (Z-Wave\nJS UI's location of the node); `null`: not set."
+          },
           "macs": {
             "type": "array",
             "items": {
@@ -3604,7 +3647,7 @@
               "string",
               "null"
             ],
-            "description": "Where `name` came from: `user`, `router`, `mdns`, `dhcp`, ..."
+            "description": "Where `name` came from: `user`, `router`, `mdns`, `dhcp`, `zwave`, ..."
           },
           "online": {
             "type": "boolean"
@@ -3659,6 +3702,17 @@
               "null"
             ],
             "description": "The device's own web UI, an `http` or `https` URL set by the user."
+          },
+          "zwave": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ZwaveNodeInfo",
+                "description": "The Z-Wave node this device is, read from Z-Wave JS UI; `null` for\nnetwork devices."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         }
       },
@@ -4735,6 +4789,17 @@
           }
         }
       },
+      "NodeStatus": {
+        "type": "string",
+        "description": "Z-Wave JS's status of a node.",
+        "enum": [
+          "unknown",
+          "asleep",
+          "awake",
+          "dead",
+          "alive"
+        ]
+      },
       "OpenPort": {
         "type": "object",
         "description": "An open port a probe found.",
@@ -5479,7 +5544,9 @@
           "probe_refresh_hours",
           "local_domains",
           "ignore_list",
-          "vendor_overrides"
+          "vendor_overrides",
+          "zwave_ping_minutes",
+          "zwave_connection_alert_minutes"
         ],
         "properties": {
           "alert_down_grace_minutes": {
@@ -5643,6 +5710,22 @@
               "$ref": "#/components/schemas/VendorOverride"
             },
             "description": "Vendor names for MAC prefixes, ahead of the IEEE registry: virtual\nmachines, containers, home-made boards. The longest matching prefix\nwins; they also name locally administered MACs (QEMU `52:54:00`,\nDocker `02:42`). Sorted by prefix."
+          },
+          "zwave_connection_alert_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes lanlord may be unable to reach Z-Wave JS UI before an\n\"integration down\" alert. 0 sends none.",
+            "example": 10,
+            "maximum": 10080,
+            "minimum": 0
+          },
+          "zwave_ping_minutes": {
+            "type": "integer",
+            "format": "int32",
+            "description": "Minutes between pings of Z-Wave nodes that are always or frequently\nlistening. Z-Wave JS only marks a node dead when talking to it\nfails, so an unplugged switch nothing talks to would stay alive\nwithout them. 0 turns pinging off. Only with the Z-Wave integration.",
+            "example": 5,
+            "maximum": 1440,
+            "minimum": 0
           }
         }
       },
@@ -5897,6 +5980,12 @@
               "$ref": "#/components/schemas/HeaderInput"
             },
             "description": "Omit to keep the headers; a list replaces them (an entry without a\nvalue keeps that header's stored value)."
+          },
+          "integrations": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "ip_changes": {
             "type": [
@@ -6285,6 +6374,24 @@
               "$ref": "#/components/schemas/VendorOverride"
             },
             "description": "Replaces the vendor overrides. Prefixes in any notation (`bc2411`,\n`BC-24-11`)."
+          },
+          "zwave_connection_alert_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 10080,
+            "minimum": 0
+          },
+          "zwave_ping_minutes": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "maximum": 1440,
+            "minimum": 0
           }
         },
         "additionalProperties": false
@@ -6433,6 +6540,128 @@
             "type": "string",
             "description": "The broadcast address and port the packets were sent to.",
             "example": "192.168.1.255:9"
+          }
+        }
+      },
+      "ZwaveNodeInfo": {
+        "type": "object",
+        "description": "A device's Z-Wave node, as the API shows it.",
+        "required": [
+          "home_id",
+          "node_id",
+          "protocol",
+          "is_controller",
+          "listening",
+          "status",
+          "present"
+        ],
+        "properties": {
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Plug-In 2-Outlet Dimmer, 1 Controlled, 300S"
+          },
+          "firmware_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "frequent_listening": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Frequently listening: `250ms` or `1000ms`."
+          },
+          "home_id": {
+            "type": "string",
+            "description": "The network's home ID, 8 hex digits.",
+            "example": "cc88a1b2"
+          },
+          "is_controller": {
+            "type": "boolean",
+            "description": "The controller (the USB stick) itself."
+          },
+          "last_seen": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When Z-Wave JS last heard from the node."
+          },
+          "listening": {
+            "type": "boolean",
+            "description": "Always listening (mains powered)."
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "manufacturer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "GE"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Name and location as set in Z-Wave JS UI."
+          },
+          "node_id": {
+            "type": "integer",
+            "format": "int32",
+            "example": 7,
+            "minimum": 0
+          },
+          "ping_ok": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "pinged_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "lanlord's last ping and whether the node answered."
+          },
+          "present": {
+            "type": "boolean",
+            "description": "Still in Z-Wave JS UI's node list; `false` once excluded."
+          },
+          "product": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "12718 / ZW3103"
+          },
+          "protocol": {
+            "type": "string",
+            "description": "`zwave` or `long_range`."
+          },
+          "status": {
+            "$ref": "#/components/schemas/NodeStatus"
+          },
+          "status_since": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When `status` last changed."
           }
         }
       }

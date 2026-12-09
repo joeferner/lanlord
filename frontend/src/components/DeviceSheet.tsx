@@ -27,6 +27,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
+import { isTracked } from "@/lib/device";
 
 /**
  * Side panel to edit a device, or to add one by hand (`device === null`).
@@ -102,8 +103,8 @@ function DeviceForm({
   const [macs, setMacs] = useState("");
   const [ip, setIp] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // Never seen on the network (e.g. an unmanaged switch): no IP, status or alerts.
-  const noMac = isNew ? macs.trim() === "" : device.macs.length === 0;
+  // Neither on the network nor a Z-Wave node (e.g. an unmanaged switch): no IP, status or alerts.
+  const noMac = isNew ? macs.trim() === "" : !isTracked(device);
   // Asked for when the delete dialog opens: a device others are connected to cannot be deleted.
   const { data: connected = [] } = useConnectedDevices(confirmDelete && device ? device.id : null);
 
@@ -160,7 +161,7 @@ function DeviceForm({
           <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 rounded-lg bg-muted/60 p-3 text-xs">
             <Info label="Status">
               {noMac ? (
-                <span className="text-muted-foreground" title="No MAC address: never seen on the network">
+                <span className="text-muted-foreground" title="No MAC address or Z-Wave node: never seen">
                   —
                 </span>
               ) : (

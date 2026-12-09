@@ -29,6 +29,9 @@
 //!   between checks are one alert, from the first address to the last; none
 //!   if it is back where it was. Changes recorded before lanlord started
 //!   are not sent.
+//! - **Integration down / back up**: lanlord has not been able to reach an
+//!   integration (Z-Wave JS UI, see [`crate::zwave`]) for a while, and when
+//!   it can again. Not filtered by device lists.
 //! - **New open ports**: an active probe found ports open on a device that
 //!   its previous run did not (`port_opened` events, see
 //!   [`Db::record_probe_result`]). One alert per device for the ports found
@@ -117,6 +120,22 @@ enum Route {
     DhcpServers,
     IpChanges,
     OpenPorts,
+    Integrations,
+}
+
+/// An integration lanlord cannot reach, or can again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct IntegrationAlert {
+    /// What it is, e.g. `Z-Wave JS UI`.
+    pub name: String,
+    /// Where lanlord connects to it.
+    pub address: String,
+    /// `true`: it cannot be reached; `false`: it is back.
+    pub down: bool,
+    /// Since when it could not be reached.
+    pub since: DateTime<Utc>,
+    /// The last error, if down.
+    pub error: Option<String>,
 }
 
 /// A DHCP server that is not trusted, seen serving a client.
@@ -220,6 +239,16 @@ impl Dispatcher {
             self.oui.vendor(mac).map(|v| v.to_string())
         });
         self.deliver(Route::DhcpServers, &msg).await
+    }
+
+    /// Sends an "integration down" or "back up" alert.
+    pub async fn integration(
+        &self,
+        a: &IntegrationAlert,
+        now: DateTime<Utc>,
+    ) -> anyhow::Result<()> {
+        self.deliver(Route::Integrations, &integration_message(a, now))
+            .await
     }
 
     /// Sends down alerts whose grace period has passed at `now`, and up
@@ -370,6 +399,7 @@ impl Dispatcher {
                     Route::DhcpServers => c.dhcp_servers,
                     Route::IpChanges => c.ip_changes,
                     Route::OpenPorts => c.open_ports,
+                    Route::Integrations => c.integrations,
                 }
         });
         Ok(channels)
@@ -473,6 +503,7 @@ impl Dispatcher {
 enum Command {
     NewDevices(Vec<i64>),
     DhcpServer(DhcpServerAlert),
+    Integration(IntegrationAlert),
     Check,
 }
 
@@ -638,6 +669,11 @@ impl Alerter {
         self.command(Command::DhcpServer(alert));
     }
 
+    /// An integration cannot be reached, or can again.
+    pub fn integration(&self, alert: IntegrationAlert) {
+        self.command(Command::Integration(alert));
+    }
+
     /// Presence may have changed: check watched devices now.
     pub fn check(&self) {
         self.command(Command::Check);
@@ -677,6 +713,11 @@ async fn run(d: Dispatcher, prober: Prober, mut rx: mpsc::UnboundedReceiver<Comm
                         tracing::warn!("DHCP server alert failed: {err:#}");
                     }
                 }
+                Some(Command::Integration(a)) => {
+                    if let Err(err) = d.integration(&a, Utc::now()).await {
+                        tracing::warn!("integration alert failed: {err:#}");
+                    }
+                }
                 Some(Command::Check) => {}
             },
         }
@@ -703,6 +744,9 @@ fn label(d: &Device) -> String {
     if let Some(name) = &d.name {
         return name.clone();
     }
+    if let Some(z) = &d.zwave {
+        return format!("Z-Wave node {}", z.node_id);
+    }
     let mac = d.macs.first().map(String::as_str).unwrap_or("unknown MAC");
     match &d.vendor {
         Some(vendor) => format!("{vendor} device ({mac})"),
@@ -723,6 +767,18 @@ fn details(d: &Device) -> String {
     }
     if let Some(v) = &d.vendor {
         lines.push(format!("Vendor: {v}"));
+    }
+    if let Some(z) = &d.zwave {
+        let protocol = if z.protocol == "long_range" {
+            ", Long Range"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "Z-Wave: node {}{protocol}, {}",
+            z.node_id,
+            z.status.as_str()
+        ));
     }
     if let Some(t) = d.device_type {
         lines.push(format!("Type: {}", t.as_str().replace('_', " ")));
@@ -811,6 +867,47 @@ fn dhcp_server_message(
         event: Event::DhcpServer,
         devices: server.map(alert_device).into_iter().collect(),
         dhcp_server: Some(a.into()),
+    }
+}
+
+fn integration_message(a: &IntegrationAlert, now: DateTime<Utc>) -> Message {
+    if a.down {
+        let mut body = format!(
+            "lanlord has not been able to reach {} at {} for {}.",
+            a.name,
+            a.address,
+            ago(now - a.since)
+        );
+        if let Some(err) = &a.error {
+            body.push_str(&format!("\nLast error: {err}"));
+        }
+        body.push_str("\nUntil it is back, lanlord cannot tell whether its devices are up.");
+        Message {
+            title: format!("Cannot reach {}", a.name),
+            body,
+            priority: Priority::High,
+            tags: vec!["warning"],
+            link: Some("/".into()),
+            event: Event::IntegrationDown,
+            devices: Vec::new(),
+            dhcp_server: None,
+        }
+    } else {
+        Message {
+            title: format!("{} is back", a.name),
+            body: format!(
+                "lanlord can reach {} at {} again, after {}.",
+                a.name,
+                a.address,
+                ago(now - a.since)
+            ),
+            priority: Priority::Default,
+            tags: vec!["white_check_mark"],
+            link: Some("/".into()),
+            event: Event::IntegrationUp,
+            devices: Vec::new(),
+            dhcp_server: None,
+        }
     }
 }
 

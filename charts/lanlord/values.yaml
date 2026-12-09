@@ -124,6 +124,10 @@ config:
     topicPrefix: lanlord
     # Deprecated: use config.publicUrl.
     publicUrl: ""
+  # Z-Wave devices from Z-Wave JS UI's WebSocket server (see the README).
+  zwave:
+    # e.g. ws://zwave-js-ui.home.svc:3000; empty turns it off.
+    url: ""
   # The SNMP probe (active probing; see the README).
   snmp:
     enabled: true

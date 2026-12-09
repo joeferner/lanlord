@@ -36,6 +36,7 @@ import { displayName } from "@/format";
 import { useNow } from "@/hooks/useNow";
 import { withBase } from "@/lib/base";
 import { bulkSummary, type BulkSummary } from "@/lib/bulk";
+import { isTracked } from "@/lib/device";
 
 /** The status buttons: presence, or devices not yet marked as known. */
 type Presence = "all" | "online" | "offline" | "unknown";
@@ -101,9 +102,9 @@ export function DevicesPage() {
   const all = useMemo(() => devices.data ?? [], [devices.data]);
   const counts = {
     all: all.length,
-    // Devices without a MAC (added by hand, never seen) are neither: they only count under "all".
-    online: all.filter((d) => d.macs.length > 0 && d.online).length,
-    offline: all.filter((d) => d.macs.length > 0 && !d.online).length,
+    // Devices without a MAC or Z-Wave node (added by hand, never seen) are neither: they only count under "all".
+    online: all.filter((d) => isTracked(d) && d.online).length,
+    offline: all.filter((d) => isTracked(d) && !d.online).length,
     unknown: all.filter((d) => !d.known).length,
   };
 
@@ -116,7 +117,7 @@ export function DevicesPage() {
     const q = search.trim().toLowerCase();
     return all.filter((d) => {
       if (presence === "unknown" && d.known) return false;
-      if ((presence === "online" || presence === "offline") && (d.macs.length === 0 || d.online !== (presence === "online"))) return false;
+      if ((presence === "online" || presence === "offline") && (!isTracked(d) || d.online !== (presence === "online"))) return false;
       if (locationFilter === "none" && d.location_id !== null) return false;
       if (locationFilter !== "all" && locationFilter !== "none" && d.location_id !== Number(locationFilter)) return false;
       if (!matchesFilters(d, filters, now)) return false;
@@ -191,6 +192,7 @@ export function DevicesPage() {
   if (filters.vendor !== null) chips.push({ key: "vendor", label: `Vendor: ${filters.vendor}` });
   if (filters.type !== null) chips.push({ key: "type", label: `Type: ${deviceTypes[filters.type].label}` });
   if (filters.tag !== null) chips.push({ key: "tag", label: `Tag: ${filters.tag}` });
+  if (filters.network !== null) chips.push({ key: "network", label: filters.network === "zwave" ? "Z-Wave devices" : "IP network devices" });
   const filterCount = activeFilterCount(filters);
 
   return (

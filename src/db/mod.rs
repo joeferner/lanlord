@@ -27,6 +27,7 @@ mod sessions;
 mod settings;
 mod tags;
 mod upnp;
+mod zwave;
 
 use std::str::FromStr;
 
@@ -58,6 +59,9 @@ pub use sessions::Session;
 pub use settings::Settings;
 pub use tags::Tag;
 pub use upnp::{UpnpDevice, UpnpFetch, UpnpSeen};
+pub use zwave::{
+    NodeStatus, ZwaveChange, ZwaveNode, ZwaveNodeInfo, ZwaveSync, home_id_hex as zwave_home_id_hex,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -214,6 +218,7 @@ impl Db {
                 "DELETE FROM mdns_services",
                 "DELETE FROM router_clients",
                 "DELETE FROM router_nodes",
+                "DELETE FROM zwave_nodes",
                 "DELETE FROM dhcp_clients",
                 "DELETE FROM dhcp_server_clients",
                 "DELETE FROM dhcp_servers",

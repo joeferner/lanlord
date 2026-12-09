@@ -10,7 +10,7 @@ optional.
 > **Status:** early development. Today lanlord sweeps the subnet with ARP, keeps presence and IP history, and lets you
 > name, tag and locate devices in the web UI or through the REST API, with optional OIDC login and API tokens. It sends
 > new-device, up/down, static IP change and new open port alerts (ntfy, Gotify, webhook, email), reads names and reservations from TP-Link Deco
-> routers, and learns names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
+> routers, follows Z-Wave devices through Z-Wave JS UI, and learns names, models and operating systems from mDNS, SSDP/UPnP and DHCP. See the
 > [open issues](https://github.com/joeferner/lanlord/issues) for what is planned.
 
 ## Screenshots
@@ -365,6 +365,39 @@ reservations in its local API still provides names and presence. The scan bar sh
 `lanlord_router_polls_total{router,result}` counts polls.
 
 To add another router, see [CONTRIBUTING.md](CONTRIBUTING.md#adding-a-router-integration).
+
+### Z-Wave devices (Z-Wave JS UI)
+
+lanlord can list the devices on a Z-Wave network next to the ones on the IP network, and alert when a watched one goes
+offline. It reads them from [Z-Wave JS UI](https://github.com/zwave-js/zwave-js-ui): turn on its WebSocket server
+(Settings → Home Assistant → **WS Server**, port 3000; it is on if Home Assistant connects to Z-Wave JS UI) and point
+lanlord at it:
+
+```sh
+LANLORD_ZWAVE__URL=ws://zwave-js-ui.lan:3000
+```
+
+Each Z-Wave node, the USB stick included, becomes a device: named and placed as in Z-Wave JS UI (unless you set the
+name or location in lanlord; clearing yours brings Z-Wave JS UI's back), with its manufacturer and model. Locations
+that lanlord does not have yet are created. Z-Wave devices take tags, **Watched**, the down-alert grace period and alert
+channels' device lists like any other; the device list's **Filters** → **Network** shows only them, or only the others.
+A device's page shows what Z-Wave JS reports: status, node ID, network (home ID), Z-Wave or Long Range, power,
+product, firmware, and lanlord's last ping. The first time lanlord reads a Z-Wave network it adds the nodes without
+new-device alerts; nodes added to the network later get one. A node removed from the network goes offline, and its
+device stays until you delete it.
+
+A Z-Wave device is online while Z-Wave JS says it is alive (for battery devices, awake or asleep) and offline while
+it is dead. Z-Wave JS only marks a device dead when talking to it fails, so a switch that was unplugged and that
+nothing talks to would stay alive for ever. lanlord therefore pings every device that is always listening (mains
+powered) or wakes every second or so (locks, shade motors), one at a time, every 5 minutes (`zwave_ping_minutes`;
+Settings: "Ping Z-Wave devices every"; 0 turns it off). A device that does not answer is marked dead by Z-Wave JS,
+in Home Assistant too, until it is heard again. Battery devices that sleep are not pinged: they would only answer
+when they wake. lanlord does not change anything else in Z-Wave JS UI.
+
+While lanlord cannot reach Z-Wave JS UI (it is restarting, say), Z-Wave devices keep their last state, so there is
+no flood of down alerts. Settings shows the connection under System status, and after 10 minutes
+(`zwave_connection_alert_minutes`; 0: never) an **integration down** alert goes to channels that take "Integrations
+unreachable", followed by **back** when lanlord reconnects.
 
 ### Devices that sleep through sweeps
 
@@ -891,7 +924,8 @@ Left as it is, the body is JSON with what the alert is about:
 }
 ```
 
-`event` is `new_device`, `device_down`, `device_up`, `dhcp_server`, `ip_change`, `open_ports` or `test`. A summary
+`event` is `new_device`, `device_down`, `device_up`, `dhcp_server`, `ip_change`, `open_ports`, `integration_down`,
+`integration_up` or `test`. A summary
 has the same event with every device in `devices`. An `ip_change` device also has `previous_ip`, an `open_ports`
 device `new_ports`, and a `dhcp_server` alert a `dhcp_server` object (`ip`, `mac`, `client_mac`, `client_ip`), with
 the server in `devices` if lanlord knows it. `link` is `null` without `public_url`. The event is also in the
@@ -1027,6 +1061,7 @@ environment variables. Nested keys use `__` in variable names.
 | `nmap.enabled`      | `LANLORD_NMAP__ENABLED`     | `true` (see [nmap](#nmap))                                   |
 | `nmap.path`         | `LANLORD_NMAP__PATH`        | `nmap` (looked up on the `PATH`)                             |
 | `mqtt.host`         | `LANLORD_MQTT__HOST`        | empty (MQTT off); see [MQTT and Home Assistant](#mqtt-and-home-assistant) |
+| `zwave.url`         | `LANLORD_ZWAVE__URL`        | empty (off); Z-Wave JS UI's WebSocket server, e.g. `ws://zwave-js-ui.lan:3000` (see [Z-Wave devices](#z-wave-devices-z-wave-js-ui)) |
 
 `database_password` needs no URL escaping, so it can hold `@`, `/`, `:` or `%`. It is ignored (with a warning) for
 SQLite.
@@ -1111,6 +1146,7 @@ src/
   probe/        active probe queue (Probe trait), rescans; snmp/: SNMP v2c probe; nmap/: nmap probe
   wake.rs       Wake-on-LAN magic packets
   mqtt.rs       publishes device presence over MQTT, with Home Assistant discovery
+  zwave.rs      Z-Wave devices from Z-Wave JS UI's WebSocket server (zwave-js-server), node pings
   retention.rs  hourly pruning of old history, stale mDNS/UPnP records and stale random-MAC devices
   oui.rs        MAC vendor lookup
   metrics.rs    Prometheus metrics (/metrics)
@@ -1118,7 +1154,7 @@ data/oui.tsv    built-in MAC vendor list (scripts/update-oui.sh)
 examples/       oui_compact: converts IEEE CSVs to data/oui.tsv; demo_seed: made-up network for screenshots
 migrations/     SQL migrations per database
 frontend/       React + TypeScript + Vite + Tailwind + shadcn/ui web UI (pages/ are the routes)
-tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP, probe-queue, SNMP (against a fake agent) and nmap (against a fake nmap script) tests
+tests/          end-to-end API, auth (against a fake OIDC provider), presence, router (against a fake Deco), SSDP (against a fake UPnP device), mDNS, DHCP, probe-queue, SNMP (against a fake agent), nmap (against a fake nmap script) and Z-Wave (against a fake zwave-js-server) tests
 charts/lanlord/ Helm chart; dashboards/lanlord.json is the Grafana dashboard
 Dockerfile      multi-arch image (cross-compiles; no QEMU for the Rust build)
 .github/        CI (checks, tests on SQLite and Postgres, image and chart), release and screenshot workflows
