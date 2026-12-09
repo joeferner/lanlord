@@ -671,6 +671,86 @@
         }
       }
     },
+    "/api/v1/devices/bulk-delete": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Delete many devices",
+        "description": "Removes the devices, their MACs and their history in one go. Devices\nstill on the network show up again as new. A device that other devices\nare connected to is deleted only if they are deleted too; otherwise it\nis listed in `skipped`.",
+        "operationId": "bulk_delete_devices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkDeleteDevices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkDeleteResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/devices/bulk-update": {
+      "post": {
+        "tags": [
+          "devices"
+        ],
+        "summary": "Update many devices",
+        "description": "Sets location, known, watched or type, and adds or removes tags, on\nevery device given, in one go. Invalid input changes nothing; a device\nthat does not exist, or a change that does not apply to one device, is\nlisted in `skipped` and the rest still apply.",
+        "operationId": "bulk_update_devices",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BulkUpdateDevices"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkUpdateResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/devices/import": {
       "post": {
         "tags": [
@@ -2714,6 +2794,160 @@
           "oidc",
           "proxy"
         ]
+      },
+      "BulkDeleteDevices": {
+        "type": "object",
+        "description": "Which devices to delete.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The devices to delete (at most 5000).",
+            "example": [
+              12,
+              15
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkDeleteResult": {
+        "type": "object",
+        "description": "Result of a bulk delete.",
+        "required": [
+          "deleted",
+          "skipped"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "description": "Number of devices deleted.",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkSkipped"
+            },
+            "description": "Devices not found or kept."
+          }
+        }
+      },
+      "BulkSkipped": {
+        "type": "object",
+        "description": "A device a bulk request left out, or a change it left out for that device.",
+        "required": [
+          "id",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string",
+            "example": "no MAC address to watch"
+          }
+        }
+      },
+      "BulkUpdateDevices": {
+        "type": "object",
+        "description": "The same changes for many devices. Omitted fields are left as they are;\n`null` clears a field.",
+        "required": [
+          "ids"
+        ],
+        "properties": {
+          "add_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags added to each device, keeping its other tags; unknown tags are created.",
+            "example": [
+              "IoT"
+            ]
+          },
+          "device_type": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/DeviceType",
+                "description": "Kind of device; `null` switches back to automatic detection."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ids": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "description": "The devices to change (at most 5000).",
+            "example": [
+              12,
+              15
+            ]
+          },
+          "known": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "location_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "remove_tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Tags removed from each device (ignoring case); tags no device uses\nany more are deleted."
+          },
+          "watched": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Devices without a MAC cannot be watched: they are skipped."
+          }
+        },
+        "additionalProperties": false
+      },
+      "BulkUpdateResult": {
+        "type": "object",
+        "description": "Result of a bulk update.",
+        "required": [
+          "updated",
+          "skipped"
+        ],
+        "properties": {
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BulkSkipped"
+            },
+            "description": "Devices not found, and changes not made on a device (it is still\ncounted in `updated` if other changes were)."
+          },
+          "updated": {
+            "type": "integer",
+            "description": "Number of devices changed.",
+            "minimum": 0
+          }
+        }
       },
       "Change": {
         "type": "object",

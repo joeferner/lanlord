@@ -294,6 +294,14 @@ claude mcp add --transport http lanlord https://lanlord.example.com/mcp \
   --header "Authorization: Bearer lanlord_..."
 ```
 
+### Editing many devices at once
+
+**Select** on the device list (admins), or Ctrl/Cmd-click on a device, shows checkboxes. Shift-click ticks a range,
+and the header checkbox ticks every device shown. The bar at the bottom then marks the ticked devices as known, edits
+them together (location, known, watched, type, add or remove tags), or deletes them. For example, to clean up old
+devices, filter by **Not seen for** in Filters, tick them all and delete them. Esc or **Done** hides the checkboxes.
+The API has the same actions: `POST /api/v1/devices/bulk-update` and `POST /api/v1/devices/bulk-delete`.
+
 ### Export and import (CSV)
 
 **Export CSV** on the device list downloads the devices shown (`GET /api/v1/devices.csv`, with the list's filters).

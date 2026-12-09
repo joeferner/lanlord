@@ -148,6 +148,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/devices/bulk-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Delete many devices
+         * @description Removes the devices, their MACs and their history in one go. Devices
+         *     still on the network show up again as new. A device that other devices
+         *     are connected to is deleted only if they are deleted too; otherwise it
+         *     is listed in `skipped`.
+         */
+        post: operations["bulk_delete_devices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/devices/bulk-update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Update many devices
+         * @description Sets location, known, watched or type, and adds or removes tags, on
+         *     every device given, in one go. Invalid input changes nothing; a device
+         *     that does not exist, or a change that does not apply to one device, is
+         *     listed in `skipped` and the rest still apply.
+         */
+        post: operations["bulk_update_devices"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/devices/import": {
         parameters: {
             query?: never;
@@ -1062,6 +1108,73 @@ export interface components {
         };
         /** @enum {string} */
         AuthMode: "none" | "oidc" | "proxy";
+        /** @description Which devices to delete. */
+        BulkDeleteDevices: {
+            /**
+             * @description The devices to delete (at most 5000).
+             * @example [
+             *       12,
+             *       15
+             *     ]
+             */
+            ids: number[];
+        };
+        /** @description Result of a bulk delete. */
+        BulkDeleteResult: {
+            /** @description Number of devices deleted. */
+            deleted: number;
+            /** @description Devices not found or kept. */
+            skipped: components["schemas"]["BulkSkipped"][];
+        };
+        /** @description A device a bulk request left out, or a change it left out for that device. */
+        BulkSkipped: {
+            /** Format: int64 */
+            id: number;
+            /** @example no MAC address to watch */
+            reason: string;
+        };
+        /**
+         * @description The same changes for many devices. Omitted fields are left as they are;
+         *     `null` clears a field.
+         */
+        BulkUpdateDevices: {
+            /**
+             * @description Tags added to each device, keeping its other tags; unknown tags are created.
+             * @example [
+             *       "IoT"
+             *     ]
+             */
+            add_tags?: string[];
+            device_type?: components["schemas"]["DeviceType"] | null;
+            /**
+             * @description The devices to change (at most 5000).
+             * @example [
+             *       12,
+             *       15
+             *     ]
+             */
+            ids: number[];
+            known?: boolean | null;
+            /** Format: int64 */
+            location_id?: number | null;
+            /**
+             * @description Tags removed from each device (ignoring case); tags no device uses
+             *     any more are deleted.
+             */
+            remove_tags?: string[];
+            /** @description Devices without a MAC cannot be watched: they are skipped. */
+            watched?: boolean | null;
+        };
+        /** @description Result of a bulk update. */
+        BulkUpdateResult: {
+            /**
+             * @description Devices not found, and changes not made on a device (it is still
+             *     counted in `updated` if other changes were).
+             */
+            skipped: components["schemas"]["BulkSkipped"][];
+            /** @description Number of devices changed. */
+            updated: number;
+        };
         /** @description The `data` of a `change` event on `/api/v1/stream`. */
         Change: {
             topics: components["schemas"]["Topic"][];
@@ -2929,6 +3042,68 @@ export interface operations {
                 };
                 content: {
                     "text/csv": string;
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    bulk_delete_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkDeleteDevices"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkDeleteResult"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
+            };
+        };
+    };
+    bulk_update_devices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BulkUpdateDevices"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BulkUpdateResult"];
                 };
             };
             400: {

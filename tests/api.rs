@@ -2532,3 +2532,209 @@ async fn import_web_url() {
         "{r:#}"
     );
 }
+
+async fn add_device(app: &Router, body: Value) -> Value {
+    let (s, d) = call(app, "POST", "/api/v1/devices", Some(body)).await;
+    assert_eq!(s, StatusCode::CREATED, "{d}");
+    d
+}
+
+async fn device(app: &Router, id: &Value) -> Value {
+    call(app, "GET", &format!("/api/v1/devices/{id}"), None)
+        .await
+        .1
+}
+
+#[tokio::test]
+async fn bulk_update_devices() {
+    let app = app().await;
+    let a = add_device(
+        &app,
+        json!({"macs": ["aa:aa:aa:aa:bb:01"], "known": false, "tags": ["IoT", "old"]}),
+    )
+    .await;
+    let b = add_device(
+        &app,
+        json!({"macs": ["aa:aa:aa:aa:bb:02"], "known": false, "tags": ["family"]}),
+    )
+    .await;
+    // No MAC: cannot be watched, everything else still applies.
+    let c = add_device(&app, json!({"name": "Closet switch", "known": false})).await;
+    let (_, loc) = call(
+        &app,
+        "POST",
+        "/api/v1/locations",
+        Some(json!({"name": "Kitchen"})),
+    )
+    .await;
+
+    let (s, r) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/bulk-update",
+        Some(json!({
+            "ids": [a["id"], b["id"], c["id"], 99999],
+            "location_id": loc["id"],
+            "known": true,
+            "watched": true,
+            "device_type": "smart_home",
+            "add_tags": ["iot", "Kitchen"],
+            "remove_tags": ["OLD"],
+        })),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["updated"], json!(3));
+    assert_eq!(
+        r["skipped"],
+        json!([
+            {"id": c["id"], "reason": "a device without a MAC address cannot be watched"},
+            {"id": 99999, "reason": "not found"},
+        ])
+    );
+
+    let a = device(&app, &a["id"]).await;
+    let b = device(&app, &b["id"]).await;
+    let c = device(&app, &c["id"]).await;
+    for d in [&a, &b, &c] {
+        assert_eq!(d["location_id"], loc["id"]);
+        assert_eq!(d["known"], json!(true));
+        assert_eq!(d["device_type"], json!("smart_home"));
+    }
+    assert_eq!(
+        (&a["watched"], &b["watched"], &c["watched"]),
+        (&json!(true), &json!(true), &json!(false))
+    );
+    // Added to each device's own tags, existing spelling kept; removed ignoring case.
+    assert_eq!(a["tags"], json!(["IoT", "Kitchen"]));
+    assert_eq!(b["tags"], json!(["family", "IoT", "Kitchen"]));
+    assert_eq!(c["tags"], json!(["IoT", "Kitchen"]));
+    let (_, tags) = call(&app, "GET", "/api/v1/tags", None).await;
+    let names: Vec<&str> = tags
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["family", "IoT", "Kitchen"], "unused tag pruned");
+
+    // Omitted fields stay; null clears.
+    let (s, r) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/bulk-update",
+        Some(json!({"ids": [a["id"]], "location_id": null, "device_type": null})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    let a = device(&app, &a["id"]).await;
+    assert_eq!(a["location_id"], Value::Null);
+    assert_eq!(a["known"], json!(true));
+    assert_eq!(a["tags"], json!(["IoT", "Kitchen"]));
+
+    // Invalid input changes nothing.
+    for body in [
+        json!({"ids": [], "known": false}),
+        json!({"ids": [a["id"]], "location_id": 4242}),
+        json!({"ids": [a["id"]], "known": false, "add_tags": ["x".repeat(51)]}),
+        json!({"ids": [a["id"]], "name": "nope"}),
+    ] {
+        let (s, r) = call(&app, "POST", "/api/v1/devices/bulk-update", Some(body)).await;
+        assert!(s.is_client_error(), "{s} {r}");
+    }
+    assert_eq!(device(&app, &a["id"]).await["known"], json!(true));
+}
+
+#[tokio::test]
+async fn bulk_update_tag_limit() {
+    let app = app().await;
+    let full: Vec<String> = (0..50).map(|i| format!("t{i}")).collect();
+    let a = add_device(&app, json!({"macs": ["aa:aa:aa:aa:cc:01"], "tags": full})).await;
+    let b = add_device(&app, json!({"macs": ["aa:aa:aa:aa:cc:02"]})).await;
+    let (_, r) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/bulk-update",
+        Some(json!({"ids": [a["id"], b["id"]], "add_tags": ["new"], "known": false})),
+    )
+    .await;
+    assert_eq!(r["updated"], json!(2));
+    assert_eq!(r["skipped"][0]["id"], a["id"]);
+    let a = device(&app, &a["id"]).await;
+    assert_eq!(a["tags"].as_array().unwrap().len(), 50);
+    assert_eq!(a["known"], json!(false), "other changes still apply");
+    assert_eq!(device(&app, &b["id"]).await["tags"], json!(["new"]));
+}
+
+#[tokio::test]
+async fn bulk_delete_devices() {
+    let app = app().await;
+    let router = add_device(
+        &app,
+        json!({"name": "Router", "macs": ["aa:aa:aa:aa:dd:01"]}),
+    )
+    .await;
+    let switch = add_device(
+        &app,
+        json!({"name": "Switch", "macs": ["aa:aa:aa:aa:dd:02"], "connected_to_id": router["id"]}),
+    )
+    .await;
+    let tv = add_device(
+        &app,
+        json!({"name": "TV", "macs": ["aa:aa:aa:aa:dd:03"], "connected_to_id": switch["id"], "tags": ["media"]}),
+    )
+    .await;
+    let lone = add_device(&app, json!({"macs": ["aa:aa:aa:aa:dd:04"]})).await;
+
+    // The TV is not named, so the switch it is connected to stays, and so
+    // does the router the switch is connected to.
+    let (s, r) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/bulk-delete",
+        Some(json!({"ids": [router["id"], switch["id"], lone["id"], 99999]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!(r["deleted"], json!(1));
+    assert_eq!(
+        r["skipped"],
+        json!([
+            {"id": router["id"], "reason": "devices are connected to it: Switch"},
+            {"id": switch["id"], "reason": "devices are connected to it: TV"},
+            {"id": 99999, "reason": "not found"},
+        ])
+    );
+    let (s, _) = call(
+        &app,
+        "GET",
+        &format!("/api/v1/devices/{}", lone["id"]),
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // All three together: deleted, and the unused tag goes with them.
+    let (s, r) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/bulk-delete",
+        Some(json!({"ids": [router["id"], switch["id"], tv["id"]]})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{r}");
+    assert_eq!((&r["deleted"], &r["skipped"]), (&json!(3), &json!([])));
+    let (_, list) = call(&app, "GET", "/api/v1/devices", None).await;
+    assert_eq!(list, json!([]));
+    let (_, tags) = call(&app, "GET", "/api/v1/tags", None).await;
+    assert_eq!(tags, json!([]));
+
+    let (s, _) = call(
+        &app,
+        "POST",
+        "/api/v1/devices/bulk-delete",
+        Some(json!({"ids": []})),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+}

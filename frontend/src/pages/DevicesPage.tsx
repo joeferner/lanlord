@@ -1,8 +1,18 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Download, ListFilter, Plus, Search, Upload, X } from "lucide-react";
+import { CheckSquare, Download, ListFilter, Pencil, Plus, Search, Trash2, Upload, UserCheck, X } from "lucide-react";
 import type { Device } from "@/api/client";
 import { useNavigate, useSearchParams } from "react-router";
-import { useCanEdit, useDevices, useLocations, useMergeSuggestions, useTags } from "@/api/hooks";
+import {
+  useBulkDeleteDevices,
+  useBulkUpdateDevices,
+  useCanEdit,
+  useDevices,
+  useLocations,
+  useMergeSuggestions,
+  useTags,
+} from "@/api/hooks";
+import { BulkEditDialog } from "@/components/BulkEditDialog";
+import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { DeviceFiltersDialog } from "@/components/DeviceFiltersDialog";
 import { DeviceSheet } from "@/components/DeviceSheet";
 import { DeviceTable } from "@/components/DeviceTable";
@@ -25,6 +35,7 @@ import {
 import { displayName } from "@/format";
 import { useNow } from "@/hooks/useNow";
 import { withBase } from "@/lib/base";
+import { bulkSummary, type BulkSummary } from "@/lib/bulk";
 
 /** The status buttons: presence, or devices not yet marked as known. */
 type Presence = "all" | "online" | "offline" | "unknown";
@@ -78,6 +89,14 @@ export function DevicesPage() {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const now = useNow();
   const [sheetTarget, setSheetTarget] = useState<SheetTarget>({ kind: "new" });
+  // The ticked devices while selecting several (the checkboxes show), or null.
+  const [selection, setSelection] = useState<Set<number> | null>(null);
+  const [bulkEditing, setBulkEditing] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
+  // What the last bulk change did, shown in the selection bar.
+  const [bulkResult, setBulkResult] = useState<BulkSummary | null>(null);
+  const bulkUpdate = useBulkUpdateDevices();
+  const bulkDelete = useBulkDeleteDevices();
 
   const all = useMemo(() => devices.data ?? [], [devices.data]);
   const counts = {
@@ -105,6 +124,38 @@ export function DevicesPage() {
       return [d.name, ...d.ips, d.comments, d.location_name, d.vendor, d.manufacturer, d.model, ...d.macs, ...d.tags].some((v) => v?.toLowerCase().includes(q));
     });
   }, [all, presence, locationFilter, filters, now, search]);
+
+  // Only ticked devices that are shown count: a bulk change never touches a device a filter or a
+  // scan has hidden. The table starts its next change from these, which unticks the hidden ones.
+  const selected = useMemo(() => (selection ? visible.filter((d) => selection.has(d.id)) : []), [visible, selection]);
+  const shownSelection = useMemo(() => (selection ? new Set(selected.map((d) => d.id)) : null), [selection, selected]);
+  const changeSelection = (ids: Set<number>) => {
+    setSelection(ids);
+    setBulkResult(null);
+  };
+  const stopSelecting = () => {
+    setSelection(null);
+    setBulkResult(null);
+  };
+  // Esc leaves selection mode, unless a dialog is open (Esc closes that).
+  const dialogOpen = sheetOpen || importing || filtersOpen || bulkEditing || bulkDeleting;
+  useEffect(() => {
+    if (!selection || dialogOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key === "Escape") stopSelecting();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [selection, dialogOpen]);
+  const unknownSelected = selected.filter((d) => !d.known);
+  const markKnown = () =>
+    bulkUpdate.mutate(
+      { ids: unknownSelected.map((d) => d.id), known: true },
+      {
+        onSuccess: (r) => setBulkResult(bulkSummary(`Marked ${r.updated} known`, r.skipped, selected)),
+        onError: (e) => setBulkResult({ text: `Could not update: ${e.message}` }),
+      },
+    );
 
   // Prefer the live copy (refreshed after edits and scans); fall back to the
   // snapshot, e.g. while the sheet closes after a delete.
@@ -227,6 +278,15 @@ export function DevicesPage() {
               >
                 <Upload /> <span className="hidden sm:inline">Import CSV</span>
               </Button>
+              <Button
+                variant="outline"
+                aria-pressed={selection !== null}
+                onClick={() => (selection ? stopSelecting() : changeSelection(new Set()))}
+                title="Select several devices to edit or delete them together (or Ctrl-click a device)"
+                aria-label="Select devices"
+              >
+                <CheckSquare /> <span className="hidden sm:inline">Select</span>
+              </Button>
               <Button onClick={() => openSheet({ kind: "new" })}>
                 <Plus /> Add device
               </Button>
@@ -284,10 +344,89 @@ export function DevicesPage() {
             suggested={suggested}
             // Viewers cannot edit: show the device's page instead.
             onSelect={(d) => (canEdit ? openSheet({ kind: "edit", device: d }) : void navigate(`/devices/${d.id}`))}
+            selection={shownSelection}
+            onSelectionChange={canEdit ? changeSelection : undefined}
           />
         ) : (
           <p className="py-12 text-center text-sm text-muted-foreground">No devices match the filters.</p>
         ))}
+      {selection && (
+        <>
+          {/* Room below the list, so the bar does not cover the last devices. */}
+          <div aria-hidden="true" className="h-16" />
+          <div
+            role="toolbar"
+            aria-label="Selected devices"
+            className="fixed inset-x-0 bottom-4 z-40 mx-auto flex w-fit max-w-[calc(100vw-2rem)] flex-wrap items-center gap-2 rounded-xl border bg-popover p-2 pl-4 text-sm shadow-lg"
+          >
+            <span className="font-medium tabular-nums" aria-live="polite">
+              {selected.length === 0 ? "Select devices" : `${selected.length} selected`}
+            </span>
+            {bulkResult && (
+              <span className="text-muted-foreground" title={bulkResult.detail} role="status">
+                {bulkResult.text}
+              </span>
+            )}
+            <div className="flex gap-1.5">
+              {unknownSelected.length > 0 && (
+                <Button size="sm" variant="outline" onClick={markKnown} disabled={bulkUpdate.isPending}>
+                  <UserCheck /> <span className="hidden sm:inline">Mark known</span>
+                </Button>
+              )}
+              <Button size="sm" variant="outline" onClick={() => setBulkEditing(true)} disabled={selected.length === 0}>
+                <Pencil /> Edit
+              </Button>
+              <Button
+                size="sm"
+                variant="outline"
+                className="text-destructive hover:text-destructive"
+                onClick={() => {
+                  bulkDelete.reset();
+                  setBulkDeleting(true);
+                }}
+                disabled={selected.length === 0}
+              >
+                <Trash2 /> Delete
+              </Button>
+              <Button size="sm" variant="ghost" onClick={stopSelecting} aria-label="Done selecting">
+                <X /> <span className="hidden sm:inline">Done</span>
+              </Button>
+            </div>
+          </div>
+          <BulkEditDialog open={bulkEditing} onOpenChange={setBulkEditing} devices={selected} onDone={setBulkResult} />
+          <ConfirmDialog
+            open={bulkDeleting}
+            onOpenChange={setBulkDeleting}
+            title={`Delete ${selected.length} device${selected.length === 1 ? "" : "s"}?`}
+            description={
+              <>
+                {selected
+                  .slice(0, 5)
+                  .map((d) => displayName(d))
+                  .join(", ")}
+                {selected.length > 5 && ` and ${selected.length - 5} more`}. Their history is deleted too. Devices still on the
+                network come back as new devices.
+              </>
+            }
+            confirmLabel={`Delete ${selected.length}`}
+            pending={bulkDelete.isPending}
+            error={bulkDelete.error?.message}
+            onConfirm={() =>
+              bulkDelete.mutate(
+                selected.map((d) => d.id),
+                {
+                  onSuccess: (r) => {
+                    setBulkDeleting(false);
+                    // The kept ones stay ticked, so the reason is easy to act on.
+                    setSelection(new Set(r.skipped.map((s) => s.id)));
+                    setBulkResult(bulkSummary(`Deleted ${r.deleted}`, r.skipped, selected));
+                  },
+                },
+              )
+            }
+          />
+        </>
+      )}
       <DeviceSheet open={sheetOpen} onOpenChange={setSheetOpen} device={sheetDevice} />
       <DeviceFiltersDialog
         open={filtersOpen}
